@@ -247,6 +247,9 @@ export class Engine {
       unsubRequests();
       unsubGames();
     };
+    // a vehicle chosen on the 2D map before the 3D view ever opened (this engine is created for it)
+    const waiting = useVehicles.getState().request;
+    if (waiting) this.onVehicleRequest(waiting);
     this.traffic.onSay = (text) => useWalk.getState().toast(text);
     this.adoptLegacyLook();
     this.walk.character.setLook(useProgress.getState().look);
@@ -638,19 +641,23 @@ export class Engine {
   private onVehicleRequest(req: VehicleRequest): void {
     const vehicles = useVehicles.getState();
     vehicles.done(req.seq);
+    const st = useStore.getState();
     if (this.mode === 'walk') {
+      // (also asked from the 2D map while this engine was paused in walk mode: back to walking, driving)
+      if (st.mode !== 'walk') st.setMode('walk');
       if (useMiniGame.getState().active) {
         useWalk.getState().toast('קודם מסיימים את המשחק 🙂');
         return;
       }
-      this.pickedVehicle = this.summonVehicle(req.catalogId, { at: req.at ?? undefined, heading: req.heading ?? undefined });
+      const heading = req.heading ?? (req.at ? this.roadHeading(req.at) : null);
+      this.pickedVehicle = this.summonVehicle(req.catalogId, { at: req.at ?? undefined, heading: heading ?? undefined });
       return;
     }
     // outside walk mode: walk mode starts at the clicked place (or the usual place), already driving
-    this.vehicleStart = { ...req, heading: req.heading ?? (req.at ? this.roadHeading(req.at) : null) };
-    const st = useStore.getState();
+    // (the heading along the road is worked out when walk mode starts: the roads are known by then)
+    this.vehicleStart = { ...req };
     if (req.at && st.scope !== 'site') st.setMode('site');
-    st.setMode('walk');
+    if (useStore.getState().mode !== 'walk') st.setMode('walk');
   }
 
   /** On a road: the heading along it (the longer run of road cells); elsewhere the camera's direction. */
@@ -1352,7 +1359,8 @@ export class Engine {
       if (vs?.at) {
         start = { ...vs.at };
         y = groundHeight(this.roads, start.x, start.y);
-        yaw = (vs.heading ?? 0) + Math.PI;
+        vs.heading ??= this.roadHeading(start);
+        yaw = vs.heading + Math.PI;
       }
       this.walk.pos = { ...start };
       this.pendingSpawn = { start, y, yaw };

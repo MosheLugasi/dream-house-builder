@@ -534,7 +534,11 @@ export class SiteView {
     const placing = useVehicles.getState().placing;
     if (press && placing) {
       const pos = this.eventPos(e);
-      if (Math.hypot(pos.x - press.x, pos.y - press.y) < 6) useVehicles.getState().summon(placing, this.toWorld(pos.x, pos.y));
+      if (Math.hypot(pos.x - press.x, pos.y - press.y) < 6) {
+        useVehicles.getState().summon(placing, this.toWorld(pos.x, pos.y));
+        // no 3D view took it (never opened yet): walk mode starts, its new engine takes the request
+        if (useVehicles.getState().request) useStore.getState().setMode('walk');
+      }
       return;
     }
     if (drag?.kind === 'area') {
