@@ -3,6 +3,8 @@ import * as THREE from 'three';
 /** a WebGLProgram as three keeps it (`renderer.info.programs`) */
 interface Program {
   id: number;
+  /** the GL program; undefined once three has released it (its material was disposed meanwhile) */
+  program?: WebGLProgram;
   isReady(): boolean;
   getUniforms(): unknown;
 }
@@ -147,6 +149,11 @@ export class ShaderWarmup {
     let finished = 0;
     for (let i = 0; i < this.pending.length; i++) {
       const p = this.pending[i];
+      if (!p.program) {
+        // released before it was ever used: asking WebGL about it would only log errors
+        this.pending.splice(i--, 1);
+        continue;
+      }
       const ready = this.parallel ? safeReady(p) : finished === 0 || performance.now() - t0 < budgetMs;
       if (!ready) continue;
       try {
