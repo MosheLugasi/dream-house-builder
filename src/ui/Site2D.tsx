@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { SiteView } from '../editor2d/SiteView';
 import { Icon } from './icons';
+import { VehiclesButton } from './VehiclePicker';
 
 export function Site2D({ active }: { active: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -31,6 +32,7 @@ export function Site2D({ active }: { active: boolean }) {
         <button className="chip" onClick={() => viewRef.current?.fit()} title="התאמה למסך">
           <Icon name="fit" size={16} />
         </button>
+        <VehiclesButton />
       </div>
     </div>
   );

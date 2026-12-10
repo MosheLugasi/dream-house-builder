@@ -1,0 +1,109 @@
+import { useEffect, useMemo, useState } from 'react';
+import { FURNITURE, getFurniture } from '../catalog';
+import type { FurnitureDef } from '../catalog/types';
+import { vehicleMenu } from '../game/vehicleMenu';
+import { useMiniGame } from '../game/minigames/store';
+import { useStore } from '../store/store';
+import { useVehicles } from '../store/vehicles';
+import { Modal } from './Dialogs';
+import { requestThumbnail } from './thumbnails';
+import './vehicle-picker.css';
+
+/** A catalog thumbnail (rendered once, cached). */
+function Thumb({ def }: { def: FurnitureDef }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => requestThumbnail(def.id, setUrl), [def.id]);
+  return url ? <img src={url} alt="" draggable={false} /> : <span className="vp-thumb-wait" aria-hidden="true" />;
+}
+
+/** Choose a vehicle: in walk mode it appears next to you and you drive; elsewhere you click where to start. */
+function choose(def: FurnitureDef): void {
+  const st = useStore.getState();
+  const vehicles = useVehicles.getState();
+  if (st.mode === 'walk') {
+    vehicles.summon(def.id);
+    return;
+  }
+  // on the neighborhood map (2D or 3D): click a place to start driving from
+  if (st.mode !== 'site' && !(st.mode === 'view3d' && st.scope === 'site')) st.setMode('site');
+  vehicles.setPlacing(def.id);
+}
+
+/** "🚗 כלי רכב": every vehicle of the catalog, grouped, as big thumbnails (mouse and touch). */
+export function VehiclePicker() {
+  const open = useVehicles((s) => s.open);
+  const placing = useVehicles((s) => s.placing);
+  const mode = useStore((s) => s.mode);
+  const gameOn = useMiniGame((s) => !!s.active);
+  const sections = useMemo(() => vehicleMenu(FURNITURE), []);
+
+  useEffect(() => {
+    if (!open && !placing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      useVehicles.getState().setOpen(false);
+      useVehicles.getState().setPlacing(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [open, placing]);
+
+  // placing only makes sense on the map
+  useEffect(() => {
+    if (placing && mode !== 'site' && mode !== 'view3d') useVehicles.getState().setPlacing(null);
+  }, [mode, placing]);
+
+  const placingDef = placing ? getFurniture(placing) : undefined;
+  return (
+    <>
+      {placingDef && (
+        <div className="vp-placing" role="status">
+          <span className="vp-placing-icon">📍</span>
+          <span>
+            <b>{placingDef.name}</b> – לחצו על המפה במקום שממנו יוצאים לנסיעה
+          </span>
+          <button className="btn" onClick={() => useVehicles.getState().setPlacing(null)}>
+            ביטול
+          </button>
+        </div>
+      )}
+      {open && (
+        <Modal title="🚗 בוחרים כלי רכב" onClose={() => useVehicles.getState().setOpen(false)} className="vp-modal">
+          <p className="note">
+            {mode === 'walk'
+              ? gameOn
+                ? 'אפשר לבחור כלי רכב אחרי שהמשחק נגמר.'
+                : 'בחרו כלי רכב – הוא יופיע לידכם ואתם כבר יושבים בו! (E – לרדת, H – צופר)'
+              : 'בחרו כלי רכב ואז לחצו על המפה במקום שממנו רוצים לצאת לדרך.'}
+          </p>
+          {sections.map((s) => (
+            <section key={s.id} className="vp-section">
+              <h3>
+                <span aria-hidden="true">{s.icon}</span> {s.label}
+              </h3>
+              <div className="vp-grid">
+                {s.items.map((def) => (
+                  <button key={def.id} className="vp-tile" onClick={() => choose(def)} disabled={mode === 'walk' && gameOn} title={def.name}>
+                    <Thumb def={def} />
+                    <span className="vp-name">{def.name}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ))}
+        </Modal>
+      )}
+    </>
+  );
+}
+
+/** The button that opens the picker. */
+export function VehiclesButton({ className = 'chip', compact = false }: { className?: string; compact?: boolean }) {
+  return (
+    <button className={className} onClick={() => useVehicles.getState().setOpen(true)} title="כלי רכב (B)">
+      🚗{compact ? '' : ' כלי רכב'}
+    </button>
+  );
+}

@@ -4,6 +4,7 @@ import { DAY_MOMENTS, momentOf } from '../render3d/dayMoments';
 import { audio } from '../audio';
 import { WalkExtras } from './GameHud';
 import { MiniGamesButton } from './MiniGameHud';
+import { VehiclesButton } from './VehiclePicker';
 import { useStore } from '../store/store';
 import { useWalk } from '../store/walk';
 import { sound } from '../audio/sound';
@@ -147,6 +148,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
       <div className="view-controls">
         <WalkExtras />
         <MiniGamesButton />
+        <VehiclesButton />
         <TimeOfDayChips />
         <label className={`chip toggle ${view.firstPerson ? 'on' : ''}`}>
           <input type="checkbox" checked={view.firstPerson} onChange={(e) => setView({ firstPerson: e.target.checked })} />
@@ -236,6 +238,9 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
           </div>
           <div>
             <kbd>1</kbd>–<kbd>5</kbd> – תנועות · <kbd>C</kbd> – לקרוא לחיות · <kbd>P</kbd> – צילום · <kbd>N</kbd> – יום/לילה · <kbd>M</kbd> – שקט
+          </div>
+          <div>
+            <kbd>B</kbd> – לבחור כלי רכב · ברכב: <kbd>H</kbd> – צופר · <kbd>Q</kbd> – סירנה / מנגינה · <kbd>E</kbd> – לרדת
           </div>
         </div>
       )}

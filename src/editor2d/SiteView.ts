@@ -7,6 +7,7 @@ import { ROAD_CELL, toLocal, type Building, type FurnitureItem, type SiteArea, t
 import { roadPieces, roadSet } from '../render3d/buildSite';
 import { addArea, addBuilding, addProp, deleteSelection, setRoad, updateArea, updateBuilding, updateProp } from '../store/actions';
 import { useStore, type Selection } from '../store/store';
+import { useVehicles } from '../store/vehicles';
 
 type Drag =
   | { kind: 'pan'; lastX: number; lastY: number }
@@ -71,6 +72,8 @@ export class SiteView {
   private raf = 0;
   private unsub: () => void;
   private fitted = false;
+  /** where the pointer went down while choosing a place for a vehicle (a click starts driving there) */
+  private vehiclePress: { x: number; y: number } | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -341,6 +344,12 @@ export class SiteView {
       this.drag = { kind: 'pan', lastX: pos.x, lastY: pos.y };
       return;
     }
+    // the vehicle picker waits for a place: a click chooses it, a drag still pans the map
+    if (useVehicles.getState().placing) {
+      this.vehiclePress = pos;
+      this.drag = { kind: 'pan', lastX: pos.x, lastY: pos.y };
+      return;
+    }
     switch (tool.type) {
       case 'select': {
         const sel = st.selection;
@@ -507,6 +516,7 @@ export class SiteView {
     const tool = st.tool;
     let cursor = 'default';
     if (this.spaceDown) cursor = 'grab';
+    else if (useVehicles.getState().placing) cursor = 'crosshair';
     else if (tool.type === 'select') cursor = this.hitProp(world) || this.hitBuilding(world) ? 'move' : 'default';
     else if (tool.type === 'erase') cursor = 'not-allowed';
     else cursor = 'crosshair';
@@ -519,6 +529,14 @@ export class SiteView {
     if (this.pointers.size < 2) this.pinch = null;
     const drag = this.drag;
     this.drag = null;
+    const press = this.vehiclePress;
+    this.vehiclePress = null;
+    const placing = useVehicles.getState().placing;
+    if (press && placing) {
+      const pos = this.eventPos(e);
+      if (Math.hypot(pos.x - press.x, pos.y - press.y) < 6) useVehicles.getState().summon(placing, this.toWorld(pos.x, pos.y));
+      return;
+    }
     if (drag?.kind === 'area') {
       const st = this.state();
       const tool = st.tool;

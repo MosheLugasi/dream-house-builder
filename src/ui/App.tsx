@@ -11,6 +11,7 @@ import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 import { View3D } from './View3D';
 import { MiniGameHud } from './MiniGameHud';
+import { VehiclePicker } from './VehiclePicker';
 
 const TOOL_HINTS: Record<Tool['type'], string> = {
   select: 'לחצו על קיר, רהיט, דלת או חדר כדי לבחור · גררו כדי להזיז · גלגלת העכבר – זום',
@@ -93,6 +94,7 @@ export function App() {
       {dialog === 'avatar' && <AvatarDialog onClose={() => setDialog(null)} />}
       <Toasts />
       <MiniGameHud />
+      <VehiclePicker />
     </div>
   );
 }

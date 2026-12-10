@@ -4,6 +4,7 @@ import { useStore } from '../store/store';
 import { saveQuality, type QualityChoice } from '../store/quality';
 import { Icon } from './icons';
 import { TimeOfDayChips, WalkHUD } from './WalkHUD';
+import { VehiclesButton } from './VehiclePicker';
 
 const clock = (h: number) => `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
 
@@ -148,6 +149,7 @@ export function View3D({ active, onAvatar }: { active: boolean; onAvatar: () => 
               </label>
             </>
           )}
+          {scope === 'site' && <VehiclesButton />}
           <TimeOfDayChips />
           <QualityChips />
         </div>

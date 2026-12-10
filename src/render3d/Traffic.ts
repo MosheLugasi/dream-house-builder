@@ -4,7 +4,8 @@ import type { FurnitureDef, WheelPart } from '../catalog/types';
 import { ROAD_CELL, ROAD_SIDEWALK, type Vec2 } from '../model/types';
 import { Character } from './Character';
 import type { CharacterLook } from './characterTypes';
-import type { WalkBox, WalkController } from './WalkController';
+import type { WalkBox, WalkController, WalkVehicle } from './WalkController';
+import { riderRig } from './vehicleSpots';
 import { TRAFFIC_TYRES, type DriveIntent } from '../physics/drive';
 import type { ImpactEvent, VehicleState, WalkPhysics } from '../physics/types';
 
@@ -38,7 +39,22 @@ interface Car {
   crashed: number;
   hazard: THREE.Group | null;
   intent: DriveIntent;
+  /** the neighbor at the wheel (null while the player has the car) */
+  driver: Character | null;
+  /** the player asked to drive it: −1 = no; else seconds since the driver got out (−0.5 while braking) */
+  handing: number;
+  /** the player has the car (drives it, or left it parked somewhere) */
+  borrowed: boolean;
+  /** what the walk controller sees: every car can be borrowed */
+  vehicle: WalkVehicle;
 }
+
+/** the prompt of a car that still has its driver */
+const ASK = 'לבקש מהנהג/ת לנסוע ברכב';
+/** what the driver says, handing over the keys */
+const KIND_WORDS = ['בבקשה, תיהנו! 🚗', 'סעו בזהירות! 😊', 'בכיף, תיהנו מהנסיעה! 🙂'];
+/** seconds from the driver getting out until the player sits in the car */
+const STEP_OUT = 1.1;
 
 const hazardMaterial = new THREE.MeshBasicMaterial({ color: '#ffae1a', toneMapped: false });
 const hazardGeometry = new THREE.SphereGeometry(0.075, 10, 8);
@@ -70,9 +86,13 @@ interface Walker {
   speed: number;
   pause: number;
   greeted: number;
+  /** a driver who lent the player their car (removed again when walk mode ends) */
+  lent?: boolean;
 }
 
 const CAR_COLORS = ['#c0392b', '#2f6f9f', '#e9e4d8', '#3d4a52', '#d9a441', '#5e8c6a', '#8e5aa8'];
+/** cars whose body takes one of CAR_COLORS (the taxi stays yellow, the minibus white) */
+const RECOLOR = new Set(['car-compact', 'car-family', 'car-pickup']);
 
 /**
  * Life on the streets while walking around: a few cars that drive along the roads (keeping to the
@@ -93,6 +113,12 @@ export class Traffic {
   private state: VehicleState = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, yawRate: 0 };
   private hidden = false;
   private time = 0;
+  private looks: (seed: number) => CharacterLook | null = () => null;
+  private lookSeed = 101;
+  /** the cars as walk-mode vehicles (the walk world lists them: the player can ask for a ride) */
+  readonly vehicles: WalkVehicle[] = [];
+  /** a driver says something to the player (shown as a toast) */
+  onSay: (text: string) => void = () => {};
   private onImpact = (e: ImpactEvent): void => {
     if (e.kind !== 'traffic' || e.dv < 1.6) return;
     const car = this.cars.find((c) => c.id === e.id);
@@ -110,7 +136,7 @@ export class Traffic {
     this.physics = p;
     if (p) {
       p.impacts.add(this.onImpact);
-      for (const c of this.cars) p.addTraffic(c.id, c.def, c.holder);
+      for (const c of this.cars) if (!c.borrowed) p.addTraffic(c.id, c.def, c.holder);
       this.hidden = false;
     }
     for (const c of this.cars) {
@@ -125,9 +151,11 @@ export class Traffic {
     this.roadKey = roads;
     this.groundAt = groundAt;
     this.roads = new Set(roads.map(([i, j]) => key(i, j)));
+    this.looks = looks;
     for (const c of this.cars) {
       this.group.remove(c.holder);
       this.physics?.removeTraffic(c.id);
+      c.driver?.dispose();
     }
     for (const w of this.walkers) {
       this.group.remove(w.character.root);
@@ -136,18 +164,19 @@ export class Traffic {
     this.cars = [];
     this.walkers = [];
     this.boxes.length = 0;
+    this.vehicles.length = 0;
     if (roads.length < 6) return;
 
     // cars: one per ~14 road cells, at most 4
     const carCount = Math.min(4, Math.max(1, Math.floor(roads.length / 14)));
-    const models = ['car-compact', 'car-family', 'car-compact', 'minibus'];
+    const models = ['car-compact', 'car-family', 'car-taxi', 'minibus'];
     for (let n = 0; n < carCount; n++) {
       const def = getFurniture(models[n % models.length]);
       if (!def?.vehicle) continue;
       const cell = roads[Math.floor(((n + 0.37) / carCount) * roads.length) % roads.length];
       const dir = this.exits(cell, -1)[0];
       if (dir === undefined) continue;
-      const colors = resolveColors(def, def.vehicle.kind === 'bus' ? undefined : { body: CAR_COLORS[(n * 3 + 1) % CAR_COLORS.length] });
+      const colors = resolveColors(def, RECOLOR.has(def.id) ? { body: CAR_COLORS[(n * 3 + 1) % CAR_COLORS.length] } : undefined);
       const body = def.build({ colors });
       const holder = new THREE.Group();
       holder.add(body);
@@ -175,8 +204,15 @@ export class Traffic {
         crashed: 0,
         hazard,
         intent: { speed: 0, yawRate: 0, ...TRAFFIC_TYRES },
+        driver: null,
+        handing: -1,
+        borrowed: false,
+        vehicle: { id: `traffic-${n}`, def, holder, transient: true, prompt: ASK },
       };
+      car.vehicle.handover = () => this.handover(car);
+      this.seatDriver(car);
       this.cars.push(car);
+      this.vehicles.push(car.vehicle);
       this.physics?.addTraffic(car.id, def, holder);
       this.boxes.push(car.box);
     }
@@ -285,7 +321,132 @@ export class Traffic {
     this.physics?.place(car.id, lane.x, this.groundAt(lane.x, lane.y), lane.y, car.heading, 0);
   }
 
-  update(dt: number, walker: WalkController, onHonk: () => void): void {
+  // ---- borrowing a car ------------------------------------------------------------------------
+
+  /** a neighbor sits at the wheel (hands on it) */
+  private seatDriver(car: Car): void {
+    const look = this.looks(this.lookSeed++ * 13 + 5);
+    if (!look) return;
+    const spec = car.def.vehicle!;
+    const r = spec.rider;
+    const ch = new Character(look);
+    ch.setPose(r.pose === 'stand' ? 'stand' : r.pose, r.y, riderRig(spec));
+    ch.root.position.set(r.x, 0, r.z);
+    car.holder.add(ch.root);
+    ch.update(0.016, 0);
+    car.driver = ch;
+  }
+
+  /** The player asks for the car: it stops, the driver gets out. Seconds until it is free (0 = now). */
+  private handover(car: Car): number {
+    if (car.borrowed) return 0;
+    if (car.handing < 0) {
+      car.handing = -0.5;
+      car.crashed = 0;
+    }
+    if (car.handing < 0) return 1 + Math.abs(car.speed) * 0.3 + STEP_OUT;
+    return Math.max(0.01, STEP_OUT - car.handing);
+  }
+
+  /** the driver steps out on the driver's side, waves and wishes a good ride, then strolls off */
+  private stepOut(car: Car, me: Vec2): void {
+    car.handing = 0;
+    const ch = car.driver;
+    car.driver = null;
+    if (!ch) {
+      this.onSay(KIND_WORDS[0]);
+      return;
+    }
+    const phi = car.holder.rotation.y;
+    const lx = car.def.size.w / 2 + 0.55;
+    const lz = car.def.vehicle!.rider.z;
+    const pos = { x: car.pos.x + lx * Math.cos(phi) + lz * Math.sin(phi), y: car.pos.y - lx * Math.sin(phi) + lz * Math.cos(phi) };
+    car.holder.remove(ch.root);
+    this.group.add(ch.root);
+    ch.setPose('stand');
+    ch.root.rotation.set(0, 0, 0);
+    const heading = Math.atan2(me.x - pos.x, me.y - pos.y);
+    ch.gesture('wave');
+    // to the nearest sidewalk corner of the road it stopped on
+    const i = Math.floor(pos.x / ROAD_CELL);
+    const j = Math.floor(pos.y / ROAD_CELL);
+    let best = { key: `${car.cell[0]},${car.cell[1]},0`, pos: this.corner(car.cell[0], car.cell[1], 0) };
+    let bestD = Infinity;
+    for (const [ci, cj] of [[i, j], car.cell]) {
+      if (!this.roads.has(key(ci, cj))) continue;
+      for (let n = 0; n < 4; n++) {
+        const c = this.corner(ci, cj, n);
+        const d = Math.hypot(c.x - pos.x, c.y - pos.y);
+        if (d < bestD) {
+          bestD = d;
+          best = { key: `${ci},${cj},${n}`, pos: c };
+        }
+      }
+    }
+    this.walkers.push({ character: ch, pos, heading, from: '', to: best.pos, toKey: best.key, speed: 1.15, pause: 2.6, greeted: 30, lent: true });
+    this.onSay(KIND_WORDS[Math.floor(Math.random() * KIND_WORDS.length)]);
+  }
+
+  /** the car is the player's now: the walk controller drives it (no traffic body any more) */
+  private lend(car: Car): void {
+    car.handing = -1;
+    car.borrowed = true;
+    car.speed = 0;
+    car.vehicle.prompt = undefined;
+    if (car.hazard) car.hazard.visible = false;
+    this.physics?.removeTraffic(car.id);
+  }
+
+  /** Back into the traffic (far from the player, or walk mode ends): on a lane, with a new driver. */
+  private giveBack(car: Car, me: Vec2 | null): void {
+    // the road cell it is on, or the nearest one (away from the player)
+    let cell: [number, number] = [Math.floor(car.pos.x / ROAD_CELL), Math.floor(car.pos.y / ROAD_CELL)];
+    if (!this.roads.has(key(cell[0], cell[1]))) {
+      let bestD = Infinity;
+      for (const k of this.roads) {
+        const [i, j] = k.split(',').map(Number);
+        const cx = (i + 0.5) * ROAD_CELL;
+        const cy = (j + 0.5) * ROAD_CELL;
+        if (me && Math.hypot(cx - me.x, cy - me.y) < 30) continue;
+        const d = Math.hypot(cx - car.pos.x, cy - car.pos.y);
+        if (d < bestD) {
+          bestD = d;
+          cell = [i, j];
+        }
+      }
+    }
+    const dir = this.exits(cell, -1)[0] ?? 0;
+    car.cell = cell;
+    car.dir = dir;
+    car.pos = this.lanePoint(cell, dir, 0.5);
+    car.heading = Math.atan2(DIRS[dir][0], DIRS[dir][1]);
+    car.speed = 0;
+    car.target = this.lanePoint(cell, dir, 1);
+    car.borrowed = false;
+    car.handing = -1;
+    car.crashed = 0;
+    car.vehicle.prompt = ASK;
+    car.holder.rotation.set(0, car.heading, 0);
+    this.place(car, 0, 0);
+    if (this.physics) {
+      this.physics.addTraffic(car.id, car.def, car.holder);
+      this.physics.place(car.id, car.pos.x, this.groundAt(car.pos.x, car.pos.y), car.pos.y, car.heading, 0);
+    }
+    if (!car.driver) this.seatDriver(car);
+  }
+
+  /** Walk mode ends: every borrowed car back on the road, the drivers who lent them go home. */
+  returnAll(): void {
+    for (const car of this.cars) if (car.borrowed || car.handing !== -1) this.giveBack(car, null);
+    this.walkers = this.walkers.filter((w) => {
+      if (!w.lent) return true;
+      this.group.remove(w.character.root);
+      w.character.dispose();
+      return false;
+    });
+  }
+
+  update(dt: number, walker: WalkController, onHonk: () => void, obstacle?: { x: number; z: number }): void {
     dt = Math.min(dt, 0.05);
     this.time += dt;
     const me = walker.pos;
@@ -301,11 +462,48 @@ export class Traffic {
       if (hidden) return;
     }
     for (const car of this.cars) {
+      const toMe = Math.hypot(me.x - car.pos.x, me.y - car.pos.y);
+      if (car.driver) {
+        // the driver is only animated nearby (and only drawn where you could see them through a window)
+        car.driver.root.visible = toMe < 70;
+        if (toMe < 35) car.driver.update(dt, 0);
+      }
+      if (car.borrowed) {
+        // the player's car: it is where the player drove / left it; back into the traffic once left far behind
+        const h = car.holder;
+        car.pos.x = h.position.x;
+        car.pos.y = h.position.z;
+        car.heading = h.rotation.y;
+        car.speed = 0;
+        car.box.x = car.pos.x;
+        car.box.y = car.pos.y;
+        car.box.rotation = -car.heading;
+        if (walker.currentVehicle !== car.vehicle && toMe > 45) this.giveBack(car, me);
+        continue;
+      }
       if (phys && phys.read(car.id, st)) {
         car.pos.x = st.x;
         car.pos.y = st.z;
         car.heading = st.yaw;
         car.speed = st.vx * Math.sin(st.yaw) + st.vz * Math.cos(st.yaw);
+      }
+      if (car.handing !== -1) {
+        // the player asked for a ride: brakes and hazard lights, then the driver gets out
+        if (phys) phys.drive(car.id, null, this.groundAt(car.pos.x, car.pos.y));
+        else {
+          car.speed = Math.max(0, car.speed - 8 * dt);
+          car.pos.x += Math.sin(car.heading) * car.speed * dt;
+          car.pos.y += Math.cos(car.heading) * car.speed * dt;
+        }
+        if (car.hazard) car.hazard.visible = Math.sin(this.time * Math.PI * 3) > 0;
+        if (car.handing < 0) {
+          if (Math.abs(car.speed) < 0.35) this.stepOut(car, me);
+        } else {
+          car.handing += dt;
+          if (car.handing >= STEP_OUT) this.lend(car);
+        }
+        this.place(car, 0, dt);
+        continue;
       }
       if (phys && car.crashed > 0) {
         // hit: brakes on, hazard lights, then back to its lane
@@ -340,6 +538,7 @@ export class Traffic {
         return along > 0 && along < 5 + car.speed * 0.9 + margin && across < 1.5 + margin * 0.3;
       };
       if (walker.y < 1 && ahead(me, walker.driving ? 1.5 : 0)) blocked = true;
+      if (obstacle && ahead({ x: obstacle.x, y: obstacle.z }, 2)) blocked = true;
       for (const other of this.cars) if (other !== car && ahead(other.pos, 2)) blocked = true;
       car.honked -= dt;
       if (blocked && car.speed < 0.3 && car.honked <= 0 && Math.hypot(me.x - car.pos.x, me.y - car.pos.y) < 7) {
@@ -400,6 +599,15 @@ export class Traffic {
       const visible = toMe < 90;
       w.character.root.visible = visible;
       if (visible) w.character.update(dt, speed);
+    }
+    // drivers who lent their car stroll around for a while; not too many at once
+    if (this.walkers.length > 9) {
+      const i = this.walkers.findIndex((w) => w.lent && Math.hypot(me.x - w.pos.x, me.y - w.pos.y) > 40);
+      if (i >= 0) {
+        const [w] = this.walkers.splice(i, 1);
+        this.group.remove(w.character.root);
+        w.character.dispose();
+      }
     }
   }
 }

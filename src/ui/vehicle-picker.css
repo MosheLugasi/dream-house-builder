@@ -1,0 +1,77 @@
+/* ---- the vehicle picker ("🚗 כלי רכב") ---- */
+.vp-modal .modal {
+  width: min(980px, 94vw);
+}
+.vp-section h3 {
+  margin: 14px 0 6px;
+  font-size: 16px;
+}
+.vp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 10px;
+}
+.vp-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-height: 132px;
+  padding: 8px 6px 10px;
+  border: 1.5px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #f3f7fb, var(--panel));
+  touch-action: manipulation;
+  transition: transform 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+.vp-tile:hover,
+.vp-tile:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 4px 14px rgba(226, 112, 58, 0.25);
+  transform: translateY(-2px);
+}
+.vp-tile:active {
+  transform: scale(0.97);
+}
+.vp-tile:disabled {
+  opacity: 0.45;
+  transform: none;
+  cursor: default;
+}
+.vp-tile img,
+.vp-thumb-wait {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  pointer-events: none;
+}
+.vp-thumb-wait {
+  display: block;
+  border-radius: 50%;
+  background: radial-gradient(circle, #e8edf2 30%, transparent 70%);
+}
+.vp-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+}
+.vp-placing {
+  position: fixed;
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #fff8e6;
+  border: 2px solid #f0b53a;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  font-size: 15px;
+}
+.vp-placing-icon {
+  font-size: 22px;
+}

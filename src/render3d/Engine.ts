@@ -45,7 +45,10 @@ import type { MiniGameId } from '../game/minigames/meta';
 import { installMiniGameVenue, needsVenue } from '../game/minigames/install';
 import { randomLook } from './characterTypes';
 import { LightManager, type LampSource } from './LightManager';
-import { emptyWorld, seatsOf, WalkController, type WalkWorld } from './WalkController';
+import { emptyWorld, seatsOf, WalkController, type WalkVehicle, type WalkWorld } from './WalkController';
+import { VehicleSummoner } from './VehicleSummoner';
+import { findSpawnSpot } from './vehicleSpots';
+import { useVehicles, type VehicleRequest } from '../store/vehicles';
 import { Interactions } from './Interactions';
 import { itemEvents } from './ItemLayer';
 import { sound } from '../audio/sound';
@@ -96,6 +99,11 @@ export class Engine {
   private particles = new Particles();
   private stars = new Stars(this.particles);
   private traffic = new Traffic();
+  /** the vehicle picked in walk mode (B / "🚗 כלי רכב"): play state, one at a time */
+  private summoner = new VehicleSummoner();
+  /** a vehicle picked outside walk mode: summoned once the walk world is ready */
+  private vehicleStart: VehicleRequest | null = null;
+  private unsubVehicles: () => void = () => {};
   /** walk-mode rigid-body physics (Rapier, loaded when walk mode starts; see src/physics) */
   private physics: PhysicsWorld | null = null;
   private physicsLoad = 0;
@@ -180,7 +188,7 @@ export class Engine {
     this.time = this.storeTime = useStore.getState().view.timeOfDay;
     this.atmosphere.setTime(this.time);
     this.realism = new Realism(renderer, this.scene, this.camera, this.atmosphere, this.lights);
-    this.scene.add(this.lights.group, this.particles.group, this.stars.group, this.traffic.group);
+    this.scene.add(this.lights.group, this.particles.group, this.stars.group, this.traffic.group, this.summoner.group);
     this.stars.group.visible = false;
     this.traffic.group.visible = false;
 
@@ -225,6 +233,12 @@ export class Engine {
       st.setView({ firstPerson: !st.view.firstPerson });
     };
     this.walk.onVehicleParked = (id, x, y, rotation) => updateProp(id, { x, y, rotation }, true);
+    // B / "🚗 כלי רכב": the vehicle picker; a choice comes back as a request
+    this.walk.onVehicleMenu = () => useVehicles.getState().setOpen(!useVehicles.getState().open);
+    this.unsubVehicles = useVehicles.subscribe((st, prev) => {
+      if (st.request && st.request !== prev.request) this.onVehicleRequest(st.request);
+    });
+    this.traffic.onSay = (text) => useWalk.getState().toast(text);
     this.adoptLegacyLook();
     this.walk.character.setLook(useProgress.getState().look);
     this.unsubLook = useProgress.subscribe((st, prev) => {
@@ -313,6 +327,7 @@ export class Engine {
     this.stop();
     this.unsub();
     this.unsubLook();
+    this.unsubVehicles();
     this.walk.disable();
     this.stopPhysics();
     if (itemEvents.current) itemEvents.current = null;
@@ -417,7 +432,8 @@ export class Engine {
       walk.update(dt);
       this.games.update(dt);
       this.stars.update(dt, walk);
-      this.traffic.update(dt, walk, () => audio.play('horn', { volume: 0.45 }));
+      this.summoner.update();
+      this.traffic.update(dt, walk, () => audio.play('horn', { volume: 0.45 }), this.summoner.vehicle?.holder.position);
       this.updateHeadlight();
     } else this.controls.update();
     this.particles.update(dt);
@@ -554,6 +570,94 @@ export class Engine {
     };
     // let the walk world (and a freshly built venue) appear first
     setTimeout(go, 250);
+  }
+
+  /**
+   * Summon a catalog vehicle in walk mode (for the picker and for mini-games): it appears on a free
+   * spot next to the walker (or at `at`, a site point), facing the walker's way (or `heading`, a plan
+   * heading like `holder.rotation.y`), and – unless `mount` is false – the player is in the driver's
+   * seat at once. Indoors it appears at the nearest free place outdoors. Only one summoned vehicle
+   * exists: the previous one goes. Play state: never saved, gone when walk mode ends.
+   * Returns the vehicle, or null (not in walk mode, not a vehicle, no free place).
+   */
+  summonVehicle(catalogId: string, opts: { at?: Vec2; heading?: number; colors?: Record<string, string>; mount?: boolean } = {}): WalkVehicle | null {
+    if (this.mode !== 'walk') return null;
+    const def = getFurniture(catalogId);
+    if (!def?.vehicle) return null;
+    const walk = this.walk;
+    let from = opts.at ?? walk.pos;
+    let y = opts.at ? groundHeight(this.roads, opts.at.x, opts.at.y) : walk.y;
+    let heading = opts.heading ?? walk.facing;
+    let exact = !!opts.at;
+    const cur = walk.currentVehicle;
+    if (cur && !opts.at) {
+      // swapping vehicles: the new one takes the place of the one being driven
+      from = { x: cur.holder.position.x, y: cur.holder.position.z };
+      y = cur.holder.position.y;
+      heading = opts.heading ?? cur.holder.rotation.y;
+      exact = true;
+    }
+    if (cur) walk.getOut();
+    this.summoner.clear(walk.world);
+    const spot = findSpawnSpot(walk.world, { x: from.x, z: from.y, y, heading, w: def.size.w, d: def.size.d, exact });
+    if (!spot) {
+      useWalk.getState().toast('אין כאן מקום פנוי לכלי רכב 🙁');
+      return null;
+    }
+    const v = this.summoner.spawn(def, spot, opts.colors);
+    if (!v) return null;
+    this.summoner.extend(walk.world);
+    this.warm.scan(this.scene);
+    if (opts.mount !== false) walk.drive(v);
+    return v;
+  }
+
+  /** Remove the summoned vehicle (the player gets out first). */
+  dismissVehicle(): void {
+    const v = this.summoner.vehicle;
+    if (!v) return;
+    if (this.walk.currentVehicle === v) this.walk.getOut();
+    this.summoner.clear(this.walk.world);
+  }
+
+  /** the vehicle summoned with `summonVehicle` (null = none) */
+  get summonedVehicle(): WalkVehicle | null {
+    return this.summoner.vehicle;
+  }
+
+  /** A choice in the vehicle picker (or a click on the map after one). */
+  private onVehicleRequest(req: VehicleRequest): void {
+    const vehicles = useVehicles.getState();
+    vehicles.done(req.seq);
+    if (this.mode === 'walk') {
+      if (useMiniGame.getState().active) {
+        useWalk.getState().toast('קודם מסיימים את המשחק 🙂');
+        return;
+      }
+      this.summonVehicle(req.catalogId, { at: req.at ?? undefined, heading: req.heading ?? undefined });
+      return;
+    }
+    // outside walk mode: walk mode starts at the clicked place (or the usual place), already driving
+    this.vehicleStart = { ...req, heading: req.heading ?? (req.at ? this.roadHeading(req.at) : null) };
+    const st = useStore.getState();
+    if (req.at && st.scope !== 'site') st.setMode('site');
+    st.setMode('walk');
+  }
+
+  /** On a road: the heading along it (the longer run of road cells); elsewhere the camera's direction. */
+  private roadHeading(p: Vec2): number {
+    const i = Math.floor(p.x / ROAD_CELL);
+    const j = Math.floor(p.y / ROAD_CELL);
+    const has = (a: number, b: number) => this.roads.has(`${a},${b}`);
+    if (has(i, j)) {
+      const ew = (has(i - 1, j) ? 1 : 0) + (has(i + 1, j) ? 1 : 0);
+      const ns = (has(i, j - 1) ? 1 : 0) + (has(i, j + 1) ? 1 : 0);
+      if (ew > ns) return Math.PI / 2;
+      if (ns > ew) return 0;
+    }
+    const dx = p.x - this.camera.position.x;
+    const dz = p.y - this.camera.position.z;
+    return Math.abs(dx) + Math.abs(dz) > 1e-3 ? Math.atan2(dx, dz) : 0;
   }
 
   takePhoto(): void {
@@ -917,6 +1021,12 @@ export class Engine {
         this.pendingSpawn = null;
         this.walk.teleport(start, yaw, y);
       }
+      // walk mode started from the vehicle picker: in the driver's seat right away
+      const vs = this.vehicleStart;
+      if (vs) {
+        this.vehicleStart = null;
+        this.summonVehicle(vs.catalogId, { at: vs.at ?? undefined, heading: vs.heading ?? undefined });
+      }
     }
     this.syncSelection();
     this.syncGhost();
@@ -1065,6 +1175,9 @@ export class Engine {
     this.stars.build(project, world.groundAt);
     this.traffic.setRoads(project.site.roads, world.groundAt, randomLook);
     world.boxes.push(...this.traffic.boxes);
+    // every car on the street can be borrowed (its driver gets out), and the summoned vehicle joins in
+    world.vehicles.push(...this.traffic.vehicles);
+    this.summoner.extend(world);
     return world;
   }
 
@@ -1225,6 +1338,13 @@ export class Engine {
         const centre = toSite(b, { x: cx, y: (lb.minY + lb.maxY) / 2 });
         yaw = Math.atan2(start.x - centre.x, start.y - centre.y);
       }
+      // started from the vehicle picker with a place clicked on the map
+      const vs = this.vehicleStart;
+      if (vs?.at) {
+        start = { ...vs.at };
+        y = groundHeight(this.roads, start.x, start.y);
+        yaw = (vs.heading ?? 0) + Math.PI;
+      }
       this.walk.pos = { ...start };
       this.pendingSpawn = { start, y, yaw };
       this.updateNearBuildings();
@@ -1237,6 +1357,10 @@ export class Engine {
       this.games.stop();
       this.interactions.exitWalk();
       this.walk.disable();
+      // play state: the summoned vehicle goes, borrowed cars go back to the traffic
+      this.summoner.clear(this.walk.world);
+      this.traffic.returnAll();
+      useVehicles.getState().setOpen(false);
       this.stopPhysics();
       this.walk.character.root.visible = false;
       useStore.getState().setHint('');
@@ -1319,6 +1443,8 @@ export class Engine {
     if (this.mode !== 'view3d' || e.button !== 0) return;
     this.pointer = { downX: e.clientX, downY: e.clientY, moved: false, down: true };
     const st = useStore.getState();
+    // choosing where to start driving: a click (not a drag of the view) places the vehicle
+    if (useVehicles.getState().placing) return;
     if (st.tool.type !== 'select') return;
     this.setRay(e);
     const picked = this.pick();
@@ -1411,6 +1537,12 @@ export class Engine {
     const st = useStore.getState();
     const tool = st.tool;
     this.setRay(e);
+    const placing = useVehicles.getState().placing;
+    if (placing) {
+      const p = st.scope === 'site' ? this.floorPoint(0) : null;
+      if (p) useVehicles.getState().summon(placing, p);
+      return;
+    }
     if (tool.type === 'select') {
       if (wasDrag) return;
       if (st.scope === 'building') {

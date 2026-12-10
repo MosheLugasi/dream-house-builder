@@ -233,6 +233,8 @@ export function vehicleLamps(beacon?: [string, string]): VehicleLamps {
     l.beaconA = beaconMat(beacon[0]);
     l.beaconB = beaconMat(beacon[1]);
   }
+  // owned by this one vehicle (whoever removes it for good may dispose them; the rest is shared)
+  for (const m of [l.head, l.tail, l.beaconA, l.beaconB]) if (m) m.userData.instanceOwned = true;
   return l;
 }
 
