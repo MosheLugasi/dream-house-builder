@@ -751,7 +751,7 @@ const AMBULANCE_MODEL: CarModel = {
       const m = k.geo(star, red, s * 1.252, 2.25, -2.1);
       m.rotation.y = Math.PI / 2;
     }
-    k.geo(star, red, 0, 2.3, -3.656);
+    k.geo(starGeo(0.3), red, 0, 1.5, -3.656);
   },
 };
 
