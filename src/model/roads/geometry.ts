@@ -910,7 +910,9 @@ function buildLanes(edges: EdgeGeom[], junctions: JunctionGeom[], tapers: { j: J
         if (a === b) turn = Math.PI;
         const kind = turn > 0.5 ? 1 : turn < -0.5 ? -1 : 0;
         const pairs: [Lane, Lane][] = [];
-        if (kind === 1) pairs.push([ins[a][0], outs[b][0]]);
+        // (a bend of one street: every lane carries on)
+        if (ends.length === 2 && a !== b) ins[a].forEach((l, k) => pairs.push([l, outs[b][Math.min(k, outs[b].length - 1)]]));
+        else if (kind === 1) pairs.push([ins[a][0], outs[b][0]]);
         else if (kind === -1) pairs.push([ins[a][ins[a].length - 1], outs[b][outs[b].length - 1]]);
         else ins[a].forEach((l, k) => pairs.push([l, outs[b][Math.min(k, outs[b].length - 1)]]));
         for (const [li, lo] of pairs) {

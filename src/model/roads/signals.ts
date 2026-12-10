@@ -23,3 +23,6 @@ export function untilGreen(group: number, t: number): number {
   const ph = (((t + (group ? half : 0)) % SIGNAL_CYCLE) + SIGNAL_CYCLE) % SIGNAL_CYCLE;
   return ph < SIGNAL.green ? 0 : SIGNAL_CYCLE - ph;
 }
+
+/** The clock of every traffic light (seconds): advanced by the road view, read by the traffic. */
+export const roadClock = { t: 0 };
