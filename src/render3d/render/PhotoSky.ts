@@ -52,10 +52,21 @@ export interface PhotoSkyParams {
   weather: SkyWeather;
 }
 
+// The panoramas are mapped through the sphere's own uv (u = longitude, v = polar angle, both linear
+// per vertex), so the fragment shader needs no atan / asin and no seam fix: on a software renderer that
+// is most of the cost of a full-screen sky. Each photo's turn is an offset in u (textures repeat in u).
 const VERT = /* glsl */ `
+uniform vec3 turn;
 varying vec3 vDir;
+varying vec3 vU;
+varying float vV;
+const float PI = 3.141592653589793;
+const float LOW = ${((LOW * Math.PI) / 180).toFixed(6)};
 void main() {
   vDir = position;
+  // SphereGeometry: longitude atan2(z, x) = PI - 2 PI uv.x, elevation = PI (uv.y - 0.5)
+  vU = turn / ( 2.0 * PI ) - uv.x;
+  vV = ( PI * ( uv.y - 0.5 ) + LOW ) / ( 0.5 * PI + LOW );
   gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
   // on the far plane: drawn after the scene (see renderOrder), only where nothing else was drawn
   gl_Position.z = gl_Position.w;
@@ -66,35 +77,22 @@ uniform sampler2D sky0;
 uniform sampler2D sky1;
 uniform sampler2D sky2;
 uniform vec3 weight;
-uniform vec3 turn;
 uniform vec3 gain;
 uniform vec3 tint2;
 uniform vec3 sunDir;
 uniform vec3 sunColor;
 uniform vec3 glow;
 varying vec3 vDir;
-const float PI = 3.141592653589793;
-const float LOW = ${((LOW * Math.PI) / 180).toFixed(6)};
-
-// equirect upper hemisphere: v = 1 at the zenith, 0 at LOW below the horizon; derivatives taken from a
-// seam-free longitude so that the mip level does not jump at u = 0 / 1
-vec3 photo( sampler2D t, vec3 d, float a ) {
-  float lon = atan( d.z, d.x ) + a;
-  float el = asin( clamp( d.y, -1.0, 1.0 ) );
-  vec2 uv = vec2( fract( lon / ( 2.0 * PI ) + 0.5 ), clamp( ( el + LOW ) / ( 0.5 * PI + LOW ), 0.0, 1.0 ) );
-  vec2 uv2 = vec2( fract( lon / ( 2.0 * PI ) ), uv.y );
-  vec2 dx = dFdx( uv ), dy = dFdy( uv );
-  vec2 dx2 = dFdx( uv2 ), dy2 = dFdy( uv2 );
-  if ( abs( dx2.x ) + abs( dy2.x ) < abs( dx.x ) + abs( dy.x ) ) { dx = dx2; dy = dy2; }
-  return textureGrad( t, uv, dx, dy ).rgb;
-}
+varying vec3 vU;
+varying float vV;
 
 void main() {
   vec3 d = normalize( vDir );
   vec3 c = vec3( 0.0 );
-  if ( weight.x > 0.001 ) c += photo( sky0, d, turn.x ) * gain.x * weight.x;
-  if ( weight.y > 0.001 ) c += photo( sky1, d, turn.y ) * gain.y * weight.y;
-  if ( weight.z > 0.001 ) c += photo( sky2, d, turn.z ) * gain.z * weight.z * tint2;
+  float v = clamp( vV, 0.0, 1.0 );
+  if ( weight.x > 0.001 ) c += texture2D( sky0, vec2( vU.x, v ) ).rgb * gain.x * weight.x;
+  if ( weight.y > 0.001 ) c += texture2D( sky1, vec2( vU.y, v ) ).rgb * gain.y * weight.y;
+  if ( weight.z > 0.001 ) c += texture2D( sky2, vec2( vU.z, v ) ).rgb * gain.z * weight.z * tint2;
   // our sun: a disc and two glow lobes (aureole + wide forward scattering), none below the horizon
   float s = max( dot( d, sunDir ), 0.0 );
   float above = smoothstep( -0.04, 0.03, d.y );
@@ -143,7 +141,7 @@ export class PhotoSky {
       depthWrite: false,
       fog: false,
     });
-    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(950, 48, 24), this.material);
+    this.mesh = new THREE.Mesh(new THREE.SphereGeometry(950, 96, 48), this.material);
     this.mesh.name = 'photo-sky';
     this.mesh.frustumCulled = false;
     // last of the opaque objects (as three's Sky, which sorts last by its distance): the depth test then

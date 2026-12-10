@@ -503,7 +503,7 @@ const bush: FurnitureDef = {
 
 const HEDGE = { w: 1.6, d: 0.6, h: 1.1 };
 /** generated clipped hedge: twig cards over a dark core (see `GEN`) */
-const HEDGE_MODEL: PlantSpec = { file: 'hedge', leaves: '#4c7a40', tints: { core: ['leaves', '#4c7a40'] }, wind: 0.2, lodDistance: 22 };
+const HEDGE_MODEL: PlantSpec = { file: 'hedge', leaves: '#4c7a40', tints: { core: ['leaves', '#4c7a40'] }, wind: 0.2, lodDistance: 22, cardShadows: false };
 
 function hedgeFallback(c: Colors): THREE.Object3D {
   const k = new Kit();
@@ -562,7 +562,7 @@ function flowerSpots(): Array<{ x: number; z: number; h: number; k: number }> {
 }
 
 /** generated gazania planting (leaf rosettes + flower heads whose petals take the flower colour) */
-const BED_PLANTS: PlantSpec = { file: 'flowers', leaves: '#5a7238', tints: { flowers: ['flowers', '#ffffff'] }, wind: 0.5, lodDistance: 16 };
+const BED_PLANTS: PlantSpec = { file: 'flowers', leaves: '#5a7238', tints: { flowers: ['flowers', '#ffffff'] }, wind: 0.5, lodDistance: 16, cardShadows: false };
 const BED_SOIL_Y = 0.17;
 
 /** the procedural planting: until the model has loaded, and in Node */

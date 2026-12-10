@@ -108,6 +108,8 @@ export interface PlantSpec {
   fitBox?: boolean;
   /** the leaves sway in the wind (`addWind` amount; the model's height unit is the metre) */
   wind?: number;
+  /** false: leaf cards cast no shadow (a hedge's solid core does; saves the cards' fill in the shadow map) */
+  cardShadows?: boolean;
 }
 
 const tinted = new Map<string, THREE.MeshStandardMaterial>();
@@ -153,7 +155,7 @@ function levelGroup(lv: Level[], c: Colors, spec: PlantSpec): THREE.Group {
     const m = new THREE.Mesh(l.geo, mat);
     m.matrixAutoUpdate = false;
     m.matrix.copy(l.matrix);
-    m.castShadow = true;
+    m.castShadow = spec.cardShadows !== false || !(l.mat.alphaTest > 0);
     m.receiveShadow = true;
     g.add(m);
   }
