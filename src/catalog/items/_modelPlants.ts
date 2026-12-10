@@ -1,6 +1,7 @@
 /**
  * Photographic plant models (glTF with bark / leaf-card textures, `public/assets/plants/`; credits and
- * licences in `public/assets/CREDITS.md`). Same pattern as the cars: `build()` returns at once with the
+ * licences in `public/assets/CREDITS.md`), also used for a few photographic furniture models
+ * (`public/assets/furniture/`, `fitBox`). Same pattern as the cars: `build()` returns at once with the
  * procedural plant (always in Node / tests), the shared parsed model replaces it when it has loaded.
  * Geometry and textures are shared by every instance; the colour slots tint the leaf / bark textures.
  */
@@ -27,10 +28,13 @@ interface PlantModel {
 const models = new Map<string, PlantModel>();
 const pending = new Map<string, Promise<PlantModel>>();
 
+/** `file` is relative to `plants/` unless it names its folder (`furniture/sideboard`) */
+export const modelPath = (file: string): string => `${file.includes('/') ? file : `plants/${file}`}.glb`;
+
 function loadPlant(file: string): Promise<PlantModel> {
   let p = pending.get(file);
   if (!p) {
-    p = loadGLB(`plants/${file}.glb`).then((g) => {
+    p = loadGLB(modelPath(file)).then((g) => {
       g.scene.updateMatrixWorld(true);
       const level = (name: string): Level[] => {
         const out: Level[] = [];
@@ -100,6 +104,8 @@ export interface PlantSpec {
   stretch?: number;
   /** keep the model's origin (the trunk) on the footprint centre instead of centring its bounding box */
   anchorBase?: boolean;
+  /** furniture: scale each axis so that the model fills the item's box exactly (resizing then stretches it like any item) */
+  fitBox?: boolean;
   /** the leaves sway in the wind (`addWind` amount; the model's height unit is the metre) */
   wind?: number;
 }
@@ -165,6 +171,15 @@ function attach(root: THREE.Group, m: PlantModel, c: Colors, spec: PlantSpec, si
     sz.z = 2 * Math.max(-m.box.min.z, m.box.max.z);
   }
   // fit the model (centred on its footprint) into the item's size; copies scale relative to that
+  if (spec.fitBox) {
+    const lod = new THREE.LOD();
+    lod.addLevel(levelGroup(m.lod0, c, spec), 0);
+    lod.addLevel(levelGroup(m.lod1, c, spec), spec.lodDistance ?? 30);
+    lod.scale.set(size.w / sz.x, size.h / sz.y, size.d / sz.z);
+    lod.position.set(-ctr.x * lod.scale.x, -m.box.min.y * lod.scale.y, -ctr.z * lod.scale.z);
+    root.add(lod);
+    return;
+  }
   const st = spec.stretch ?? 1;
   const fit = Math.min(size.h / sz.y, (spec.overhang ?? 1) * Math.min(size.w / (sz.x * st), size.d / (sz.z * st))) * 0.98;
   for (const cp of copies) {

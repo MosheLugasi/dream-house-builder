@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { FURNITURE, resolveColors } from '../src/catalog';
-import { usedPlantFiles } from '../src/catalog/items/_modelPlants';
+import { modelPath, usedPlantFiles } from '../src/catalog/items/_modelPlants';
 import { CATALOG } from '../src/materials/catalog';
 import { SKY_PHOTOS } from '../src/render3d/render/PhotoSky';
 import { tieredPath } from '../src/assets/loader';
 
 // the committed files (names only: nothing is loaded) and the credits
-const FILES = new Set(Object.keys(import.meta.glob('../public/assets/{plants,sky,textures}/**/*.{glb,webp}', { query: '?url' })).map((k) => k.replace('../public/assets/', '')));
+const FILES = new Set(Object.keys(import.meta.glob('../public/assets/{plants,furniture,sky,textures}/**/*.{glb,webp}', { query: '?url' })).map((k) => k.replace('../public/assets/', '')));
 const credits = Object.values(import.meta.glob<string>('../public/assets/CREDITS.md', { query: '?raw', import: 'default', eager: true }))[0];
 const existsSync = (p: string) => FILES.has(p);
 const asset = (p: string) => p;
@@ -19,9 +19,9 @@ describe('nature assets', () => {
     const files = usedPlantFiles();
     expect(files).toEqual(expect.arrayContaining(['oak', 'bush', 'olive', 'lemon', 'ficus', 'pine', 'cypress', 'hedge', 'flowers']));
     for (const f of files) {
-      expect(existsSync(asset(`plants/${f}.glb`)), f).toBe(true);
-      expect(existsSync(asset(tieredPath(`plants/${f}.glb`, 'lite'))), `${f}-lo`).toBe(true);
-      expect(credits.includes(`\`${f}.glb\``), `${f} in CREDITS.md`).toBe(true);
+      expect(existsSync(asset(modelPath(f))), f).toBe(true);
+      expect(existsSync(asset(tieredPath(modelPath(f), 'lite'))), `${f}-lo`).toBe(true);
+      expect(credits.includes(`\`${modelPath(f).split('/').pop()}\``), `${f} in CREDITS.md`).toBe(true);
     }
   });
 

@@ -49,12 +49,22 @@ plantings are generated the same way from the same leaf cards.
 |---|---|---|---|
 | `olive.glb` (עץ זית) | "Shrub 02" – https://polyhaven.com/a/shrub_02 (Rico Cilliers) | "Bark Willow 02" – https://polyhaven.com/a/bark_willow_02 (Charlotte Baglioni) | CC0 1.0 |
 | `lemon.glb` (עץ לימון) | "Island Tree 01" – https://polyhaven.com/a/island_tree_01 (Rob Tuytel, Rico Cilliers) | "Chinese Hackberry Bark" – https://polyhaven.com/a/chinese_hackberry_bark (Charlotte Baglioni) | CC0 1.0 |
-| `ficus.glb` (עץ פיקוס), `hedge.glb` (גדר חיה) | "Island Tree 03" – https://polyhaven.com/a/island_tree_03 (Rob Tuytel, Rico Cilliers) | "Chinese Hackberry Bark" (as above) | CC0 1.0 |
+| `ficus.glb` (עץ פיקוס), `hedge.glb` (גדר חיה), `ficus-potted.glb` (עציץ גדול) | "Island Tree 03" – https://polyhaven.com/a/island_tree_03 (Rob Tuytel, Rico Cilliers) | "Chinese Hackberry Bark" (as above) | CC0 1.0 |
 | `pine.glb` (אורן ירושלים) | "Pine Tree 01" – https://polyhaven.com/a/pine_tree_01 (Rob Tuytel, Rico Cilliers) | "Pine Bark" – https://polyhaven.com/a/pine_bark (Dimitrios Savva) | CC0 1.0 |
 | `cypress.glb` (ברוש) | "Fir Tree 01" – https://polyhaven.com/a/fir_tree_01 (Rob Tuytel, Rico Cilliers) | "Japanese Cedar Bark" – https://polyhaven.com/a/japanese_cedar_bark (Charlotte Baglioni) | CC0 1.0 |
 | `flowers.glb` (ערוגת פרחים) | "Flower Gazania" – https://polyhaven.com/a/flower_gazania (James Ray Cock, Jenelle van Heerden); petals made neutral so the game can colour them | – | CC0 1.0 |
 
 `oak-lo.glb` and `bush-lo.glb` are the CC BY models above with their textures halved (512 px).
+
+## Furniture – `furniture/` (CC0)
+
+Poly Haven models, joined per material, simplified with meshoptimizer, textures (colour, normal, AO / roughness /
+metalness) resized to 1024 px WebP (`-lo`: 512 px and half the triangles), meshopt-compressed. The game stretches
+them to the item's size and tints them by the item's colours.
+
+| File | Source | Author | Licence |
+|---|---|---|---|
+| `sideboard.glb` (מזנון) | "Modern Wooden Cabinet" – https://polyhaven.com/a/modern_wooden_cabinet | Patrik Pangerl | CC0 1.0 |
 
 ## Texture sets – `textures/` (CC0)
 

@@ -1,6 +1,8 @@
+import type * as THREE from 'three';
 import type { FurnitureDef } from '../types';
 import { D, INK_SOFT, Kit, LINE_THIN, M, PAL, arcPanelGeo, ellipseShape, roundedRectShape, sym, tint } from '../kit';
 import { cabinet, slot } from './_parts';
+import { modelPlant, type PlantSpec } from './_modelPlants';
 
 const diningTable: FurnitureDef = {
   id: 'dining-table',
@@ -197,37 +199,43 @@ const barStool: FurnitureDef = {
     }),
 };
 
+/** photographic mid-century sideboard (Poly Haven, see public/assets/CREDITS.md); the procedural one is the fallback */
+const SIDEBOARD_MODEL: PlantSpec = { file: 'furniture/sideboard', leaves: PAL.walnut, tints: { modern_wooden_cabinet: ['wood', PAL.walnut] }, fitBox: true };
+
+function sideboardFallback(c: Record<string, string>): THREE.Object3D {
+  const k = new Kit();
+  const wood = M.wood(c.wood);
+  cabinet(k, {
+    w: 1.6,
+    h: 0.8,
+    d: 0.45,
+    body: wood,
+    front: M.wood(c.fronts),
+    cols: [
+      [{ kind: 'door', hinge: 'l' }],
+      [{ kind: 'drawer' }, { kind: 'drawer' }, { kind: 'drawer' }],
+      [{ kind: 'door', hinge: 'r' }],
+    ],
+    base: 'legs',
+    baseH: 0.2,
+    baseMat: wood,
+    top: wood,
+    topT: 0.024,
+    handle: 'knob',
+    handleMat: M.brass(),
+    doorHandle: 'mid',
+  });
+  return k.g;
+}
+
 const sideboard: FurnitureDef = {
   id: 'sideboard',
   name: 'מזנון',
   category: 'dining',
   size: { w: 1.6, d: 0.45, h: 0.8 },
   colors: [slot('wood', 'גוף', PAL.walnut), slot('fronts', 'חזיתות', PAL.walnut)],
-  build: ({ colors: c }) => {
-    const k = new Kit();
-    const wood = M.wood(c.wood);
-    cabinet(k, {
-      w: 1.6,
-      h: 0.8,
-      d: 0.45,
-      body: wood,
-      front: M.wood(c.fronts),
-      cols: [
-        [{ kind: 'door', hinge: 'l' }],
-        [{ kind: 'drawer' }, { kind: 'drawer' }, { kind: 'drawer' }],
-        [{ kind: 'door', hinge: 'r' }],
-      ],
-      base: 'legs',
-      baseH: 0.2,
-      baseMat: wood,
-      top: wood,
-      topT: 0.024,
-      handle: 'knob',
-      handleMat: M.brass(),
-      doorHandle: 'mid',
-    });
-    return k.g;
-  },
+  noBake: true,
+  build: ({ colors: c }) => modelPlant('sideboard', c, SIDEBOARD_MODEL, sideboard.size, () => sideboardFallback(c)),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
       D.rr(ctx, 0, 0, 1.6, 0.45, 0.008, tint(c.wood, 0.35));
