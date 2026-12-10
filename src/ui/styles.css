@@ -1202,6 +1202,15 @@ kbd {
 .mode-walk .time-control {
   top: 56px;
 }
+/* 3D view: the time control sits at the left (its own direction is ltr, so inset-inline-end put it on
+   the right, hidden under the chips), and the chips wrap before they reach it */
+.mode-view3d .time-control {
+  right: auto;
+  left: 12px;
+}
+.mode-view3d .view-controls {
+  inset-inline-end: 292px;
+}
 
 /* ---- play: HUD, toasts, stickers ---- */
 .walk-tools {
