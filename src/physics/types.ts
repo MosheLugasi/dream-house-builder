@@ -1,7 +1,7 @@
 import type * as THREE from 'three';
 import type { FurnitureDef } from '../catalog/types';
 import type { WalkWorld } from '../render3d/WalkController';
-import type { DriveIntent } from './drive';
+import type { DriveIntent, TyreModel } from './drive';
 import type { PhysMaterial } from './profile';
 
 /**
@@ -9,7 +9,7 @@ import type { PhysMaterial } from './profile';
  * `world.ts`, loaded lazily with Rapier when walk mode starts). Importing this file never loads Rapier.
  */
 
-export type { DriveIntent } from './drive';
+export type { DriveIntent, TyreModel } from './drive';
 
 /** Pose and planar velocity of a vehicle body (plan x / y = 3D x / z). */
 export interface VehicleState {
@@ -86,6 +86,8 @@ export interface WalkPhysics {
   setDriven(id: string | null): void;
   /** what the driver / the traffic AI wants for the next step (null = brakes on: it skids to a stop) */
   drive(id: string, intent: DriveIntent | null, y: number): void;
+  /** the player's motor vehicle: its own tyre model (engine, brakes, grip) drives the body (null = back to `drive`) */
+  simulate(id: string, model: TyreModel | null, y: number): void;
   /** flying (ramps): the planar velocity is set directly, no tyres */
   fly(id: string, vx: number, vz: number, yawRate: number, y: number): void;
   read(id: string, out: VehicleState): boolean;

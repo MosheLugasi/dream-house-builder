@@ -36,7 +36,11 @@ export type Sfx =
   | 'bark'
   | 'meow'
   | 'purr'
-  | 'yawn';
+  | 'yawn'
+  // vehicle damage: crumpling metal, a lamp's glass breaking, a wrench repairing
+  | 'crunch'
+  | 'glass'
+  | 'repair';
 
 /** Continuous sounds that are switched on and off (the last four: emergency sirens and the ice-cream van's tune). */
 export type Loop = 'tv' | 'tap' | 'shower' | 'washing' | 'fan' | 'stove' | 'fountain' | 'swing' | 'siren-police' | 'siren-ambulance' | 'siren-fire' | 'ice-cream';
@@ -69,6 +73,12 @@ export interface VehicleSound {
   speed: number;
   /** 0…1 accelerator */
   throttle: number;
+  /** Optional engine speed, 0…1 of the redline (the driving simulation's gearbox; without it the sound guesses from `speed`) */
+  rpm?: number;
+  /** Optional gear (−1 = reverse); a change is heard as a shift */
+  gear?: number;
+  /** Optional 0…1 how hard the tyres slide (screech) */
+  skid?: number;
 }
 
 export interface AudioEngine {

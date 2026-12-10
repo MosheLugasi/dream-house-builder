@@ -708,6 +708,46 @@ export const SFX: Record<Sfx, Recipe> = {
     // the breath out at the end
     swish(v, out, t + d * 0.55, [900, 600], d * 0.6, 0.6, 0.5, 'pink', 0.3);
   },
+
+  crunch(v, out, t, r) {
+    // a car body crumpling: a dull blow, a burst of tearing metal, an inharmonic ring
+    thump(v, out, t, 110, 48, 0.07, 0.9, 0.08);
+    tick(v, out, t, 260, 0.7, 0.03, 1.1, 'brown', 'lowpass');
+    const n = 5 + Math.floor(r() * 4);
+    for (let i = 0; i < n; i++) {
+      const at = t + 0.005 + r() * 0.22 * (i / n + 0.2);
+      tick(v, out, at, rr(r, 500, 2400), rr(r, 1.5, 4), rr(r, 0.008, 0.025), rr(r, 0.35, 0.8), 'white');
+    }
+    for (const [f, tau, lv] of [
+      [rr(r, 380, 460), 0.09, 0.16],
+      [rr(r, 990, 1150), 0.07, 0.1],
+      [rr(r, 1620, 1900), 0.05, 0.07],
+    ] as const)
+      ping(v, out, t + 0.01, f, tau, lv, 'triangle', 0.002);
+    swish(v, out, t + 0.04, [1800, 900], 0.28, 1.2, 0.35, 'pink', 0.15);
+  },
+
+  glass(v, out, t, r) {
+    // a lamp lens shattering: a sharp crack, then shards tinkling down
+    tick(v, out, t, 3800, 1.2, 0.012, 0.9, 'white', 'highpass');
+    const n = 7 + Math.floor(r() * 5);
+    for (let i = 0; i < n; i++) {
+      const at = t + 0.02 + r() * 0.45 * Math.sqrt(i / n);
+      ping(v, out, at, rr(r, 2600, 6200), rr(r, 0.02, 0.05), rr(r, 0.06, 0.16), 'sine', 0.001);
+    }
+    swish(v, out, t, [6000, 3500], 0.18, 1, 0.3, 'white', 0.1);
+  },
+
+  repair(v, out, t, r) {
+    // a ratchet wrench, then a bright "good as new" chime
+    for (let i = 0; i < 6; i++) tick(v, out, t + i * 0.075, rr(r, 2900, 3300), 4, 0.006, 0.55, 'white');
+    for (const [at, f] of [
+      [0.5, 784],
+      [0.6, 988],
+      [0.7, 1319],
+    ] as const)
+      chime(v, out, t + at, f, 0.35, 0.22);
+  },
 };
 
 const info = (gain: number, minGap: number, maxDur: number, jitter = 0.04): SfxInfo => ({ gain, minGap, maxDur, jitter });
@@ -745,4 +785,7 @@ export const SFX_INFO: Record<Sfx, SfxInfo> = {
   meow: info(0.66, 0.5, 1.1, 0.06),
   purr: info(0.4, 1.2, 2.0, 0.04),
   yawn: info(0.71, 0.8, 1.8, 0.05),
+  crunch: info(0.8, 0.09, 1.0, 0.08),
+  glass: info(0.5, 0.15, 1.2, 0.06),
+  repair: info(0.45, 0.8, 2.2, 0.02),
 };

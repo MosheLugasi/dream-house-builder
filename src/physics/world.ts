@@ -5,7 +5,7 @@ import type { FurnitureDef } from '../catalog/types';
 import type { WalkBox, WalkWorld } from '../render3d/WalkController';
 import { surfaceTop } from '../render3d/walkSurfaces';
 import { pointInPolygon } from '../model/geom';
-import { applyDrive, applySkid, forwardSpeed, yawOfQuat, type DriveIntent, type PlanarVelocity } from './drive';
+import { applyDrive, applySkid, forwardSpeed, yawOfQuat, type DriveIntent, type PlanarVelocity, type TyreModel } from './drive';
 import { overlapDepth, projectBox, wallBox, type PlanBox } from './footprint';
 import { bodyGroups, GROUP, groups, physicsProfile, type PhysicsProfile, type PhysMaterial } from './profile';
 import type { ImpactEvent, ImpactKind, VehicleState, WalkerBody, WalkItem, WalkPhysics } from './types';
@@ -64,6 +64,8 @@ interface Rec {
   wx: number;
   wz: number;
   intent: DriveIntent | null;
+  /** the player's motor vehicle: a full tyre model instead of `intent` */
+  sim: TyreModel | null;
   air: PlanarVelocity | null;
   /** planar bodies: height of the body origin */
   y: number;
@@ -406,6 +408,7 @@ export class PhysicsWorld implements WalkPhysics {
       wx: holder.position.x,
       wz: holder.position.z,
       intent: null,
+      sim: null,
       air: null,
       y: pos.y,
       pre: { vx: 0, vz: 0, w: 0 },
@@ -604,6 +607,7 @@ export class PhysicsWorld implements WalkPhysics {
     if (prev) {
       prev.driven = false;
       prev.intent = null;
+      prev.sim = null;
       prev.air = null;
       prev.body.enableCcd(!prev.profile.planar);
       if (!prev.profile.planar) {
@@ -642,9 +646,20 @@ export class PhysicsWorld implements WalkPhysics {
     const rec = this.recs.get(id);
     if (!rec) return;
     rec.intent = intent;
+    rec.sim = null;
     rec.air = null;
     rec.y = y;
     if (intent && rec.body.isSleeping() && (Math.abs(intent.speed) > 0.01 || Math.abs(intent.yawRate) > 0.01)) rec.body.wakeUp();
+  }
+
+  simulate(id: string, model: TyreModel | null, y: number): void {
+    const rec = this.recs.get(id);
+    if (!rec) return;
+    rec.sim = model;
+    rec.intent = null;
+    rec.air = null;
+    rec.y = y;
+    if (model && rec.body.isSleeping()) rec.body.wakeUp();
   }
 
   fly(id: string, vx: number, vz: number, yawRate: number, y: number): void {
@@ -881,7 +896,7 @@ export class PhysicsWorld implements WalkPhysics {
       if (!r.enabled) continue;
       const b = r.body;
       const sleeping = b.isSleeping();
-      if (sleeping && !r.intent && !r.air) continue;
+      if (sleeping && !r.intent && !r.air && !r.sim) continue;
       const lv = b.linvel(this.sv);
       const av = b.angvel(this.sw);
       v.vx = lv.x;
@@ -893,7 +908,8 @@ export class PhysicsWorld implements WalkPhysics {
         v.vx = r.air.vx;
         v.vz = r.air.vz;
         v.w = r.air.w;
-      } else if (r.intent) applyDrive(v, yaw, r.intent, h);
+      } else if (r.sim) r.sim.step(v, yaw, h);
+      else if (r.intent) applyDrive(v, yaw, r.intent, h);
       else applySkid(v, h);
       this.tv.x = v.vx;
       this.tv.y = 0;
@@ -908,7 +924,7 @@ export class PhysicsWorld implements WalkPhysics {
       r.pre.w = v.w;
       // planar bodies ride at their height (the driver's surfaces, or the ground under parked / traffic cars)
       const p = b.translation(this.sp);
-      const want = r.driven || r.intent || r.air ? r.y : ground ? ground(p.x, p.z) : p.y;
+      const want = r.driven || r.intent || r.air || r.sim ? r.y : ground ? ground(p.x, p.z) : p.y;
       if (Math.abs(p.y - want) > 1e-3) {
         this.tv.x = p.x;
         this.tv.y = want;

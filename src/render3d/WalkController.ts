@@ -14,6 +14,8 @@ import type { VehicleState, WalkItem, WalkPhysics } from '../physics/types';
 import { PLAYER_TYRES, type DriveIntent } from '../physics/drive';
 import type { BeaconRuntime } from '../catalog/types';
 import { findExitSpot, hornOf, leans, pedalled, riderRig, specialLoop, vehicleIcon, wallBetween } from './vehicleSpots';
+import { MotorDriver, type DriveAssist } from './drive/MotorDriver';
+import type { GroundKind } from '../physics/vehicleParams';
 
 export type { WalkSurface } from './walkSurfaces';
 
@@ -419,6 +421,16 @@ export class WalkController {
   private stepped = false;
   /** camera shake after a crash, 0..1 */
   private shake = 0;
+  /** the motor vehicle's driving simulation (null: bicycles, scooters, boards keep the simple model) */
+  private motor: MotorDriver | null = null;
+  /** driving assist from the player's settings ('easy': more grip, traction and stability control) */
+  driveAssist: DriveAssist = 'realistic';
+  /** what the ground is under a point (tyre grip); set by the engine */
+  groundKind: ((x: number, z: number) => GroundKind) | null = null;
+  /** the state of the vehicle being driven: engine power left, steering pull, damage 0..1 (set by the damage system) */
+  vehicleCondition: ((id: string) => { power: number; pull: number; damage: number } | null) | null = null;
+  /** X while driving: repair the vehicle */
+  onRepair: (() => void) | null = null;
   private skip = new Set<string>();
   private skipKey: unknown[] = [];
 
@@ -545,6 +557,11 @@ export class WalkController {
 
   get currentVehicle(): WalkVehicle | null {
     return this.vehicle;
+  }
+
+  /** the driving simulation of the motor vehicle being driven (null: none, or a bicycle / scooter / board) */
+  get motorDriver(): MotorDriver | null {
+    return this.vehicle ? this.motor : null;
   }
 
   /** signed speed of the vehicle being driven, m/s */
@@ -857,6 +874,9 @@ export class WalkController {
     v.holder.rotation.set(0, heading, 0);
     this.yaw = heading + Math.PI;
     this.vWritten.x = NaN;
+    this.motor?.restore();
+    this.motor = MotorDriver.for(v.def);
+    this.motor?.reset(0, heading);
     if (this.physics?.ensureVehicle(v)) this.physics.setDriven(v.id);
     audio.play(spec.kind === 'car' || spec.kind === 'bus' || spec.kind === 'truck' ? 'door-close' : 'sit', { volume: 0.7 });
   }
@@ -866,6 +886,9 @@ export class WalkController {
     if (!v) return;
     this.toggleSpecial(false);
     this.vehicle = null;
+    this.motor?.restore();
+    this.motor = null;
+    this.keys.delete('Space');
     audio.setVehicle(null);
     v.holder.rotation.x = 0;
     v.holder.rotation.z = 0;
@@ -920,7 +943,7 @@ export class WalkController {
   /** Space while riding a two-wheeler / board: a hop (ollie) */
   private hop(): void {
     const v = this.vehicle;
-    if (!v || this.vAir || !this.agile(v)) return;
+    if (!v || this.vAir || !this.agile(v) || this.motor?.handbrake) return;
     const phi = v.holder.rotation.y;
     const slope = this.vSurface ? surfaceSlopeAlong(this.vSurface, v.holder.position.x, v.holder.position.z, Math.sin(phi), Math.cos(phi)) : 0;
     const horiz = this.vSpeed * Math.cos(Math.atan(slope));
@@ -961,13 +984,18 @@ export class WalkController {
     // rigid-body physics: the controller decides how fast and where to, the solver resolves the crashes
     const phys = this.physics && this.physics.ensureVehicle(v) ? this.physics : null;
     const st = this.pState;
-    if (phys) {
-      phys.setDriven(v.id);
+    const motor = this.motor;
+    {
       const w = this.vWritten;
-      // a game moved the vehicle (respawn) or changed its speed: tell the body
-      if (Number.isNaN(w.x) || Math.abs(holder.position.x - w.x) > 1e-3 || Math.abs(holder.position.z - w.z) > 1e-3 || Math.abs(holder.rotation.y - w.yaw) > 1e-4) {
-        phys.place(v.id, holder.position.x, y0, holder.position.z, phi, this.vSpeed);
-      } else if (this.vSpeed !== w.speed) phys.setSpeed(v.id, this.vSpeed);
+      // a game moved the vehicle (respawn) or changed its speed: tell the body (and the engine / gearbox)
+      const moved = Number.isNaN(w.x) || Math.abs(holder.position.x - w.x) > 1e-3 || Math.abs(holder.position.z - w.z) > 1e-3 || Math.abs(holder.rotation.y - w.yaw) > 1e-4;
+      const respeed = !moved && this.vSpeed !== w.speed;
+      if (phys) {
+        phys.setDriven(v.id);
+        if (moved) phys.place(v.id, holder.position.x, y0, holder.position.z, phi, this.vSpeed);
+        else if (respeed) phys.setSpeed(v.id, this.vSpeed);
+      }
+      if (motor && (moved || respeed)) motor.reset(this.vSpeed, phi);
     }
 
     if (!this.vAir) {
@@ -975,13 +1003,17 @@ export class WalkController {
       const slope = this.vSurface ? surfaceSlopeAlong(this.vSurface, holder.position.x, holder.position.z, Math.sin(phi), Math.cos(phi)) : 0;
       theta = Math.atan(slope);
       const coast = (body?.userData.coast as number | undefined) ?? 1;
-      if (gas > 0) {
+      if (motor) {
+        // the simulation decides the speed (below)
+      } else if (gas > 0) {
         if (this.vSpeed < max) this.vSpeed = Math.min(max, this.vSpeed + spec.acceleration * dt * (this.vSpeed < 0 ? 2.5 : 1));
       } else if (gas < 0) {
         if (this.vSpeed > 0) this.vSpeed -= spec.acceleration * 2.5 * dt;
         else if (this.vSpeed > -max * 0.3) this.vSpeed = Math.max(-max * 0.3, this.vSpeed - spec.acceleration * 0.7 * dt);
       } else this.vSpeed -= Math.sign(this.vSpeed) * Math.min(Math.abs(this.vSpeed), (0.6 + Math.abs(this.vSpeed) * 0.25) * coast * dt);
-      if (surfs) {
+      if (motor) {
+        // (gravity along a ramp is part of the simulation)
+      } else if (surfs) {
         // gravity along a ramp; faster than the top speed (downhill) only with some drag
         this.vSpeed -= GRAVITY * Math.sin(theta) * dt;
         if (Math.abs(this.vSpeed) > max) this.vSpeed -= Math.sign(this.vSpeed) * Math.min(Math.abs(this.vSpeed) - max, 1.5 * dt);
@@ -990,10 +1022,39 @@ export class WalkController {
 
       // steering eases in and gets gentler at speed
       const limit = spec.maxSteer * (1 - 0.55 * Math.min(1, Math.abs(this.vSpeed) / max));
-      this.steer += (turn * limit - this.steer) * Math.min(1, dt * 6);
+      if (!motor) this.steer += (turn * limit - this.steer) * Math.min(1, dt * 6);
       const yawRate = -(this.vSpeed / spec.wheelbase) * Math.tan(this.steer);
       let horiz = this.vSpeed * Math.cos(theta);
-      if (phys) {
+      if (motor) {
+        // engine, gearbox, brakes, handbrake and tyres (physics/vehicleSim.ts); the solver handles the crashes
+        const cond = this.vehicleCondition?.(v.id);
+        motor.input({ gas, turn, hand: k.has('Space') }, { assist: this.driveAssist, slope: theta, power: cond?.power ?? 1, pull: cond?.pull ?? 0, ground: this.groundKind }, holder, dt);
+        this.steer = motor.steer;
+        if (phys) {
+          phys.simulate(v.id, motor.sim, y0);
+          this.stepPhysics(dt);
+          phys.read(v.id, st);
+          p = { x: st.x, y: st.z };
+          phi = st.yaw;
+          motor.vel.vx = st.vx;
+          motor.vel.vz = st.vz;
+          motor.vel.w = st.yawRate;
+        } else {
+          motor.sim.step(motor.vel, phi, dt);
+          phi += motor.vel.w * dt;
+          p = { x: holder.position.x + motor.vel.vx * dt, y: holder.position.z + motor.vel.vz * dt };
+          const before = { ...p };
+          this.resolveCollisions(p, spec.radius, v.id);
+          if (Math.hypot(p.x - before.x, p.y - before.y) > 1e-4) {
+            // bumped into something
+            motor.vel.vx *= 0.5;
+            motor.vel.vz *= 0.5;
+            motor.vel.w *= 0.5;
+          }
+        }
+        horiz = motor.forwardOf(phi);
+        this.vSpeed = horiz / Math.max(0.3, Math.cos(theta));
+      } else if (phys) {
         this.intent.speed = horiz;
         this.intent.yawRate = yawRate;
         phys.drive(v.id, this.intent, y0);
@@ -1022,6 +1083,7 @@ export class WalkController {
           this.vSpeed *= -0.25;
           ground = this.world.groundAt(p.x, p.y);
           phys?.place(v.id, p.x, y0, p.y, phi, this.vSpeed);
+          motor?.reset(this.vSpeed, phi);
         }
         let surf: WalkSurface | null = null;
         const top = surfaceTop(surfs, p.x, p.y, y0 + VEHICLE_STEP);
@@ -1054,6 +1116,10 @@ export class WalkController {
     } else {
       // ---- in the air: ballistic, spins with A/D
       this.airT += dt;
+      if (motor) {
+        motor.sim.controls.throttle = gas > 0 ? 1 : 0;
+        motor.sim.free(dt);
+      }
       this.vVy -= GRAVITY * dt;
       if (agile) {
         const want = -turn * AIR_SPIN;
@@ -1097,6 +1163,7 @@ export class WalkController {
         phi = this.land(p, phi, ground, surf, agile);
         hy = ground;
         phys?.place(v.id, p.x, ground, p.y, phi, this.vSpeed);
+        motor?.reset(this.vSpeed * Math.cos(Math.atan(surf ? surfaceSlopeAlong(surf, p.x, p.y, Math.sin(phi), Math.cos(phi)) : 0)), phi);
         theta = Math.atan(surf ? surfaceSlopeAlong(surf, p.x, p.y, Math.sin(phi), Math.cos(phi)) : 0);
       }
     }
@@ -1117,21 +1184,31 @@ export class WalkController {
       ? Math.max(-lean, Math.min(lean, this.steer * this.vSpeed * (spec.kind === 'motorcycle' ? 0.11 : 0.085)))
       : Math.max(-0.045, Math.min(0.045, -this.steer * this.vSpeed * 0.006));
     let pitch = twoWheels ? 0 : Math.max(-0.03, Math.min(0.03, -accel * 0.004));
+    if (motor) {
+      // the body on its springs (pitch when braking / accelerating, roll in corners); motorbikes lean
+      roll = motor.p.twoWheels ? motor.sim.lean : motor.sim.roll;
+      pitch = motor.p.twoWheels ? 0 : motor.sim.pitch;
+    }
     if (this.vAir) {
       roll = 0;
       pitch = holder.rotation.x;
     } else if (surfs) pitch -= theta;
-    holder.rotation.z += (roll - holder.rotation.z) * Math.min(1, dt * 6);
-    holder.rotation.x += (pitch - holder.rotation.x) * Math.min(1, dt * (this.vSurface ? 14 : 5));
+    holder.rotation.z += (roll - holder.rotation.z) * Math.min(1, dt * (motor ? 20 : 6));
+    holder.rotation.x += (pitch - holder.rotation.x) * Math.min(1, dt * (this.vSurface || motor ? 14 : 5));
     if (this.rode > 5) {
       report(pedalled(spec) ? 'cycled' : 'drove', this.rode);
       this.rode = 0;
     }
-    audio.setVehicle({ kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: Math.max(0, gas * Math.sign(this.vSpeed || 1)) });
-
-    for (const w of (body?.userData.wheels ?? holder.userData.wheels ?? []) as WheelPart[]) {
-      w.spin.rotation.x += (this.vSpeed * dt) / Math.max(0.05, w.radius);
-      if (w.steer) w.steer.rotation.y = -this.steer;
+    if (motor) {
+      const sim = motor.sim;
+      audio.setVehicle({ kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: sim.controls.throttle, rpm: sim.rev, gear: sim.gear, skid: this.vAir ? 0 : sim.skid });
+      motor.drawWheels(holder, dt, this.vAir);
+    } else {
+      audio.setVehicle({ kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: Math.max(0, gas * Math.sign(this.vSpeed || 1)) });
+      for (const w of (body?.userData.wheels ?? holder.userData.wheels ?? []) as WheelPart[]) {
+        w.spin.rotation.x += (this.vSpeed * dt) / Math.max(0.05, w.radius);
+        if (w.steer) w.steer.rotation.y = -this.steer;
+      }
     }
 
     // rider
@@ -1177,6 +1254,7 @@ export class WalkController {
     v.holder.rotation.x = 0;
     v.holder.rotation.z = 0;
     this.physics?.place(v.id, v.holder.position.x, v.holder.position.y, v.holder.position.z, v.holder.rotation.y, 0);
+    this.motor?.reset(0, v.holder.rotation.y);
     this.vWritten.speed = 0;
   }
 
@@ -1254,7 +1332,13 @@ export class WalkController {
     }
     if (e.code === 'Space') {
       e.preventDefault();
-      if (!e.repeat) this.jump();
+      // cars, lorries, quads, most motorbikes: the handbrake (held); bikes and boards hop
+      if (this.vehicle && this.motor?.handbrake) this.keys.add('Space');
+      else if (!e.repeat) this.jump();
+      return;
+    }
+    if (e.code === 'KeyX' && this.vehicle) {
+      if (!e.repeat) this.onRepair?.();
       return;
     }
     if (e.code === 'KeyH' && this.vehicle) {
@@ -1655,7 +1739,11 @@ export class WalkController {
     else if (this.pendingMount && !this.vehicle) hint = 'רגע… הנהג/ת יוצא/ת מהרכב';
     else if (this.onChoose && !this.vehicle) hint = '';
     // (short: it must fit one line between the action buttons and the emotes)
-    else if (this.vehicle) hint = `W/S גז ובלם · A/D היגוי · H צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q מנגינה' : ' · Q סירנה') : ''} · R ייצוב · E לרדת`;
+    else if (this.vehicle) {
+      const hand = this.motor?.handbrake ? (this.motor.p.twoWheels ? ' · רווח בלם אחורי' : ' · רווח בלם יד') : '';
+      const fix = (this.vehicleCondition?.(this.vehicle.id)?.damage ?? 0) > 0.04 ? ' · X תיקון' : '';
+      hint = `W/S גז ובלם · A/D היגוי${hand} · H צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q מנגינה' : ' · Q סירנה') : ''}${fix} · R ייצוב · E לרדת`;
+    }
     else if (this.seat) hint = 'לחצו E כדי לקום';
     else {
       const v = this.nearestVehicle();

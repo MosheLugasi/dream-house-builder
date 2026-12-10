@@ -1,4 +1,5 @@
 import type { FurnitureCategory, FurnitureDef, ItemSize, PhysicsSpec } from '../catalog/types';
+import { classMass } from './vehicleParams';
 
 /**
  * How a placed catalog item behaves as a rigid body in walk mode – inferred for every item from its
@@ -147,7 +148,8 @@ const FRICTION: Record<PhysMaterial, number> = { metal: 0.45, wood: 0.6, plastic
 
 /** Mass of an item from its (placed) bounding box and category density, kg. */
 export function inferMass(def: FurnitureDef, size: ItemSize): number {
-  if (def.vehicle) return VEHICLE_MASS[def.vehicle.kind] ?? 1000;
+  // motor vehicles weigh what their driving simulation assumes (a kart is no lorry)
+  if (def.vehicle) return classMass(def) ?? VEHICLE_MASS[def.vehicle.kind] ?? 1000;
   const vol = Math.max(0, size.w) * Math.max(0, size.d) * Math.max(0, size.h);
   const density = CATEGORY_DENSITY[def.category] ?? 45;
   return Math.max(0.5, Math.min(4000, vol * density));
