@@ -851,14 +851,14 @@ function relax(m: WMesh, iterations: number, select: (v: WVert) => boolean = () 
   const n = m.v.length;
   // copies of one body point (split along uv seams) move as one: neighbours are collected per point
   const rep = new Int32Array(n);
-  const first = new Map<number, number>();
+  const first = new Map<number | string, number>();
+  const at = (i: number) => m.v[i].p.map((x) => Math.round(x * 1e5)).join(',');
   m.v.forEach((v, i) => {
-    if (v.key < 0) rep[i] = i;
-    else {
-      const f = first.get(v.key);
-      if (f === undefined) first.set(v.key, i);
-      rep[i] = f ?? i;
-    }
+    // (points on the cut line: copies are found by position)
+    const id = v.key < 0 ? at(i) : v.key;
+    const f = first.get(id);
+    if (f === undefined) first.set(id, i);
+    rep[i] = f ?? i;
   });
   const adj: number[][] = Array.from({ length: n }, () => []);
   const t = m.lods[0];
@@ -870,7 +870,19 @@ function relax(m: WMesh, iterations: number, select: (v: WVert) => boolean = () 
       if (!adj[b].includes(a)) adj[b].push(a);
     }
   }
-  const fixed = m.v.map((v) => v.key < 0 || !select(v));
+  // the cut line (the edge of the cloth) is smoothed along itself, never pulled into the cloth (uv seams are not edges)
+  const all = boundaryEdges(t);
+  const seen = new Set(all.map(([a, b]) => `${at(a)}|${at(b)}`));
+  const line: number[][] = Array.from({ length: n }, () => []);
+  for (const [a, b] of all) {
+    if (seen.has(`${at(b)}|${at(a)}`)) continue;
+    const ra = rep[a];
+    const rb = rep[b];
+    if (!line[ra].includes(rb)) line[ra].push(rb);
+    if (!line[rb].includes(ra)) line[rb].push(ra);
+  }
+  for (let i = 0; i < n; i++) if (m.v[i].key < 0 && rep[i] === i && line[i].length === 2) adj[i] = line[i];
+  const fixed = m.v.map((v, i) => !select(v) || (v.key < 0 && line[rep[i]].length !== 2));
   let cur = new Float32Array(n * 3);
   let nxt = new Float32Array(n * 3);
   m.v.forEach((v, i) => cur.set(v.p, i * 3));
