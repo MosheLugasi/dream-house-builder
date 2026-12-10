@@ -281,9 +281,10 @@ class Filler {
 
   /**
    * A painted surface parking lot (item) with parked cars in its bays: `cars` drivable ones (full vehicle
-   * items, costly: a few only) and light `city-car`s in about `parked` of the other bays.
+   * items, costly: at most one per lot) and light `city-car`s in about `parked` of the other bays.
    */
   parkingLot(o: OBB, cars: number, parked = 0.55): boolean {
+    cars = Math.min(cars, 1);
     if (o.hw * 2 < 6 || o.hd * 2 < 11) return false;
     if (!this.inside(o, 0.1)) return false;
     for (const p of this.patches) if (obbOverlap(o, p, -0.02)) return false;
@@ -297,7 +298,7 @@ class Filler {
     this.keepOut.push(lot);
     const layout = parkingLayout(w, d);
     const bays = layout.bays.slice();
-    // cars: deterministic shuffle, a few only (every parked car is a full drivable vehicle)
+    // cars: deterministic shuffle; the first one is a full drivable vehicle, the rest light `city-car`s
     for (let i = bays.length - 1; i > 0; i--) {
       const j = Math.floor(this.rng() * (i + 1));
       [bays[i], bays[j]] = [bays[j], bays[i]];
@@ -339,9 +340,11 @@ class Filler {
     /** keep this much free space around the building (other solids) */
     clearance?: number;
     maxLots?: number;
+    /** fronts to line (default: the zone's streets; `lanes()` gives the inner ones) */
+    chains?: Chain[];
   }): Lot[] {
     const lots: Lot[] = [];
-    for (const c of this.chains) {
+    for (const c of opts.chains ?? this.chains) {
       let s = 0.3;
       let guard = 0;
       while (s + opts.minWidth <= c.length - 0.3 && guard++ < 200) {
@@ -402,6 +405,96 @@ class Filler {
     return null;
   }
 
+  /**
+   * Lanes through the inside of a deep block, parallel to the main street: the first `first` m behind it,
+   * then every `spacing` m. Each lane is a strip of `kind` (`width` wide) laid wherever the ground is free
+   * for at least `minLen` m; returned are its two edges as fronts for more lots (`alongStreets({ chains })`):
+   * the second row of buildings, the houses of an inner street.
+   */
+  lanes(o: { first: number; spacing: number; width: number; kind: PatchKind; minLen: number; max?: number }): Chain[] {
+    const out: Chain[] = [];
+    const ax = axisX(this.frameRot);
+    const az = axisZ(this.frameRot);
+    const b = bounds(this.poly);
+    const c = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 };
+    let zMax = -Infinity;
+    let zMin = Infinity;
+    let xMax = 0;
+    for (const p of this.poly) {
+      const q = sub(p, c);
+      zMax = Math.max(zMax, dot(q, az));
+      zMin = Math.min(zMin, dot(q, az));
+      xMax = Math.max(xMax, Math.abs(dot(q, ax)));
+    }
+    const at = (x: number, z: number): Vec2 => ({ x: c.x + ax.x * x + az.x * z, y: c.y + ax.y * x + az.y * z });
+    const chain = (pts: Vec2[]): Chain => ({ pts, cum: [0, len(sub(pts[1], pts[0]))], length: len(sub(pts[1], pts[0])) });
+    let lanes = 0;
+    for (let z = zMax - o.first; z > zMin + o.width + 6; z -= o.spacing) {
+      // free runs along the line (1 m steps)
+      const runs: Array<[number, number]> = [];
+      let start: number | null = null;
+      for (let x = -xMax - 1; x <= xMax + 1; x += 1) {
+        const p = at(x, z);
+        const cell: OBB = { x: p.x, y: p.y, hw: 0.5, hd: o.width / 2 + 0.3, rot: this.frameRot };
+        const ok = this.inside(cell, 0.1) && this.free(cell, 0.6) && !this.patches.some((q) => obbOverlap(cell, q, 0.05));
+        if (ok && start === null) start = x;
+        if ((!ok || x + 1 > xMax + 1) && start !== null) {
+          runs.push([start, ok ? x : x - 1]);
+          start = null;
+        }
+      }
+      for (const [x0r, x1r] of runs) {
+        const x0 = x0r - 0.4;
+        const x1 = x1r + 0.4;
+        if (x1 - x0 < o.minLen) continue;
+        const m = at((x0 + x1) / 2, z);
+        if (!this.patch(o.kind, { x: m.x, y: m.y, hw: (x1 - x0) / 2, hd: o.width / 2, rot: this.frameRot }, true)) continue;
+        out.push(chain([at(x0, z + o.width / 2), at(x1, z + o.width / 2)]));
+        out.push(chain([at(x1, z - o.width / 2), at(x0, z - o.width / 2)]));
+        if (++lanes >= (o.max ?? 8)) return out;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The free boxes left in the zone (in its frame, the biggest sizes first): each one found goes to `use`,
+   * which fills it (a car park, a pocket park…), and is kept clear of the later searches. Returns how many.
+   */
+  gaps(sizes: Array<[number, number]>, max: number, use: (box: OBB, k: number) => void): number {
+    let n = 0;
+    // (shuffled: the boxes spread over the zone)
+    const pts = this.grid(3, 0);
+    for (let i = pts.length - 1; i > 0; i--) {
+      const j = Math.floor(this.rng() * (i + 1));
+      [pts[i], pts[j]] = [pts[j], pts[i]];
+    }
+    for (const [w, d] of sizes) {
+      for (const p of pts) {
+        if (n >= max) return n;
+        const o: OBB = { x: p.x, y: p.y, hw: w / 2, hd: d / 2, rot: this.frameRot };
+        if (!this.inside(o, 0.4) || !this.free(o, 1.2)) continue;
+        if (this.patches.some((q) => obbOverlap(o, q, 0.3))) continue;
+        use(o, n++);
+        this.keepOut.push(o);
+      }
+    }
+    return n;
+  }
+
+  /** Trees on a jittered grid inside a box. */
+  treesIn(box: OBB, step: number, kinds: readonly string[], max: number): number {
+    let k = 0;
+    for (let x = -box.hw + step / 2; x < box.hw; x += step) {
+      for (let z = -box.hd + step / 2; z < box.hd; z += step) {
+        if (k >= max) return k;
+        const p = obbPoint(box, x + (this.rng() - 0.5) * step * 0.5, z + (this.rng() - 0.5) * step * 0.5);
+        if (this.prop(this.pick(kinds), p, this.rng() * Math.PI * 2, { gap: 0.6, margin: 0.2 })) k++;
+      }
+    }
+    return k;
+  }
+
   /** Points on a grid in the zone frame (jittered), inside the polygon. */
   grid(step: number, jitter = 0.35): Vec2[] {
     const out: Vec2[] = [];
@@ -424,7 +517,13 @@ class Filler {
   /** Trees wherever there is room (on the grass, away from buildings, paths and lots). */
   trees(step: number, kinds: readonly string[], max = 60, gap = 0.6): number {
     let k = 0;
-    for (const p of this.grid(step)) {
+    // (shuffled: a capped number of trees spreads over the whole zone instead of filling one corner)
+    const pts = this.grid(step);
+    for (let i = pts.length - 1; i > 0; i--) {
+      const j = Math.floor(this.rng() * (i + 1));
+      [pts[i], pts[j]] = [pts[j], pts[i]];
+    }
+    for (const p of pts) {
       if (k >= max) break;
       const id = this.pick(kinds);
       if (this.prop(id, p, this.rng() * Math.PI * 2, { gap, margin: 0.2 })) k++;
@@ -563,12 +662,15 @@ const CITY_CARS = [
   { w: 1.88, d: 4.65, h: 1.72 },
 ] as const;
 const CAR_COLORS = ['#e8e8e6', '#1d1f22', '#8c9196', '#5d6670', '#a8323a', '#2f4f7a', '#c9c3b6', '#ffffff', '#3d5a45'];
-const PLASTER = ['#efe9dc', '#e9e1cf', '#f2ece2', '#ded6c6', '#ebe0cc', '#f0e6d6', '#e4ddd3'];
-const STONE = ['#efe3cb', '#e8dbc0', '#f2e8d4', '#e2d3b8'];
-const ACCENT = ['#c96f4a', '#6f8fa8', '#8b9a6b', '#b59b6e', '#7d7f82', '#a85a4a', '#d0a24c', '#4f6d7a'];
+/** white and off-white plaster, pale greys and a few warm tints */
+const PLASTER = ['#efe9dc', '#e9e1cf', '#f2ece2', '#ded6c6', '#ebe0cc', '#f0e6d6', '#e4ddd3', '#f3f1eb', '#e6e4df', '#d9d6cf', '#eadfca', '#ecdcd0', '#dfe2dc'];
+/** Jerusalem stone: cream, honey, pinkish and greyish shades */
+const STONE = ['#efe3cb', '#e8dbc0', '#f2e8d4', '#e2d3b8', '#e9dfc8', '#e3d2ae', '#efe7d6', '#dcc9a6', '#e6d6c3', '#d8d0c0'];
+/** accents, terracotta and brick among them */
+const ACCENT = ['#c96f4a', '#6f8fa8', '#8b9a6b', '#b59b6e', '#7d7f82', '#a85a4a', '#d0a24c', '#4f6d7a', '#b5653f', '#9c4a32'];
 const RAIL = ['#2b2d30', '#e9e9e4', '#6c7176', '#3f4a52'];
 const GLASS = ['#6f93a8', '#5f8b8a', '#7b8a99', '#8a7a64', '#5a7690'];
-const OFFICE = ['#d9d6cf', '#b9bcbf', '#e6e1d6', '#9ea4aa', '#cfc6b6'];
+const OFFICE = ['#d9d6cf', '#b9bcbf', '#e6e1d6', '#9ea4aa', '#cfc6b6', '#c4c2bd', '#a9aaa7', '#e3dccd'];
 const AWNING = ['#b8433a', '#2f6b4f', '#2c5a8a', '#d08a2e', '#6b3f73', '#3a3a3a', '#a33f66'];
 const METAL = ['#b9bec2', '#8f9aa3', '#c7c1b4', '#6f8796', '#a3a8a0', '#d6d2c8'];
 const HOUSE_ROOF = ['#b05a3c', '#9a4b33', '#7a4a3a', '#5d5f62'];
@@ -581,13 +683,8 @@ const PARK_TREES = ['tree', 'tree', 'olive-tree', 'palm-tree', 'tree-fruit', 'tr
 
 const FILL: Record<ZoneKind, (f: Filler) => void> = {
   downtown(f) {
-    const lots = f.alongStreets({
-      width: () => f.pick([22, 26, 30, 34]),
-      setback: () => f.pick([3, 4, 5]),
-      gap: () => f.pick([6, 8, 10]),
-      minWidth: 14,
-      clearance: 3,
-      build: (w, lot): Spec | null => {
+    // a street wall: buildings side by side close to the sidewalk, a gap now and then for a plaza
+    const build = (w: number, lot: { maxDepth: number }): Spec | null => {
         const r = f.rng();
         if (r < 0.45 && w >= 20 && lot.maxDepth >= 18) {
           const ww = Math.min(quant(w, 2), 36);
@@ -597,14 +694,26 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
           return { id: 'city-office-block', w: Math.min(quant(w, 2), 40), d: Math.min(quant(f.rand(14, 20), 2), quant(lot.maxDepth, 2)), h: formHeight('city-office-block', Math.round(f.rand(5, 11))), colors: { wall: f.pick(OFFICE), glass: f.pick(GLASS) } };
         }
         return { id: 'city-mixed', w: Math.min(quant(w, 2), 24), d: Math.min(14, quant(lot.maxDepth, 1)), h: formHeight('city-mixed', f.pick([3, 4, 5])), colors: { wall: f.pick(STONE), awning: f.pick(AWNING) } };
-      },
+    };
+    const lots = f.alongStreets({
+      width: () => f.pick([22, 26, 30, 34]),
+      setback: () => f.pick([0.5, 1, 2, 3]),
+      gap: () => (f.chance(0.2) ? 7 : f.pick([0.4, 0.8])),
+      minWidth: 14,
+      clearance: 0.3,
+      build,
       onPlaced: (lot) => plazaFront(f, lot),
     });
-    // the middle of the block: a multi-storey car park or a plaza with a fountain
+    // the middle of the block: a multi-storey car park
     const mid = interiorBox(f, 30, 26);
     if (mid && f.chance(0.6)) f.prop('city-parking-garage', mid, f.frameRot, { size: { w: quant(mid.hw * 2, 2), d: quant(mid.hd * 2, 2), h: f.pick([9, 12, 15]) }, colors: { wall: f.pick(OFFICE) }, gap: 2 });
+    // deep blocks: service lanes with a second row of buildings
+    const inner = f.lanes({ first: 30, spacing: 46, width: 7, kind: 'asphalt', minLen: 24 });
+    lots.push(...f.alongStreets({ chains: inner, width: () => f.pick([20, 24, 28]), setback: () => 1, gap: () => f.pick([0.5, 1, 6]), minWidth: 12, clearance: 0.3, build }));
+    // what is left: plazas with trees and benches, a car park now and then
+    f.gaps([[30, 24], [22, 18], [16, 14]], 6, (box, k) => (k % 3 === 2 ? f.parkingLot(box, 1, 0.4) : plaza(f, box)));
     plazaFeatures(f, lots);
-    f.trees(9, ['olive-tree', 'tree', 'palm-tree'], 20, 1);
+    f.trees(9, ['olive-tree', 'tree', 'palm-tree'], 12, 1);
     f.cover('paving');
   },
 
@@ -634,35 +743,34 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
     }
     // gas station on a corner of the block now and then
     if (f.chance(0.35)) gasStation(f);
+    const shop = (w: number, lot: { maxDepth: number }): Spec => ({ id: 'city-mixed', w: quant(Math.min(w, 22), 2), d: Math.min(quant(f.rand(12, 15), 1), quant(lot.maxDepth, 1)), h: formHeight('city-mixed', f.pick([2, 3, 3, 4])), colors: { wall: f.pick(f.chance(0.5) ? PLASTER : STONE), awning: f.pick(AWNING) } });
     const lots = f.alongStreets({
       width: () => f.pick([10, 12, 14, 16, 18, 20]),
       setback: () => 0.5,
-      gap: () => (f.chance(0.25) ? 3 : 0.2),
+      gap: () => (f.chance(0.15) ? 3 : 0.2),
       minWidth: 8,
       clearance: 0.1,
-      build: (w, lot) => ({ id: 'city-mixed', w: quant(Math.min(w, 22), 2), d: Math.min(quant(f.rand(12, 15), 1), quant(lot.maxDepth, 1)), h: formHeight('city-mixed', f.pick([2, 3, 3, 4])), colors: { wall: f.pick(f.chance(0.5) ? PLASTER : STONE), awning: f.pick(AWNING) } }),
+      build: shop,
     });
     // kiosk and billboard
     kioskAndBillboard(f);
     // service yard / parking behind the shops
     for (const lot of lots) {
-      if (!f.chance(0.35)) continue;
+      if (!f.chance(0.3)) continue;
       const box = f.behind(lot, 16, 2);
-      if (box) f.parkingLot(box, 2);
+      if (box) f.parkingLot(box, 1, 0.4);
     }
-    f.trees(8, ['olive-tree', 'tree', 'palm-tree'], 16, 0.8);
+    // deep blocks: an inner shopping lane
+    const inner = f.lanes({ first: 26, spacing: 40, width: 6, kind: 'paving', minLen: 20 });
+    f.alongStreets({ chains: inner, width: () => f.pick([10, 12, 14, 16]), setback: () => 0.6, gap: () => (f.chance(0.2) ? 3 : 0.3), minWidth: 8, clearance: 0.1, build: shop });
+    f.gaps([[30, 20], [20, 16]], 4, (box, k) => (k % 2 ? plaza(f, box) : f.parkingLot(box, 1, 0.4)));
+    f.trees(8, ['olive-tree', 'tree', 'palm-tree'], 12, 0.8);
     f.cover('paving');
   },
 
   apartments(f) {
     const style = f.chance(0.5) ? 'city-apartments' : 'city-apartments-stone';
-    const lots = f.alongStreets({
-      width: () => f.pick([20, 24, 24, 28, 32]),
-      setback: () => f.pick([5, 6, 7]),
-      gap: () => f.pick([9, 11, 13]),
-      minWidth: 16,
-      clearance: 6,
-      build: (w, lot): Spec | null => {
+    const build = (w: number, lot: { maxDepth: number }): Spec | null => {
         if (lot.maxDepth < 10) return null;
         const id = f.chance(0.75) ? style : style === 'city-apartments' ? 'city-apartments-stone' : 'city-apartments';
         const stone = id === 'city-apartments-stone';
@@ -673,34 +781,43 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
           h: formHeight(id, Math.round(f.rand(4, 9))),
           colors: { wall: f.pick(stone ? STONE : PLASTER), accent: f.pick(ACCENT), rail: f.pick(RAIL) },
         };
-      },
-      onPlaced: (lot) => f.entrance(lot, { plants: f.pick(['bush', 'planter', 'flower-bed']), bench: f.chance(0.6), bikes: f.chance(0.5), bins: f.chance(0.7) }),
+    };
+    const entrance = (lot: Lot) => f.entrance(lot, { plants: f.pick(['bush', 'planter', 'flower-bed']), bench: f.chance(0.6), bikes: f.chance(0.5), bins: f.chance(0.7) });
+    const lots = f.alongStreets({
+      width: () => f.pick([20, 24, 24, 28, 32]),
+      setback: () => f.pick([2.5, 3, 4]),
+      gap: () => f.pick([3, 4, 6]),
+      minWidth: 16,
+      clearance: 2.5,
+      build,
+      onPlaced: entrance,
     });
-    // parking behind the blocks
-    for (const lot of lots) {
-      const box = f.behind(lot, 16, 4);
-      if (box) f.parkingLot(box, f.pick([1, 2, 3]));
-    }
     // a small playground in the courtyard
     const yard = interiorBox(f, 14, 12);
     if (yard) playground(f, yard, false);
-    f.trees(7, STREET_TREES, 40, 0.8);
+    // deep blocks: an inner street with more blocks along it
+    const inner = f.lanes({ first: 30, spacing: 44, width: 6.5, kind: 'asphalt', minLen: 22 });
+    lots.push(...f.alongStreets({ chains: inner, width: () => f.pick([20, 24, 28]), setback: () => f.pick([3, 4]), gap: () => f.pick([4, 6, 8]), minWidth: 16, clearance: 2.5, build, onPlaced: entrance }));
+    // parking behind some of the blocks
+    for (const lot of lots) {
+      if (!f.chance(0.4)) continue;
+      const box = f.behind(lot, 16, 3);
+      if (box) f.parkingLot(box, 1, 0.4);
+    }
+    // what is left: gardens with trees and benches, a playground, a car park
+    f.gaps([[26, 20], [18, 14]], 6, (box, k) => (k % 3 === 1 ? f.parkingLot(box, 1, 0.4) : pocketPark(f, box, k % 3 === 0)));
+    f.trees(7, STREET_TREES, 24, 0.8);
     gardenBits(f, 10);
   },
 
   residential(f) {
-    f.alongStreets({
-      width: () => f.pick([10, 11, 12, 12, 16]),
-      setback: () => f.pick([4, 5]),
-      gap: () => f.pick([3, 4, 5]),
-      minWidth: 8,
-      clearance: 2.5,
-      build: (w, lot): Spec | null => {
+    // house lots side by side along the street, gardens behind; inner streets in deep blocks
+    const build = (w: number, lot: { maxDepth: number }): Spec | null => {
         if (lot.maxDepth < 8) return null;
         if (w >= 15 && f.chance(0.6)) return { id: 'city-walkup', w: 16, d: Math.min(12, quant(lot.maxDepth, 1)), h: formHeight('city-walkup', f.pick([3, 4])), colors: { wall: f.pick(f.chance(0.5) ? PLASTER : STONE), accent: f.pick(ACCENT) } };
         return { id: 'city-house', w: quant(Math.min(w, 12), 1), d: Math.min(f.pick([9, 10, 11]), quant(lot.maxDepth, 1)), h: formHeight('city-house', f.pick([1, 2, 2])), colors: { wall: f.pick(f.chance(0.6) ? PLASTER : STONE), roof: f.pick(HOUSE_ROOF) } };
-      },
-      onPlaced: (lot, item) => {
+    };
+    const onPlaced = (lot: Lot, item: FurnitureItem) => {
         f.entrance(lot, { width: 1.2, offset: -1.5, plants: f.pick(['bush', 'flower-bed']) });
         // a driveway with the family car
         if (item.catalogId === 'city-house' && f.chance(0.45)) {
@@ -709,21 +826,30 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
           const p = obbPoint(o, x, o.hd - 2.2 + (lot.setback + 0.0) / 2);
           const drive: OBB = { x: p.x, y: p.y, hw: 1.4, hd: (lot.setback + 4.4) / 2, rot: o.rot };
           if (f.free(drive, 0.2) && f.patch('paving', drive)) {
-            const car = f.pick(PARKED_CARS);
+            // a drivable car in about one driveway in four, a light one in the others
+            const drivable = f.chance(0.25);
+            const car = drivable ? f.pick(PARKED_CARS) : 'city-car';
             const def = getFurniture(car);
             if (def) {
+              const size = drivable ? def.size : f.pick(CITY_CARS);
               const at = obbPoint(drive, 0, 0);
-              const o2: OBB = { x: at.x, y: at.y, hw: def.size.w / 2, hd: def.size.d / 2, rot: o.rot };
+              const o2: OBB = { x: at.x, y: at.y, hw: size.w / 2, hd: size.d / 2, rot: o.rot };
               if (f.inside(o2, 0.05) && f.free(o2, 0.1, false)) {
-                f.out.props.push({ id: f.id('c'), catalogId: car, x: round3(at.x), y: round3(at.y), rotation: round3(wrapAngle(o.rot + Math.PI)), elevation: 0, colors: { body: f.pick(CAR_COLORS) } });
+                const item: FurnitureItem = { id: f.id('c'), catalogId: car, x: round3(at.x), y: round3(at.y), rotation: round3(wrapAngle(o.rot + Math.PI)), elevation: 0, colors: { body: f.pick(CAR_COLORS) } };
+                if (!drivable) item.size = { ...size };
+                f.out.props.push(item);
                 f.solids.push(o2);
               }
             }
           }
         }
-      },
-    });
-    f.trees(6, ['tree', 'tree-fruit', 'olive-tree', 'palm-tree', 'tree-cypress'], 50, 0.6);
+    };
+    f.alongStreets({ width: () => f.pick([10, 11, 12, 12, 16]), setback: () => f.pick([3, 4]), gap: () => f.pick([1.5, 2, 3]), minWidth: 8, clearance: 1.4, build, onPlaced });
+    const inner = f.lanes({ first: 24, spacing: 44, width: 6, kind: 'asphalt', minLen: 20 });
+    f.alongStreets({ chains: inner, width: () => f.pick([10, 11, 12, 12, 16]), setback: () => f.pick([3, 4]), gap: () => f.pick([1.5, 2, 3]), minWidth: 8, clearance: 1.4, build, onPlaced });
+    // what is left: small parks with a playground
+    f.gaps([[28, 22], [20, 16]], 4, (box, k) => pocketPark(f, box, k % 2 === 0));
+    f.trees(6, ['tree', 'tree-fruit', 'olive-tree', 'palm-tree', 'tree-cypress'], 28, 0.6);
     gardenBits(f, 8);
   },
 
@@ -747,6 +873,22 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
         if (lot.setback >= 9) f.parkingLot({ x: p.x, y: p.y, hw: Math.min(o.hw, 15), hd: Math.min(5.5, (lot.setback - 1.5) / 2), rot: o.rot + Math.PI }, f.pick([1, 2]));
       },
     });
+    // deep blocks: an inner yard road with more workshops / warehouses
+    const inner = f.lanes({ first: 34, spacing: 50, width: 8, kind: 'asphalt', minLen: 24 });
+    f.alongStreets({
+      chains: inner,
+      width: () => f.pick([16, 20, 24, 30]),
+      setback: () => f.pick([2, 3, 4]),
+      gap: () => f.pick([3, 4, 6]),
+      minWidth: 12,
+      clearance: 2,
+      build: (w, lot): Spec | null => {
+        if (lot.maxDepth < 10) return null;
+        if (w < 22) return { id: 'city-workshop', w: quant(Math.min(w, 22), 2), d: Math.min(quant(f.rand(10, 16), 2), quant(lot.maxDepth, 2)), h: f.pick([5, 6, 7]), colors: { wall: f.pick(METAL), door: f.pick(['#c9ccce', '#3d6f9e', '#b5402f', '#e0b12f']) } };
+        return { id: 'city-warehouse', w: quant(Math.min(w, 40), 2), d: Math.min(quant(f.rand(18, 28), 2), quant(lot.maxDepth, 2)), h: f.pick([7, 8, 9]), colors: { wall: f.pick(METAL), door: f.pick(['#c9ccce', '#3d6f9e', '#b5402f', '#e0b12f']) } };
+      },
+    });
+    f.gaps([[24, 16]], 2, (box) => f.parkingLot(box, 1, 0.35));
     f.trees(10, ['tree', 'tree-cypress', 'olive-tree'], 12, 1);
     f.cover('asphalt', 4);
   },
@@ -779,8 +921,30 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
     }
     // parking for visitors
     const box = interiorBox(f, 24, 16);
-    if (box) f.parkingLot(box, 2);
-    f.trees(8, STREET_TREES, 30, 0.8);
+    if (box) f.parkingLot(box, 1, 0.45);
+    // clinics and municipal offices on the rest of the street front and along an inner lane
+    const inner = f.lanes({ first: 34, spacing: 46, width: 7, kind: 'asphalt', minLen: 24, max: 2 });
+    for (const chains of [f.chains, inner]) {
+      f.alongStreets({
+      chains,
+      width: () => f.pick([18, 22, 26]),
+      setback: () => f.pick([4, 5]),
+      gap: () => f.pick([4, 6]),
+      minWidth: 14,
+      clearance: 3,
+      maxLots: 4,
+      build: (w, lot): Spec | null =>
+        f.chance(0.5)
+          ? civicSpec(f, 'city-clinic', w, lot.maxDepth)
+          : lot.maxDepth < 14
+            ? null
+            : { id: 'city-office-block', w: Math.min(quant(w, 2), 26), d: Math.min(14, quant(lot.maxDepth, 2)), h: formHeight('city-office-block', f.pick([3, 4, 5])), colors: { wall: f.pick(STONE), glass: f.pick(GLASS) } },
+      onPlaced: (lot) => f.entrance(lot, { width: 3, plants: 'planter', bench: true, bins: true }),
+      });
+    }
+    // what is left: a sports court, gardens
+    f.gaps([[30, 18], [20, 16]], 4, (box2, k) => (k === 0 ? sportsCourt(f, box2) : pocketPark(f, box2, false)));
+    f.trees(8, STREET_TREES, 24, 0.8);
     gardenBits(f, 6);
   },
 
@@ -824,11 +988,13 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
     // the playground beside the plaza
     const yard = interiorBox(f, 15, 13);
     if (yard) playground(f, yard, true);
+    // big parks: sports courts, playgrounds and groves in the open lawn
+    f.gaps([[34, 22], [24, 18]], Math.min(6, Math.floor(f.area / 7000)), (box, k) => (k % 3 === 0 ? sportsCourt(f, box) : pocketPark(f, box, k % 3 === 1)));
     // picnic corner, kiosk, drinking fountain
     for (const p of f.grid(16, 0.3).slice(0, 4)) f.prop('picnic-table', p, f.rng() * Math.PI, { gap: 1 });
     const kp = f.grid(20, 0.2)[0];
     if (kp && f.chance(0.5)) f.prop('kiosk', kp, f.frameRot, { gap: 1.5 });
-    f.trees(6.5, PARK_TREES, 90, 0.9);
+    f.trees(6.5, PARK_TREES, 48, 0.9);
     gardenBits(f, 12);
   },
 
@@ -850,7 +1016,7 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
       const box = interiorBox(f, 22, 16, 80, 60);
       if (!box || !f.parkingLot(box, 3, 0.7)) break;
     }
-    f.trees(7, ['tree', 'olive-tree', 'palm-tree'], 24, 0.6);
+    f.trees(7, ['tree', 'olive-tree', 'palm-tree'], 18, 0.6);
     kioskAndBillboard(f);
   },
 };
@@ -931,6 +1097,38 @@ function playground(f: Filler, yard: OBB, big: boolean): void {
   for (const side of [-1, 1]) f.prop('garden-bench', obbPoint(yard, side * (yard.hw + 1.1), 0), yard.rot + side * (Math.PI / 2), { gap: 0.3, margin: 0.2 });
   f.prop('drinking-fountain', obbPoint(yard, yard.hw + 1, yard.hd - 0.5), yard.rot, { gap: 0.3, margin: 0.2 });
   f.prop('trash-bin', obbPoint(yard, -yard.hw - 0.9, yard.hd - 0.6), yard.rot, { gap: 0.3, margin: 0.2 });
+}
+
+/** A small paved plaza: trees, benches, a fountain in a big one. */
+function plaza(f: Filler, box: OBB): void {
+  if (!f.patch('paving', box, false)) return;
+  if (box.hw >= 9 && box.hd >= 8 && f.chance(0.5)) f.prop('fountain', box, box.rot, { gap: 1.5 });
+  f.treesIn(box, 7, ['olive-tree', 'tree', 'palm-tree'], 4);
+  for (let k = 0; k < 4; k++) {
+    const p = obbPoint(box, (f.rng() - 0.5) * (box.hw * 2 - 2), (f.rng() - 0.5) * (box.hd * 2 - 2));
+    f.prop(f.chance(0.75) ? 'street-bench' : 'trash-bin', p, box.rot + Math.floor(f.rng() * 4) * (Math.PI / 2), { gap: 0.8, margin: 0.2 });
+  }
+}
+
+/** An asphalt sports court with goals or hoops, benches along a side. */
+function sportsCourt(f: Filler, box: OBB): void {
+  const court: OBB = { ...box, hw: Math.min(box.hw, 14), hd: Math.min(box.hd, 8) };
+  if (!f.patch('asphalt', court, false)) return;
+  const ball = f.chance(0.5) ? 'football-goal' : 'basketball-hoop';
+  f.prop(ball, obbPoint(court, -court.hw + 1.2, 0), court.rot - Math.PI / 2, { gap: 0.3, margin: 0.2 });
+  f.prop(ball, obbPoint(court, court.hw - 1.2, 0), court.rot + Math.PI / 2, { gap: 0.3, margin: 0.2 });
+  for (const x of [-5, 0, 5]) f.prop('garden-bench', obbPoint(court, x, -court.hd + 0.6), court.rot, { gap: 0.3, margin: 0.2 });
+}
+
+/** A pocket park in a leftover corner: a path with benches across, trees, a playground in half of it. */
+function pocketPark(f: Filler, box: OBB, play: boolean): void {
+  const path: OBB = { ...box, hd: 1.1 };
+  if (f.patch('paving', path, true)) f.furnishPath(path, 9);
+  if (play && box.hw >= 8 && box.hd >= 7) {
+    const c = obbPoint(box, 0, box.hd / 2 + 0.7);
+    playground(f, { x: c.x, y: c.y, hw: Math.min(box.hw - 2, 7), hd: Math.max(2.5, box.hd / 2 - 2.2), rot: box.rot }, false);
+  }
+  f.treesIn(box, 6.5, PARK_TREES, 6);
 }
 
 function gasStation(f: Filler): void {

@@ -113,18 +113,24 @@ describe('city zones', () => {
     expect(problems).toEqual([]);
   });
 
-  it('turns buildings to the streets', () => {
+  it('turns buildings to the streets (or to the lanes inside deep blocks)', () => {
     const problems: string[] = [];
     for (const z of cityDemoZones()) {
       const c = fills.get(z.id)!;
       const front = z.frontage.map((i) => [z.polygon[i], z.polygon[(i + 1) % z.polygon.length]] as const);
+      // inner lanes: long strips of paving / asphalt
+      const lanes: OBB[] = [
+        ...c.props.filter((p) => p.catalogId === 'city-paving' || p.catalogId === 'city-asphalt').map(obbOf),
+        ...c.areas.filter((a) => a.finish !== 'grass').map((a) => ({ x: (a.x0 + a.x1) / 2, y: (a.y0 + a.y1) / 2, hw: (a.x1 - a.x0) / 2, hd: (a.y1 - a.y0) / 2, rot: 0 })),
+      ].filter((o) => Math.max(o.hw, o.hd) >= 8 && Math.min(o.hw, o.hd) >= 2.5);
       for (const p of c.props) {
         if (!/^city-(apartments|walkup|house|mixed|office|supermarket|mall|school|clinic|hospital|police|fire|warehouse|workshop)/.test(p.catalogId)) continue;
         const o = obbOf(p);
         const f = axisZ(o.rot);
         const at = (k: number) => ({ x: o.x + f.x * o.hd * k, y: o.y + f.y * o.hd * k });
         const dist = (q: Vec2) => Math.min(...front.map(([a, b]) => distToSegment(q, a, b)));
-        if (dist(at(1)) > dist(at(-1)) + 1e-6) problems.push(`${z.id}: ${p.catalogId} turns its back to the street`);
+        const onLane = lanes.some((l) => obbOverlap({ x: at(1).x + f.x * 3, y: at(1).y + f.y * 3, hw: 0.5, hd: 3, rot: o.rot }, l, 0));
+        if (dist(at(1)) > dist(at(-1)) + 1e-6 && !onLane) problems.push(`${z.id}: ${p.catalogId} turns its back to the street`);
       }
     }
     expect(problems).toEqual([]);
