@@ -24,6 +24,28 @@ Changes: scaled (hatch 0.94, sedan 0.95), centred, front turned to +Z, body join
 re-pivoted on its axle (the game mirrors it for all four), textures dropped (the game assigns its own
 materials), meshopt-compressed.
 
+More Innerscene vehicles (same library and licence), converted with `tools/assets/process-vehicle.mjs`
+(settings per model in `tools/assets/vehicles.json`). The original files were obtained through CC0 re-exports on
+GitHub: https://github.com/gnouv-fpt/ChatAIProject (branch `PRN-dev`, `content-animations/models/`, original files
+with their manifest), https://github.com/ahzs645/brandkit (`src/mockups/models/crew-cab-pickup.glb`, original
+file) and https://github.com/Romkalis/VisuMap (`public/models/car-roadster.glb`, joined per material and
+scaled up there – scaled back to its real 4.1 m here).
+
+| File | Source model | Licence |
+|---|---|---|
+| `roadster.glb`, `roadster-lo.glb` (מכונית ספורט פתוחה) | "Generic convertible roadster", Innerscene – https://www.innerscene.com/tools/library/3d-parts/generic-convertible-roadster-05aace60 | CC0 1.0 |
+| `pickup.glb`, `pickup-lo.glb` (טנדר) | "Crew-cab pickup with tonneau cover", Innerscene – https://www.innerscene.com/tools/library/3d-parts/crew-cab-pickup-with-tonneau-cover-059c14f0 | CC0 1.0 |
+| `ambulance.glb`, `ambulance-lo.glb` (אמבולנס) | "Box-body ambulance", Innerscene – https://www.innerscene.com/tools/library/3d-parts/box-body-ambulance-dc8d7b19 | CC0 1.0 |
+| `firetruck.glb`, `firetruck-lo.glb` (כבאית) | "Fire engine (pumper)", Innerscene – https://www.innerscene.com/tools/library/3d-parts/fire-engine-pumper-ad69949b | CC0 1.0 |
+| `citybus.glb`, `citybus-lo.glb` (אוטובוס עירוני) | "12 m low-floor city bus", Innerscene – https://www.innerscene.com/tools/library/3d-parts/12-m-low-floor-city-bus-8e3c7229 | CC0 1.0 |
+| `panelvan.glb`, `panelvan-lo.glb` (משאית גלידה) | "High-roof cargo panel van", Innerscene – https://www.innerscene.com/tools/library/3d-parts/high-roof-cargo-panel-van-c4d5145f | CC0 1.0 |
+
+Changes: front turned to +Z, origin at the footprint centre on the floor, the bus scaled to 0.88 and mirrored
+(left-hand drive), split into tagged parts (body, bumpers, lamps, glass, interior), one wheel re-pivoted on its axle
+(the bus also has its twin rear wheel), screws / sensors / bulbs dropped, simplified (full ≈35–60 % of the
+triangles, `-lo` ≈5–10 % without the cabin), textures dropped (the game assigns its own materials), quantized and
+meshopt-compressed.
+
 ## Plants – `plants/` (CC BY 4.0 – attribution required)
 
 | File | Source | Author | Licence |

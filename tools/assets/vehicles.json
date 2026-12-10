@@ -1,0 +1,130 @@
+{
+  "roadster": {
+    "src": "vm-roadster.glb",
+    "origin": "Romkalis/VisuMap public/models/car-roadster.glb (merged per material, scaled to 6.5 m)",
+    "forward": "+y",
+    "up": "+z",
+    "scale": 0.63015,
+    "rules": [
+      {
+        "mat": "^seat$",
+        "cls": "seat"
+      }
+    ],
+    "hiRatio": 0.5,
+    "loRatio": 0.1,
+    "loInterior": true
+  },
+  "pickup": {
+    "src": "bk-crew-cab-pickup.glb",
+    "forward": "-x",
+    "drop": "tonneau slat|parking sensor|drill recess|valve stem|screw",
+    "rules": [
+      {
+        "node": "seat|headrest|cushion",
+        "mat": "interior",
+        "cls": "seat"
+      },
+      {
+        "node": "seated retractable tonneau",
+        "cls": "plastic",
+        "part": "trim"
+      }
+    ],
+    "hiRatio": 0.4,
+    "loRatio": 0.08
+  },
+  "ambulance": {
+    "src": "gn-ambulance.glb",
+    "forward": "+x",
+    "drop": "emitter|bulb",
+    "rules": [
+      {
+        "mat": "red optical",
+        "yAbove": 1.9,
+        "cls": "beaconA",
+        "part": "trim"
+      },
+      {
+        "mat": "blue optical",
+        "cls": "beaconB",
+        "part": "trim"
+      },
+      {
+        "mat": "red outdoor paint",
+        "cls": "Paint2"
+      },
+      {
+        "node": "seat|cushion|backrest|headrest",
+        "mat": "vinyl|leather",
+        "cls": "seat"
+      }
+    ],
+    "hiRatio": 0.6,
+    "loRatio": 0.12
+  },
+  "firetruck": {
+    "src": "gn-fire-engine.glb",
+    "forward": "+x",
+    "drop": "emitter|bulb",
+    "rules": [
+      {
+        "mat": "red optical",
+        "yAbove": 1.9,
+        "cls": "beaconA",
+        "part": "trim"
+      },
+      {
+        "mat": "blue optical",
+        "cls": "beaconB",
+        "part": "trim"
+      },
+      {
+        "mat": "warm white outdoor paint",
+        "cls": "Paint2"
+      },
+      {
+        "mat": "yellow outdoor paint",
+        "cls": "Paint3"
+      },
+      {
+        "node": "seat|cushion|backrest|headrest",
+        "mat": "vinyl|leather",
+        "cls": "seat"
+      }
+    ],
+    "hiRatio": 0.55,
+    "loRatio": 0.1
+  },
+  "citybus": {
+    "src": "gn-city-bus.glb",
+    "forward": "-x",
+    "mirrorX": true,
+    "drop": "screw|drill recess|valve stem",
+    "rules": [
+      {
+        "node": "cushion|seat back|backrest|headrest|upholster",
+        "mat": "interior",
+        "cls": "seat"
+      }
+    ],
+    "hiRatio": 0.35,
+    "loRatio": 0.06,
+    "rearWheel": true,
+    "scale": 0.88
+  },
+  "panelvan": {
+    "src": "gn-delivery-van.glb",
+    "forward": "-x",
+    "drop": "screw|drill recess|valve stem",
+    "rules": [
+      {
+        "node": "cushion|seat back|backrest|headrest|upholster",
+        "mat": "interior",
+        "cls": "seat"
+      }
+    ],
+    "hiRatio": 0.45,
+    "loRatio": 0.08
+  }
+}
