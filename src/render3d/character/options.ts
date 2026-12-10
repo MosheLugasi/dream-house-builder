@@ -1,4 +1,4 @@
-import type { Accessory, BodyType, BottomStyle, CharacterLook, HairStyle, TopStyle } from '../characterTypes';
+import type { Accessory, BodyBuildStyle, BodyType, BottomStyle, CharacterLook, HairStyle, TopStyle } from '../characterTypes';
 
 /** A choice in the character creator: stable id + Hebrew label. */
 export interface Option<T extends string> {
@@ -11,6 +11,22 @@ export const BODY_OPTIONS: Option<BodyType>[] = [
   { id: 'boy', label: 'ילד' },
   { id: 'woman', label: 'אישה' },
   { id: 'man', label: 'גבר' },
+];
+
+/** Figure of the realistic body. */
+export const BUILD_OPTIONS: Option<BodyBuildStyle>[] = [
+  { id: 'regular', label: 'רגיל' },
+  { id: 'slim', label: 'רזה' },
+  { id: 'heavy', label: 'מלא' },
+  { id: 'athletic', label: 'ספורטיבי' },
+];
+
+/** Face shapes of the realistic body (`CharacterLook.face` 0..3). */
+export const FACE_OPTIONS: Option<'0' | '1' | '2' | '3'>[] = [
+  { id: '0', label: 'א' },
+  { id: '1', label: 'ב' },
+  { id: '2', label: 'ג' },
+  { id: '3', label: 'ד' },
 ];
 
 export const HAIR_STYLE_OPTIONS: Option<HairStyle>[] = [
@@ -117,5 +133,8 @@ export function randomLook(seed?: number): CharacterLook {
     eyes: dark ? pick(EYE_COLORS.slice(0, 3)) : pick(EYE_COLORS),
   };
   if (accessory === 'cap' || accessory === 'backpack' || accessory === 'bow') look.accessoryColor = pick(ACCESSORY_COLORS);
+  // (drawn last: the choices above stay what they were for a seed)
+  look.build = weighted<BodyBuildStyle>([['regular', 5], ['slim', 2], ['heavy', 1.5], ['athletic', 1.5]]);
+  look.face = Math.floor(r() * 4);
   return look;
 }

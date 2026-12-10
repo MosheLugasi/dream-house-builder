@@ -18,8 +18,6 @@ export interface HumanTextures {
   /** eyeballs: RGB, A = iris */
   eye: THREE.Texture | null;
   lashes: THREE.Texture | null;
-  /** hair strands: luminance + alpha */
-  hair: THREE.Texture | null;
   /** fabrics (tiled normal maps) */
   knit: THREE.Texture | null;
   denim: THREE.Texture | null;
@@ -31,7 +29,7 @@ let loading: Promise<HumanData | null> | null = null;
 let failed = false;
 let version = 0;
 const listeners = new Set<() => void>();
-export const humanTextures: HumanTextures = { skin: null, skinMask: null, pores: null, eye: null, lashes: null, hair: null, knit: null, denim: null, fleece: null };
+export const humanTextures: HumanTextures = { skin: null, skinMask: null, pores: null, eye: null, lashes: null, knit: null, denim: null, fleece: null };
 
 /** The realistic bodies, once loaded (null before, in Node, after a failure or when disabled). */
 export function humanData(): HumanData | null {
@@ -83,7 +81,6 @@ const TEX: [keyof HumanTextures, string, boolean][] = [
   ['pores', 'people/pores.webp', false],
   ['eye', 'people/eye.webp', true],
   ['lashes', 'people/lashes.webp', true],
-  ['hair', 'people/hair.webp', false],
   ['knit', 'people/knit.webp', false],
   ['denim', 'people/denim.webp', false],
   ['fleece', 'people/fleece.webp', false],
@@ -104,7 +101,7 @@ export function preloadHumans(): Promise<HumanData | null> {
         TEX.map(([key, path, srgb]) =>
           loadTexture(peoplePath(path), { srgb, anisotropy: 4 })
             .then((t) => {
-              t.wrapS = t.wrapT = key === 'pores' || key === 'knit' || key === 'denim' || key === 'fleece' || key === 'hair' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+              t.wrapS = t.wrapT = key === 'pores' || key === 'knit' || key === 'denim' || key === 'fleece' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
               t.needsUpdate = true;
               humanTextures[key] = t;
             })

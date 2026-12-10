@@ -8,7 +8,9 @@ import {
   BODY_OPTIONS,
   BOTTOM_COLORS,
   BOTTOM_STYLE_OPTIONS,
+  BUILD_OPTIONS,
   EYE_COLORS,
+  FACE_OPTIONS,
   HAIR_COLORS,
   HAIR_STYLE_OPTIONS,
   SHOE_COLORS,
@@ -300,6 +302,12 @@ export function CharacterCreator(props: { look: CharacterLook; onChange(look: Ch
           <div className="cc-controls">
             <Section title="מי אני?">
               <Pills options={BODY_OPTIONS} value={look.body} onPick={(body) => set({ body })} />
+            </Section>
+            <Section title="מבנה גוף">
+              <Pills options={BUILD_OPTIONS} value={look.build ?? 'regular'} onPick={(build) => set({ build })} />
+            </Section>
+            <Section title="צורת פנים">
+              <Pills options={FACE_OPTIONS} value={String(look.face ?? 0) as (typeof FACE_OPTIONS)[number]['id']} onPick={(face) => set({ face: Number(face) })} />
             </Section>
             <Section title="גוון עור">
               <Swatches colors={SKIN_TONES} value={look.skin} onPick={(skin) => set({ skin })} label="גוון עור" round />

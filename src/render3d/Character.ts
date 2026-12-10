@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {
   DEFAULT_LOOK,
   type Activity,
+  type BodyBuildStyle,
   type BodyType,
   type CharacterLook,
   type CharacterMotion,
@@ -25,9 +26,12 @@ import { type PropParts, buildProp, disposeProp } from './character/props';
 import { specOf } from './character/spec';
 
 export { DEFAULT_LOOK } from './characterTypes';
-export type { Activity, CharacterLook, CharacterMotion, Gesture, HairStyle, LegacyLook, Pose, Prop, VehicleRig } from './characterTypes';
+export type { Activity, BodyBuildStyle, CharacterLook, CharacterMotion, Gesture, HairStyle, LegacyLook, Pose, Prop, VehicleRig } from './characterTypes';
 
 const HAIR_STYLES: HairStyle[] = ['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald'];
+const BUILD_STYLES: BodyBuildStyle[] = ['regular', 'slim', 'heavy', 'athletic'];
+/** face shapes of the realistic bodies (`CharacterLook.face`) */
+const FACE_SHAPES = 4;
 
 /** Realistic bodies not built yet cost tens of milliseconds: at most one such build per this many ms. */
 let heavyGapMs = 150;
@@ -56,6 +60,12 @@ export function normalizeLook(input: Partial<CharacterLook> | Partial<LegacyLook
   if (typeof any.body === 'string' && !legacy) {
     const look = { ...DEFAULT_LOOK, ...(any as Partial<CharacterLook>) };
     if (!HAIR_STYLES.includes(look.hairStyle)) look.hairStyle = DEFAULT_LOOK.hairStyle;
+    // the realistic body's figure and face (optional: dropped when unknown)
+    if (look.build !== undefined && !BUILD_STYLES.includes(look.build)) delete look.build;
+    if (look.face !== undefined) {
+      if (typeof look.face === 'number' && Number.isFinite(look.face)) look.face = Math.max(0, Math.min(FACE_SHAPES - 1, Math.round(look.face)));
+      else delete look.face;
+    }
     return look;
   }
   const hairStyle: HairStyle = any.hairStyle && HAIR_STYLES.includes(any.hairStyle) ? any.hairStyle : any.longHair === false ? 'short' : 'ponytail';
@@ -103,6 +113,11 @@ export class Character {
   private human: HumanBuild | null = null;
   private lod = 0;
   private lodFrame = -1;
+  /**
+   * The body being replaced, kept on screen (following the new body's pose) until the new one is drawn: a new
+   * mesh waits on the shader warm-up's hidden layer while its programs compile (render/ShaderWarmup.ts).
+   */
+  private leaving: { mesh: THREE.SkinnedMesh; bones: THREE.Bone[]; rest: Float32Array; frames: number; release: () => void } | null = null;
   private mesh!: THREE.SkinnedMesh;
   /** carries `lift`, the flip rotation and the height scale */
   private rig = new THREE.Group();
@@ -249,17 +264,18 @@ export class Character {
       if (!this.human || this.builtLook !== this.look) {
         const hb = takeHuman(this.look, this.canBuild());
         if (hb) {
-          this.teardown();
+          this.teardown(true);
           this.rebuild(hb);
         }
       }
     } else if (this.human) {
-      this.teardown();
+      this.teardown(true);
       this.rebuild();
     }
     const sc = this.scale;
     this.anim.lift = this.lift / sc;
     this.anim.update(dt, speed / sc, motion);
+    if (this.leaving) this.followLeaving();
     // lift + flip (about the middle of the body)
     const flip = this.anim.flipAngle;
     const rig = this.rig;
@@ -303,23 +319,56 @@ export class Character {
     this.disposed = true;
     disposeProp(this.propParts);
     this.teardown();
+    this.dropLeaving();
   }
 
-  private teardown(): void {
+  /** Take the body down (`keepVisible`: leave it on screen until its successor is drawn, see `leaving`). */
+  private teardown(keepVisible = false): void {
     const look = this.builtLook;
     if (!this.mesh) return;
     disposeProp(this.propParts);
     this.propParts = { right: null, left: null, chest: null };
-    this.rig.remove(this.mesh);
-    this.mesh.skeleton.dispose();
-    if (this.human) {
-      releaseHumanMaterials(look, this.human.mats);
-      releaseHuman(this.human);
-      this.human = null;
-    } else {
-      releaseBuild(this.build as BodyBuild);
-      releaseMaterials(look);
+    const mesh = this.mesh;
+    const human = this.human;
+    const build = this.build;
+    this.human = null;
+    const release = () => {
+      mesh.parent?.remove(mesh);
+      mesh.skeleton.dispose();
+      if (human) {
+        releaseHumanMaterials(look, human.mats);
+        releaseHuman(human);
+      } else {
+        releaseBuild(build as BodyBuild);
+        releaseMaterials(look);
+      }
+    };
+    this.dropLeaving();
+    // (its level of detail no longer changes)
+    mesh.onBeforeRender = () => {};
+    if (keepVisible) this.leaving = { mesh, bones: this.bones, rest: build.rest, frames: 0, release };
+    else release();
+  }
+
+  private dropLeaving(): void {
+    this.leaving?.release();
+    this.leaving = null;
+  }
+
+  /** The old body mirrors the new one's pose until the new one is on screen (no frames without a body). */
+  private followLeaving(): void {
+    const l = this.leaving!;
+    l.frames++;
+    // (layer 31 = waiting for its shaders, see render/ShaderWarmup.ts; nothing else uses it)
+    const waiting = this.mesh.layers.mask >>> 0 === (1 << 31) >>> 0;
+    if ((l.frames > 2 && !waiting) || l.frames > 900) {
+      this.dropLeaving();
+      return;
     }
+    const rest = this.build.rest;
+    for (let i = 0; i < l.bones.length && i < this.bones.length; i++) l.bones[i].quaternion.copy(this.bones[i].quaternion);
+    const h = this.bones[0].position;
+    l.bones[0].position.set(l.rest[0] + h.x - rest[0], l.rest[1] + h.y - rest[1], l.rest[2] + h.z - rest[2]);
   }
 
   /** without a worker: a realistic body may be built on this thread now (at most one every `heavyGapMs`) */
