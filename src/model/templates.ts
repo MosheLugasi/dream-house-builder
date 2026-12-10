@@ -1,10 +1,12 @@
 import { getFurniture } from '../catalog';
+import { applyDoorPlan, balconyDoorPlan, balconyProblem, clampBalcony, getBalconyStyle } from './balcony';
 import { emptyBuilding } from './defaults';
 import { sampleHouse } from './sample';
 import {
   DEFAULT_WALL_THICKNESS,
   EXTERIOR_WALL_THICKNESS,
   newId,
+  type Balcony,
   type Building,
   type Level,
   type Opening,
@@ -55,6 +57,7 @@ export class LevelBuilder {
       'door-entrance': [1.0, 2.15, 0],
       'door-double': [1.6, 2.1, 0],
       'door-sliding-glass': [2.4, 2.2, 0],
+      'door-french': [1.4, 2.15, 0],
       'opening-passage': [1.2, 2.2, 0],
       'window-standard': [1.2, 1.2, 0.95],
       'window-wide': [2.0, 1.3, 0.9],
@@ -105,6 +108,21 @@ export class LevelBuilder {
     const m = { x: -d.y * side, y: d.x * side };
     const off = w.thickness / 2 + def.size.d / 2 + 0.005;
     this.put(catalogId, c.x + m.x * off, c.y + m.y * off, Math.atan2(-m.x, m.y), colors);
+  }
+
+  /**
+   * A balcony on the outside of wall `w`, centred `offset` meters from its first point. By default
+   * it also gets a door out (a window in front of it becomes one), like in the editor.
+   */
+  balcony(w: Wall, style: string, offset: number, opts: Partial<Omit<Balcony, 'id' | 'wallId' | 'style' | 'offset'>> & { door?: boolean } = {}): Balcony {
+    const { door = true, ...rest } = opts;
+    const def = getBalconyStyle(style);
+    const b = clampBalcony(this.level, { id: newId('bc'), wallId: w.id, style, offset, width: def.width, depth: def.depth, ...rest });
+    const problem = balconyProblem(this.level, b);
+    if (problem) console.warn(`[template] balcony "${style}": ${problem}`);
+    (this.level.balconies ??= []).push(b);
+    if (door) applyDoorPlan(this.level, balconyDoorPlan(this.level, b));
+    return b;
   }
 
   room(x: number, y: number, name: string, floor?: string, wall?: string): void {
@@ -227,14 +245,19 @@ function twoStoreyHouse(): Building {
   U.room(3, 6, 'חדר ילדים', 'carpet-blue', 'wallpaper-stars');
   U.room(8, 1.5, 'אמבטיה', 'ceramic-white', 'zellige-tiles');
   U.room(6.9, 4.0, 'מסדרון', 'oak-planks', 'paint:#f4f1ea');
+  // balconies: glass in front of the kids' room (its window becomes a sliding door), a French one at the parents'
+  U.balcony(ubottom, 'glass', 7.0, { width: 4.2, depth: 1.5 });
+  U.balcony(uleft, 'juliet', 6.0, { width: 1.7 });
   U.put('bed-double', 3, 1.19, FACE.S);
   U.put('nightstand', 1.75, 0.33);
   U.put('nightstand', 4.25, 0.33);
-  U.put('wardrobe', 0.43, 2.4, FACE.E);
+  U.put('wardrobe', 3.6, 3.62, FACE.N);
   U.put('ceiling-light', 3, 2.2);
-  U.put('bunk-bed', 0.64, 6.8);
-  U.put('kids-desk', 3.2, 7.59, FACE.N);
-  U.put('kids-chair', 3.2, 7.0);
+  U.put('bunk-bed', 1.19, 4.58, FACE.E);
+  U.put('kids-desk', 5.66, 6.9, FACE.W);
+  U.put('kids-chair', 5.08, 6.9, FACE.E);
+  U.put('lounge-butterfly', 1.45, 9.05, FACE.S);
+  U.put('plant-small', 4.75, 8.4);
   U.put('toy-chest', 5.69, 5.2, FACE.W);
   U.put('bean-bag', 4.4, 5.6, 0.5);
   U.put('ceiling-light', 3, 6);
@@ -243,6 +266,118 @@ function twoStoreyHouse(): Building {
   U.put('basin-vanity', 9.63, 2.2, FACE.W);
   U.put('ceiling-light', 8, 1.5);
   U.put('ceiling-light', 6.9, 4.2);
+  return b;
+}
+
+/**
+ * Three storeys with a balcony of nearly every kind (10 x 8 m): a wooden deck to the garden, a corner
+ * balcony and a pergola on the first floor, and on the smaller top floor a roof terrace over the
+ * floor below, a wrought-iron balcony and a French one.
+ */
+function balconyVilla(): Building {
+  const { b, L } = make('וילה עם מרפסות', 'house', 'stucco-white', { type: 'flat', finish: 'roof-gravel' });
+  // ---- ground floor: living room, kitchen and the stair hall; a deck to the garden
+  const [top, right, bottom, left] = L.shell(0, 0, 10, 8);
+  const spine = L.wall(6, 0, 6, 8);
+  const mid = L.wall(6, 3.6, 10, 3.6);
+  L.open(bottom, 'door-entrance', 3.1); // x = 6.9
+  L.open(bottom, 'window-wide', 7.2); // x = 2.8
+  L.open(top, 'door-sliding-glass', 3.0);
+  L.open(top, 'window-standard', 8.2);
+  L.open(left, 'window-wide', 4.0);
+  L.open(right, 'window-standard', 1.8);
+  L.open(spine, 'opening-passage', 6.2, { width: 1.4 });
+  L.open(mid, 'door-interior', 0.8);
+  L.room(3, 4, 'סלון', 'oak-herringbone', 'paint:#f4f1ea');
+  L.room(8, 1.8, 'מטבח', 'porcelain-grey', 'paint:#ebe5d9');
+  L.room(6.9, 5.6, 'מבואה', 'porcelain-grey', 'paint:#f4f1ea');
+  L.balcony(top, 'wood', 3.0, { width: 4.6, depth: 2.2 });
+  L.put('sofa-corner', 1.6, 6.3, FACE.N);
+  L.put('rug', 2.4, 4.6);
+  L.put('coffee-table', 2.4, 4.7);
+  L.put('dining-table', 4.3, 2.5, FACE.W);
+  for (const y of [1.95, 2.5, 3.05]) {
+    L.put('dining-chair', 3.57, y, FACE.E);
+    L.put('dining-chair', 5.03, y, FACE.W);
+  }
+  L.put('pendant-lamp', 4.3, 2.5);
+  L.put('plant-large', 0.8, 0.9);
+  L.put('ceiling-light', 2.4, 5.4);
+  for (const [id, x] of [['fridge', 6.6], ['kitchen-base', 7.3], ['kitchen-sink', 8.0], ['kitchen-stove', 8.7], ['kitchen-drawers', 9.3]] as const) {
+    L.put(id, x, id === 'fridge' ? 0.48 : 0.43);
+  }
+  L.put('range-hood', 8.7, 0.37);
+  L.put('kitchen-island', 8.0, 2.2);
+  L.put('ceiling-light', 8, 1.8);
+  L.put('stairs-u', 8.82, 6.22, FACE.S);
+  L.put('ceiling-light', 6.9, 5.6);
+  // on the deck and in the garden
+  L.put('table-bistro', 4.55, -1.05);
+  L.put('cafe-chair', 4.0, -1.05, FACE.E);
+  L.put('cafe-chair', 5.1, -1.05, FACE.W);
+  L.put('tree', 5, -4.5);
+
+  // ---- first floor: two bedrooms and the hall with both stairs
+  const U = addLevelTo(b, 'קומה א׳');
+  const [utop, uright, ubottom, uleft] = U.shell(0, 0, 10, 8);
+  const hallV = U.wall(6, 0, 6, 8);
+  U.wall(0, 4, 6, 4);
+  U.open(utop, 'window-standard', 8.4);
+  U.open(ubottom, 'window-standard', 2.0);
+  U.open(uright, 'window-standard', 4.0);
+  U.open(uleft, 'window-standard', 6.0);
+  U.open(hallV, 'door-interior', 3.4, { flipV: true });
+  U.open(hallV, 'door-interior', 4.6);
+  U.room(3, 2, 'חדר שינה', 'walnut-planks', 'paint:#e4e8e1');
+  U.room(3, 6, 'חדר ילדים', 'oak-planks', 'paint:#dfe8ee');
+  U.room(8, 4.0, 'מבואה', 'oak-planks', 'paint:#f4f1ea');
+  // a corner balcony in front of the kids' room, around to the side; a pergola above the deck
+  U.balcony(ubottom, 'wrap', 7.6, { width: 3.6, wrap: { end: 'b', length: 2.6 } });
+  U.balcony(utop, 'pergola', 3.0, { width: 4.0, depth: 1.8 });
+  U.put('stairs-u', 8.82, 1.8, FACE.N);
+  U.put('ceiling-light', 8, 4.0);
+  U.put('bed-double', 3, 2.87, FACE.N);
+  U.put('nightstand', 1.7, 3.74, FACE.N);
+  U.put('nightstand', 4.3, 3.74, FACE.N);
+  U.put('wardrobe', 5.64, 1.4, FACE.W);
+  U.put('ceiling-light', 3, 2);
+  U.put('bunk-bed', 1.19, 4.58, FACE.E);
+  U.put('kids-desk', 5.66, 6.9, FACE.W);
+  U.put('kids-chair', 5.08, 6.9, FACE.E);
+  U.put('ceiling-light', 3, 6);
+  U.put('lounge-butterfly', 1.4, -1.15, FACE.N);
+  U.put('plant-small', 4.6, -0.5);
+  U.put('table-bistro', -0.8, 6.55);
+  U.put('cafe-chair', -0.8, 6.0, FACE.S);
+
+  // ---- top floor: a master bedroom, a bathroom and a roof terrace over the floor below
+  const T = addLevelTo(b, 'קומה ב׳');
+  const [ttop, tright, tbottom, tleft] = T.shell(4, 0, 10, 8);
+  const tsplit = T.wall(4, 4.6, 10, 4.6);
+  const bathH = T.wall(4, 2.6, 6.6, 2.6);
+  T.wall(6.6, 0, 6.6, 2.6);
+  T.open(tsplit, 'door-interior', 3.0);
+  T.open(bathH, 'door-interior', 1.3, { width: 0.8 });
+  T.open(ttop, 'window-small', 1.3);
+  T.open(tleft, 'door-french', 4.4);
+  T.room(7.5, 6.3, 'חדר שינה ראשי', 'oak-planks', 'paint:#ebe5d9');
+  T.room(5.3, 1.3, 'אמבטיה', 'ceramic-white', 'subway-tiles');
+  T.room(8.3, 4.0, 'מבואה', 'oak-planks', 'paint:#f4f1ea');
+  T.balcony(tleft, 'terrace', 4.0, { width: 8.25, depth: 4.0 });
+  T.balcony(tbottom, 'classic', 3.0, { width: 2.6, depth: 1.0 });
+  T.balcony(tright, 'juliet', 6.3);
+  T.put('bed-double', 5.2, 6.3, FACE.E);
+  T.put('nightstand', 4.35, 5.17, FACE.E);
+  T.put('nightstand', 4.35, 7.43, FACE.E);
+  T.put('wardrobe', 8.9, 4.96, FACE.S);
+  T.put('ceiling-light', 7.2, 6.3);
+  T.put('bathtub', 5.3, 0.51);
+  T.put('toilet', 4.48, 2.0, FACE.E);
+  T.put('basin-vanity', 6.2, 1.6, FACE.W);
+  T.put('ceiling-light', 8.3, 4.0);
+  T.put('patio-table', 1.8, 1.6);
+  T.put('sun-lounger', 0.9, 6.0);
+  T.put('sun-lounger', 2.2, 6.0);
   return b;
 }
 
@@ -426,6 +561,7 @@ export const TEMPLATES: BuildingTemplate[] = [
   { id: 'house-family', name: 'בית משפחה', group: 'house', size: { w: 12, d: 9 }, build: sample },
   { id: 'house-small', name: 'בית קטן', group: 'house', size: { w: 8, d: 6 }, build: smallHouse },
   { id: 'house-two-storey', name: 'בית דו־קומתי', group: 'house', size: { w: 10, d: 8 }, build: twoStoreyHouse },
+  { id: 'house-balconies', name: 'וילה עם מרפסות', group: 'house', size: { w: 10, d: 8 }, build: balconyVilla },
   { id: 'school', name: 'בית ספר', group: 'public', size: { w: 22, d: 12 }, build: school },
   { id: 'shop', name: 'מרכול', group: 'public', size: { w: 12, d: 8 }, build: shop },
   { id: 'cafe', name: 'בית קפה', group: 'public', size: { w: 10, d: 8 }, build: cafe },

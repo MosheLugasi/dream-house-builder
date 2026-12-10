@@ -15,6 +15,7 @@ import { add, dist, mul, perp, sub } from '../model/geom';
 import { roofPlan } from '../model/roofPlan';
 import { levelElevation, type Building, type Level, type Vec2 } from '../model/types';
 import { itemBatches } from './StaticBatches';
+import { hasDom } from '../assets/loader';
 
 /**
  * 3D balconies (see model/balcony.ts for the plan geometry).
@@ -388,13 +389,16 @@ glassMat.name = 'balcony-glass';
 const glassEdgeMat = new THREE.MeshStandardMaterial({ color: '#7fb5a5', roughness: 0.1, transparent: true, opacity: 0.75, depthWrite: false });
 glassEdgeMat.name = 'balcony-glass-edge';
 
+/** A floor / wall finish (its plain colour where there is no DOM to paint textures: Node tests). */
+const finish = (id: string): THREE.Material => (hasDom ? finishes.material(id) : M.matte(finishes.get(id).color2d));
+
 function materialFor(key: string, exterior: string): THREE.Material {
   const [kind, arg] = key.split(/:(.*)/s);
   switch (kind) {
     case 'f':
-      return finishes.material(arg);
+      return finish(arg);
     case 'ext':
-      return finishes.material(exterior);
+      return finish(exterior);
     case 'glass':
       return glassMat;
     case 'glassEdge':

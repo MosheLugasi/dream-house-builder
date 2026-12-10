@@ -1,6 +1,6 @@
 import { audio } from '../audio';
 import { useProgress } from '../game/progress';
-import { balconyDoorPlan, balconyProblem, clampBalcony, getBalconyStyle, type DoorPlan } from '../model/balcony';
+import { applyDoorPlan as carryOut, balconyDoorPlan, balconyProblem, clampBalcony, getBalconyStyle, type DoorPlan } from '../model/balcony';
 import { newId, type Balcony, type Level } from '../model/types';
 import { currentLevel, draftLevel, useStore } from './store';
 
@@ -13,18 +13,8 @@ const flash = (text: string) => useProgress.getState().setFlash(text);
 
 /** Put the door a plan asks for into a (draft) level. Returns what to tell the player. */
 function applyDoorPlan(lvl: Level, plan: DoorPlan): string | null {
-  if (plan.kind === 'convert') {
-    const o = lvl.openings.find((x) => x.id === plan.openingId);
-    if (o) Object.assign(o, plan.patch);
-    lvl.openings = lvl.openings.filter((x) => !plan.remove.includes(x.id));
-    return '🚪 החלון הפך לדלת יציאה למרפסת';
-  }
-  if (plan.kind === 'add') {
-    lvl.openings = lvl.openings.filter((x) => !plan.remove.includes(x.id));
-    lvl.openings.push({ id: newId('o'), ...plan.opening });
-    return '🚪 הוספנו דלת יציאה למרפסת';
-  }
-  return null;
+  const done = carryOut(lvl, plan);
+  return done === 'convert' ? '🚪 החלון הפך לדלת יציאה למרפסת' : done === 'add' ? '🚪 הוספנו דלת יציאה למרפסת' : null;
 }
 
 /**

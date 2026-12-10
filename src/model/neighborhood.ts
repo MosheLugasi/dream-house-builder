@@ -55,6 +55,8 @@ export function sampleProject(): Project {
   // across the main street, facing it
   place(buildTemplate('house-small'), -32, 24, Math.PI, 'בית קטן');
   place(buildTemplate('house-small'), -12, 24, Math.PI, 'הבית של סבתא');
+  // on the corner behind them, facing the side street: three storeys of balconies
+  place(buildTemplate('house-balconies'), -40, 26, Math.PI / 2);
 
   // ---- park (north half of the home block) ----
   area(-48, -22, -2, -20, 'pavers'); // promenade

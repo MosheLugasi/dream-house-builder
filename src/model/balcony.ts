@@ -1,6 +1,6 @@
 import { add, closestOnSegment, dist, dot, mul, perp, pointInPolygon, polygonArea, snapTo, sub } from './geom';
 import { getGraph, type GraphEdge } from './graph';
-import type { Balcony, BalconyCover, Level, Opening, RailingKind, Vec2, Wall } from './types';
+import { newId, type Balcony, type BalconyCover, type Level, type Opening, type RailingKind, type Vec2, type Wall } from './types';
 
 /**
  * Balconies: platforms hanging outside a level's exterior walls (see `Balcony` in types.ts).
@@ -374,6 +374,8 @@ export interface BalconyShape {
 }
 
 const MIN_WIDTH = 0.6;
+/** The narrowest balcony (along its wall). */
+export const BALCONY_MIN_WIDTH = MIN_WIDTH;
 
 /** Where a balcony lies, or null when its wall is gone or no longer exterior there. */
 export function balconyShape(level: Level, b: Balcony): BalconyShape | null {
@@ -769,6 +771,19 @@ export type DoorPlan =
 
 const isDoor = (o: Opening) => o.type === 'door';
 
+/** Carry out a door plan on a level (mutates it; pass an Immer draft from the store). */
+export function applyDoorPlan(level: Level, plan: DoorPlan): DoorPlan['kind'] {
+  if (plan.kind === 'convert') {
+    const o = level.openings.find((x) => x.id === plan.openingId);
+    if (o) Object.assign(o, plan.patch);
+    level.openings = level.openings.filter((x) => !plan.remove.includes(x.id));
+  } else if (plan.kind === 'add') {
+    level.openings = level.openings.filter((x) => !plan.remove.includes(x.id));
+    level.openings.push({ id: newId('o'), ...plan.opening });
+  }
+  return plan.kind;
+}
+
 /**
  * How to get from the rooms out onto a balcony: a door that already opens onto it, a window in front
  * of it that becomes a door, or a new door (a sliding glass door; French doors for narrow ones).
@@ -783,44 +798,82 @@ export function balconyDoorPlan(level: Level, b: Balcony): DoorPlan {
     if (isDoor(o) && overlap(o, u0, u1) >= Math.min(0.6, o.width * 0.8)) return { kind: 'exists', openingId: o.id };
   }
   const span = u1 - u0;
-  const juliet = b.style === 'juliet';
-  let style: string;
-  let width: number;
-  if (!juliet && span >= 2.3) {
-    style = 'door-sliding-glass';
-    width = Math.min(DOOR_SIZES[style].width, span - 0.4);
-  } else if (span >= 1.15) {
-    style = 'door-french';
-    width = Math.min(DOOR_SIZES[style].width, span - 0.2);
-  } else if (span >= 1.0) {
-    style = 'door-wood';
-    width = 0.9;
-  } else return { kind: 'none' };
-  const height = Math.min(DOOR_SIZES[style].height, level.height - 0.12);
-  // keep clear of the wall's ends and of the balcony's ends
-  const lo = Math.max(u0 + 0.1, 0.1) + width / 2;
-  const hi = Math.min(u1 - 0.1, frame.L - 0.1) - width / 2;
-  if (hi < lo - 1e-6) return { kind: 'none' };
-  const clampC = (c: number) => Math.max(lo, Math.min(hi, c));
-  // a window in front of the balcony becomes its door
-  const windows = mine.filter((o) => !isDoor(o) && overlap(o, u0, u1) > 0.2).sort((m, n) => overlap(n, u0, u1) - overlap(m, u0, u1));
-  const blocked = (c: number, except: string[]) => mine.some((o) => !except.includes(o.id) && overlap(o, c - width / 2 - 0.06, c + width / 2 + 0.06) > 0);
-  const removable = (c: number) =>
-    mine.filter((o) => !isDoor(o) && overlap(o, c - width / 2 - 0.06, c + width / 2 + 0.06) > 0).map((o) => o.id);
-  if (windows.length) {
-    const w = windows[0];
-    const c = clampC(w.offset);
-    const remove = removable(c).filter((id) => id !== w.id);
-    if (!blocked(c, [w.id, ...remove])) {
-      return { kind: 'convert', openingId: w.id, patch: { type: 'door', style, width, height, sill: 0, offset: c }, remove };
+  // inner walls that meet this wall (a door must not cut them)
+  const joints: { u: number; half: number }[] = [];
+  for (const w of level.walls) {
+    if (w.id === b.wallId) continue;
+    for (const p of [w.a, w.b]) {
+      const c = closestOnSegment(p, frame.wall.a, frame.wall.b);
+      if (c.dist < frame.half + 0.02 && c.t > 0.001 && c.t < 0.999) joints.push({ u: c.t * frame.L, half: w.thickness / 2 });
     }
   }
-  // a new door: as close to the middle as the other openings allow
-  const mid = clampC((u0 + u1) / 2);
-  const candidates: number[] = [mid];
-  for (let d = 0.05; d <= hi - lo + 0.05; d += 0.05) candidates.push(clampC(mid - d), clampC(mid + d));
-  for (const c of candidates) {
-    if (!blocked(c, [])) return { kind: 'add', opening: { wallId: b.wallId, type: 'door', style, offset: c, width, height, sill: 0 }, remove: [] };
+  // a window in front of the balcony becomes its door
+  const windows = mine.filter((o) => !isDoor(o) && overlap(o, u0, u1) > 0.2).sort((m, n) => overlap(n, u0, u1) - overlap(m, u0, u1));
+  // narrow and old-style balconies get glazed double doors, wide modern ones a sliding door; when the
+  // preferred one does not fit between the other openings and walls, a narrower one may
+  const french = b.style === 'juliet' || b.style === 'classic';
+  const options: { style: string; width: number }[] = [];
+  if (!french && span >= 2.3) options.push({ style: 'door-sliding-glass', width: Math.min(DOOR_SIZES['door-sliding-glass'].width, span - 0.4) });
+  if (span >= 1.15) options.push({ style: 'door-french', width: Math.min(DOOR_SIZES['door-french'].width, span - 0.2) });
+  if (span >= 1.0) options.push({ style: 'door-wood', width: 0.9 });
+  for (const { style, width } of options) {
+    const height = Math.min(DOOR_SIZES[style].height, level.height - 0.12);
+    // hinged leaves open into the room (a Juliet balcony has no room for them outside)
+    const swing: Partial<Opening> = style === 'door-sliding-glass' ? {} : { flipV: frame.side > 0 };
+    // keep clear of the wall's ends (and the walls meeting there) and of the balcony's ends
+    const lo = Math.max(u0 + 0.1, 0.35) + width / 2;
+    const hi = Math.min(u1 - 0.1, frame.L - 0.35) - width / 2;
+    if (hi < lo - 1e-6) continue;
+    const clampC = (c: number) => Math.max(lo, Math.min(hi, c));
+    const around = (o: Opening, c: number) => overlap(o, c - width / 2 - 0.06, c + width / 2 + 0.06) > 0;
+    const blocked = (c: number, except: string[]) =>
+      mine.some((o) => !except.includes(o.id) && around(o, c)) || joints.some((j) => Math.abs(j.u - c) < width / 2 + j.half + 0.08);
+    if (windows.length) {
+      const w = windows[0];
+      const c = clampC(w.offset);
+      const remove = mine.filter((o) => !isDoor(o) && o.id !== w.id && around(o, c)).map((o) => o.id);
+      if (!blocked(c, [w.id, ...remove])) {
+        return { kind: 'convert', openingId: w.id, patch: { type: 'door', style, width, height, sill: 0, offset: c, ...swing }, remove };
+      }
+    }
+    // a new door: as close to the middle as the other openings allow
+    const mid = clampC((u0 + u1) / 2);
+    const candidates: number[] = [mid];
+    for (let d = 0.05; d <= hi - lo + 0.05; d += 0.05) candidates.push(clampC(mid - d), clampC(mid + d));
+    for (const c of candidates) {
+      if (!blocked(c, [])) return { kind: 'add', opening: { wallId: b.wallId, type: 'door', style, offset: c, width, height, sill: 0, ...swing }, remove: [] };
+    }
   }
   return { kind: 'none' };
+}
+
+// ---- saved files ----------------------------------------------------------------------------------
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/**
+ * The balconies of a level as read from a file: broken entries and balconies whose wall is gone are
+ * dropped, unknown optional values removed. undefined when none are left.
+ */
+export function sanitizeBalconies(list: unknown, walls: Wall[]): Balcony[] | undefined {
+  if (!Array.isArray(list)) return undefined;
+  const wallIds = new Set(walls.map((w) => w.id));
+  const out: Balcony[] = [];
+  for (const raw of list as Partial<Balcony>[]) {
+    if (!raw || typeof raw !== 'object') continue;
+    const { id, wallId, style, offset, width, depth } = raw;
+    if (typeof id !== 'string' || typeof wallId !== 'string' || !wallIds.has(wallId)) continue;
+    if (!finite(offset) || !finite(width) || !finite(depth) || width <= 0 || depth <= 0) continue;
+    const b: Balcony = { ...raw, id, wallId, style: typeof style === 'string' ? style : BALCONY_STYLES[0].id, offset, width, depth };
+    if (b.side !== 1 && b.side !== -1) delete b.side;
+    if (b.railing !== undefined && !(b.railing in RAILING_LABELS)) delete b.railing;
+    if (b.cover !== undefined && !(b.cover in COVER_LABELS)) delete b.cover;
+    if (b.railingHeight !== undefined && !finite(b.railingHeight)) delete b.railingHeight;
+    if (b.color !== undefined && typeof b.color !== 'string') delete b.color;
+    if (b.floor !== undefined && typeof b.floor !== 'string') delete b.floor;
+    if (b.planters !== undefined && typeof b.planters !== 'boolean') delete b.planters;
+    if (b.wrap !== undefined && !(b.wrap && (b.wrap.end === 'a' || b.wrap.end === 'b') && finite(b.wrap.length) && b.wrap.length > 0)) delete b.wrap;
+    out.push(b);
+  }
+  return out.length ? out : undefined;
 }
