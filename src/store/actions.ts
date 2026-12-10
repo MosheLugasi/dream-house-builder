@@ -122,6 +122,9 @@ export function deleteSelection(sel: Selection | null = S().selection): void {
     if (sel.kind === 'wall') {
       lvl.walls = lvl.walls.filter((w) => w.id !== sel.id);
       lvl.openings = lvl.openings.filter((o) => o.wallId !== sel.id);
+      if (lvl.balconies?.some((b) => b.wallId === sel.id)) lvl.balconies = lvl.balconies.filter((b) => b.wallId !== sel.id);
+    } else if (sel.kind === 'balcony') {
+      lvl.balconies = (lvl.balconies ?? []).filter((b) => b.id !== sel.id);
     } else if (sel.kind === 'opening') {
       lvl.openings = lvl.openings.filter((o) => o.id !== sel.id);
     } else if (sel.kind === 'furniture') {

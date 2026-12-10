@@ -4,6 +4,7 @@ import { getGraph, roomAt } from '../model/graph';
 import { roofPlan } from '../model/roofPlan';
 import { levelElevation, SLAB, type Building, type FurnitureItem, type Level } from '../model/types';
 import { buildArchitecture, disposeArchitecture, type Architecture, type OrientedRect } from './buildArchitecture';
+import { BalconyLayer } from './buildBalcony';
 import { buildRoof } from './buildRoof';
 import { ItemLayer } from './ItemLayer';
 import { itemBatches } from './StaticBatches';
@@ -23,6 +24,7 @@ interface LevelView {
   arch: Architecture | null;
   key: unknown[];
   items: ItemLayer;
+  balconies: BalconyLayer;
 }
 
 /** Footprints of the stairs standing on a level. */
@@ -57,14 +59,15 @@ export class BuildingView {
     while (this.levels.length > b.levels.length) {
       const lv = this.levels.pop()!;
       lv.items.clear();
+      lv.balconies.dispose();
       this.group.remove(lv.group);
       itemBatches.current?.remove(this.archId(this.levels.length));
       if (lv.arch) disposeArchitecture(lv.arch);
       changed = true;
     }
     while (this.levels.length < b.levels.length) {
-      const lv: LevelView = { group: new THREE.Group(), arch: null, key: [], items: new ItemLayer() };
-      lv.group.add(lv.items.group);
+      const lv: LevelView = { group: new THREE.Group(), arch: null, key: [], items: new ItemLayer(), balconies: new BalconyLayer(`balc:${this.id}:${this.levels.length}`) };
+      lv.group.add(lv.items.group, lv.balconies.group);
       this.group.add(lv.group);
       this.levels.push(lv);
     }
@@ -122,11 +125,13 @@ export class BuildingView {
         changed = true;
       }
       if (!visible) return;
+      if (lv.balconies.sync(b, i, wallsLow)) changed = true;
       // furniture: everything, or only what stands outdoors (gardens) for shell buildings
       let filter: ((f: FurnitureItem) => boolean) | undefined;
       if (!o.furniture) {
-        if (i > 0) filter = () => false;
+        if (i > 0 && !lvl.balconies?.length) filter = () => false;
         else {
+          // (on upper floors: what stands on the balconies)
           const graph = getGraph(lvl.walls);
           filter = (f) => !roomAt(graph, { x: f.x, y: f.y });
         }
@@ -169,6 +174,7 @@ export class BuildingView {
   dispose(): void {
     this.levels.forEach((lv, i) => {
       lv.items.clear();
+      lv.balconies.dispose();
       itemBatches.current?.remove(this.archId(i));
       if (lv.arch) disposeArchitecture(lv.arch);
     });

@@ -12,6 +12,7 @@ import { setMaxAnisotropy } from '../materials/textureGen';
 import { snapTo } from '../model/geom';
 import { getGraph, roomAt, styleOfRoom } from '../model/graph';
 import { stairBarriers } from '../model/stairs';
+import { balconyAt, balconyLook, balconyWalk, PLANTER_HEIGHT } from '../model/balcony';
 import { audio } from '../audio';
 import type { Surface } from '../audio/types';
 import { useProgress } from '../game/progress';
@@ -820,6 +821,8 @@ export class Engine {
         const graph = getGraph(lvl.walls);
         const room = roomAt(graph, local);
         if (room) return fromFinish(styleOfRoom(graph, room, lvl.roomStyles)?.floor ?? b.defaultFloor);
+        const balcony = lvl.balconies?.length ? balconyAt(lvl, local) : null;
+        if (balcony) return fromFinish(balconyLook(balcony).floor);
       }
     }
     if (feetY > 1) return 'wood'; // stairs
@@ -1177,7 +1180,12 @@ export class Engine {
           world.doors.push({ center: toSite(b, d.center), y, anims: d.anims, open: 0, sliding: d.anims.some((a) => a.kind === 'slide') });
         }
         for (const f of lvl.furniture) addItem(f, b, y, top ? null : lvl.height + SLAB, view?.items.entries.get(f.id)?.holder, b);
-        floors.levels.push({ y, rooms: getGraph(lvl.walls).rooms.map((r) => r.polygon.map((p) => toSite(b, p))) });
+        // balconies: standable decks, railings and planters
+        const deck = balconyWalk(lvl);
+        for (const r of deck.rails) world.walls.push({ a: toSite(b, r.a), b: toSite(b, r.b), half: r.half, y0: y, y1: y + r.height });
+        for (const p of deck.boxes) world.boxes.push({ ...p, ...toSite(b, p), rotation: p.rotation + b.rotation, y0: y, y1: y + PLANTER_HEIGHT });
+        const decks = deck.floors.map((poly) => poly.map((p) => toSite(b, p)));
+        floors.levels.push({ y, rooms: getGraph(lvl.walls).rooms.map((r) => r.polygon.map((p) => toSite(b, p))), ...(decks.length ? { decks } : {}) });
       });
       world.floors.push(floors);
     }

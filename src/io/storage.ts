@@ -1,4 +1,5 @@
 import type { FurnitureItem, Project } from '../model/types';
+import { sanitizeBalconies } from '../model/balcony';
 
 /**
  * Local persistence (localStorage) + backup files.
@@ -260,6 +261,9 @@ export function parseProject(raw: string): Project {
       l.furniture ??= [];
       l.furniture.forEach(cleanItem);
       l.roomStyles ??= [];
+      const balconies = sanitizeBalconies(l.balconies, l.walls);
+      if (balconies) l.balconies = balconies;
+      else delete l.balconies;
     }
   }
   data.version = 2;

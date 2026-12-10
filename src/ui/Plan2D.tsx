@@ -14,6 +14,8 @@ export function Plan2D({ active }: { active: boolean }) {
     const canvas = canvasRef.current!;
     const view = new PlanView(canvas);
     viewRef.current = view;
+    // for scripted checks (like window.__engine for the 3D view)
+    (window as unknown as { __plan?: PlanView }).__plan = view;
     const ro = new ResizeObserver(([entry]) => view.resize(entry.contentRect.width, entry.contentRect.height));
     ro.observe(canvas.parentElement!);
     return () => {

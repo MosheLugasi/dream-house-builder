@@ -22,6 +22,8 @@ import type { FurnitureItem, RoofType } from '../model/types';
 import { currentBuilding, currentLevel, useStore } from '../store/store';
 import { Icon } from './icons';
 import { ItemEditor } from './ItemEditor';
+import { BalconyInspector } from './BalconyPanel';
+import { getBalconyStyle } from '../model/balcony';
 
 const ROOF_TYPES: { id: RoofType; label: string }[] = [
   { id: 'flat', label: 'שטוח' },
@@ -275,6 +277,12 @@ export function Inspector() {
           </button>
         </>
       );
+    }
+  } else if (selection?.kind === 'balcony') {
+    const bc = lvl.balconies?.find((x) => x.id === selection.id);
+    if (bc) {
+      title = getBalconyStyle(bc.style).name;
+      body = <BalconyInspector balcony={bc} />;
     }
   } else if (selection?.kind === 'room') {
     const room = roomAt(graph, selection.point);
