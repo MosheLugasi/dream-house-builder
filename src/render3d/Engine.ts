@@ -842,7 +842,8 @@ export class Engine {
     const lamp = this.lights.headlight;
     const v = this.walk.currentVehicle;
     const on = !!v && this.atmosphere.night > 0.35 && v.def.vehicle!.kind !== 'scooter';
-    lamp.intensity += ((on ? 260 : 0) - lamp.intensity) * 0.15;
+    // (smashed headlamps: the beam goes dark)
+    lamp.intensity += ((on ? 260 * (1 - 0.9 * this.drive.headlampsOut(v.id)) : 0) - lamp.intensity) * 0.15;
     if (!v) return;
     const phi = v.holder.rotation.y;
     const fx = Math.sin(phi);

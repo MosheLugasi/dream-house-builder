@@ -296,6 +296,12 @@ export class DriveSystem {
     return w && !w.view.repairing ? damageCondition(w.state).damage : 0;
   }
 
+  /** share of a vehicle's headlamps that are smashed, 0..1 (its headlight beam dims) */
+  headlampsOut(id: string): number {
+    const w = this.wrecks.get(id);
+    return w && !w.view.repairing ? brokenLamps(w.state).front : 0;
+  }
+
   dispose(): void {
     this.reset();
     this.skids.dispose();
