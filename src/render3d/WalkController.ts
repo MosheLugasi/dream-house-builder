@@ -1651,7 +1651,8 @@ export class WalkController {
     if (this.occupation) hint = `${this.occupation.label} · ${this.occupation.lockMovement ? 'Esc' : 'E / Esc'} לסיום`;
     else if (this.pendingMount && !this.vehicle) hint = 'רגע… הנהג/ת יוצא/ת מהרכב';
     else if (this.onChoose && !this.vehicle) hint = '';
-    else if (this.vehicle) hint = `W/S – גז ובלם · A/D – היגוי · H – צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q – מנגינה' : ' · Q – סירנה') : ''} · R – ייצוב · E – לרדת`;
+    // (short: it must fit one line between the action buttons and the emotes)
+    else if (this.vehicle) hint = `W/S גז ובלם · A/D היגוי · H צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q מנגינה' : ' · Q סירנה') : ''} · R ייצוב · E לרדת`;
     else if (this.seat) hint = 'לחצו E כדי לקום';
     else {
       const v = this.nearestVehicle();
