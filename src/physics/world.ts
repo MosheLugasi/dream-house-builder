@@ -1051,11 +1051,23 @@ export class PhysicsWorld implements WalkPhysics {
           const k = m.numSolverContacts();
           for (let i = 0; i < m.numContacts(); i++) imp += m.contactImpulse(i);
           if (imp > best && k > 0) {
-            const pt = m.solverContactPoint(0);
-            if (pt) {
-              px = pt.x;
-              py = pt.y;
-              pz = pt.z;
+            // the middle of the contact patch (a flat hit touches at both corners: the dent goes between them)
+            let n = 0;
+            let sx = 0;
+            let sy = 0;
+            let sz = 0;
+            for (let i = 0; i < k; i++) {
+              const pt = m.solverContactPoint(i);
+              if (!pt) continue;
+              sx += pt.x;
+              sy += pt.y;
+              sz += pt.z;
+              n++;
+            }
+            if (n) {
+              px = sx / n;
+              py = sy / n;
+              pz = sz / n;
             }
           }
         });

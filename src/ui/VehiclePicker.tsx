@@ -5,6 +5,7 @@ import { vehicleMenu } from '../game/vehicleMenu';
 import { useMiniGame } from '../game/minigames/store';
 import { useStore } from '../store/store';
 import { useVehicles } from '../store/vehicles';
+import { useDriveSettings } from '../store/driveSettings';
 import { Modal } from './Dialogs';
 import { requestThumbnail } from './thumbnails';
 import './vehicle-picker.css';
@@ -36,6 +37,7 @@ export function VehiclePicker() {
   const mode = useStore((s) => s.mode);
   const gameOn = useMiniGame((s) => !!s.active);
   const sections = useMemo(() => vehicleMenu(FURNITURE), []);
+  const assist = useDriveSettings((s) => s.assist);
 
   useEffect(() => {
     if (!open && !placing) return;
@@ -78,6 +80,17 @@ export function VehiclePicker() {
                 : 'בחרו כלי רכב – הוא יופיע לידכם ואתם כבר יושבים בו! (E – לרדת, H – צופר)'
               : 'בחרו כלי רכב ואז לחצו על המפה במקום שממנו רוצים לצאת לדרך.'}
           </p>
+          <div className="vp-assist">
+            <span>סגנון נהיגה:</span>
+            <div className="segmented" role="group" aria-label="סגנון נהיגה">
+              <button className={assist === 'easy' ? 'active' : ''} aria-pressed={assist === 'easy'} onClick={() => useDriveSettings.getState().setAssist('easy')} title="יותר אחיזה, הרכב לא מסתחרר ונזקים כמעט לא מאטים אותו">
+                🙂 קלה
+              </button>
+              <button className={assist === 'realistic' ? 'active' : ''} aria-pressed={assist === 'realistic'} onClick={() => useDriveSettings.getState().setAssist('realistic')} title="החלקות, סחרור עם בלם יד (רווח) ונזק שמשפיע על הנסיעה">
+                🏎️ מציאותית
+              </button>
+            </div>
+          </div>
           {sections.map((s) => (
             <section key={s.id} className="vp-section">
               <h3>

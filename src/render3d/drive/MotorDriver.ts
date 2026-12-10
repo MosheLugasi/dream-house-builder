@@ -4,6 +4,7 @@ import type { PlanarVelocity } from '../../physics/drive';
 import { physicsProfile } from '../../physics/profile';
 import { groundTraction, vehicleParams, type GroundKind, type VehicleParams } from '../../physics/vehicleParams';
 import { steerToward, VehicleSim } from '../../physics/vehicleSim';
+import type { DriveAssist } from '../../store/driveSettings';
 
 /**
  * The player at the wheel of a motor vehicle (cars, vans, buses, lorries, karts, quads, the tractor and
@@ -13,7 +14,7 @@ import { steerToward, VehicleSim } from '../../physics/vehicleSim';
  * Bicycles, kick scooters and boards keep the simple arcade model of the walk controller.
  */
 
-export type DriveAssist = 'easy' | 'realistic';
+export type { DriveAssist } from '../../store/driveSettings';
 
 export interface DriverInput {
   /** W/S: +1 / −1 / 0 */

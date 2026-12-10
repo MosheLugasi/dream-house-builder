@@ -15,6 +15,7 @@ import { PLAYER_TYRES, type DriveIntent } from '../physics/drive';
 import type { BeaconRuntime } from '../catalog/types';
 import { findExitSpot, hornOf, leans, pedalled, riderRig, specialLoop, vehicleIcon, wallBetween } from './vehicleSpots';
 import { MotorDriver, type DriveAssist } from './drive/MotorDriver';
+import type { Mover } from './drive/dodge';
 import type { GroundKind } from '../physics/vehicleParams';
 
 export type { WalkSurface } from './walkSurfaces';
@@ -628,6 +629,21 @@ export class WalkController {
     const tune = spec.special === 'ice-cream';
     const label = tune ? (this.specialOn ? 'לכבות את המנגינה' : 'מנגינת גלידה') : this.specialOn ? 'לכבות את הסירנה' : 'אורות וסירנה';
     return { label, icon: tune ? '🍦' : '🚨', run: () => this.toggleSpecial() };
+  }
+
+  /** "🔧 תיקון" while driving a damaged vehicle (also X) */
+  repairAction(): { label: string; icon: string; run: () => void } | null {
+    const v = this.vehicle;
+    if (!v || !this.onRepair || (this.vehicleCondition?.(v.id)?.damage ?? 0) <= 0.04) return null;
+    return { label: 'תיקון', icon: '🔧', run: () => this.onRepair?.() };
+  }
+
+  /** the vehicle being driven as the people and animals around see it (they step out of its way) */
+  get vehicleMover(): Mover | null {
+    const v = this.vehicle;
+    if (!v) return null;
+    const h = v.holder;
+    return { x: h.position.x, y: h.position.z, heading: h.rotation.y, speed: this.vSpeed, hw: v.def.size.w / 2, hd: v.def.size.d / 2 };
   }
 
   /** virtual keys for on-screen controls */
@@ -1741,8 +1757,8 @@ export class WalkController {
     // (short: it must fit one line between the action buttons and the emotes)
     else if (this.vehicle) {
       const hand = this.motor?.handbrake ? (this.motor.p.twoWheels ? ' · רווח בלם אחורי' : ' · רווח בלם יד') : '';
-      const fix = (this.vehicleCondition?.(this.vehicle.id)?.damage ?? 0) > 0.04 ? ' · X תיקון' : '';
-      hint = `W/S גז ובלם · A/D היגוי${hand} · H צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q מנגינה' : ' · Q סירנה') : ''}${fix} · R ייצוב · E לרדת`;
+      // (the repair is offered as an action button: "🔧 תיקון", also X)
+      hint = `W/S גז ובלם · A/D היגוי${hand} · H צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q מנגינה' : ' · Q סירנה') : ''} · R ייצוב · E לרדת`;
     }
     else if (this.seat) hint = 'לחצו E כדי לקום';
     else {

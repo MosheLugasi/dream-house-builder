@@ -67,6 +67,11 @@ export interface WheelState {
   travel: number;
 }
 
+/** how hard one tyre slides, 0..1: locked, sliding sideways or spinning (skid marks, screech) */
+export function skidOf(w: WheelState): number {
+  return Math.max(w.locked ? Math.min(1, w.slide / 4) : clamp((w.slide - 0.9) / 4, 0, 1), clamp(w.spin, 0, 1) * 0.8);
+}
+
 const G = 9.81;
 /** longest internal step (s) */
 const MAX_H = 1 / 120;
@@ -79,6 +84,8 @@ export function lateralCurve(x: number, slide: number): number {
   return Math.max(slide, 1 - (x - 1) * 0.16);
 }
 
+/** top speed share left with `power` of the engine (damage) */
+const limp = (power: number) => (power >= 0.999 ? 1 : 0.55 + 0.45 * power);
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 
 /**
@@ -176,7 +183,7 @@ export class VehicleSim {
   /** strongest tyre slide right now, 0..1 (screech, skid marks) */
   get skid(): number {
     let s = 0;
-    for (const w of this.wheels) s = Math.max(s, w.locked ? Math.min(1, w.slide / 4) : clamp((w.slide - 0.9) / 4, 0, 1), clamp(w.spin, 0, 1) * 0.8);
+    for (const w of this.wheels) s = Math.max(s, skidOf(w));
     return s;
   }
 
@@ -453,7 +460,7 @@ export class VehicleSim {
 
     if (p.transmission !== 'gears') {
       // fixed ratio (electric) or variator (kart / moped): full force up to the power limit, cut at top speed
-      const top = dir > 0 ? p.topSpeed * 1.02 : p.topSpeed * 0.3;
+      const top = dir > 0 ? p.topSpeed * 1.02 * limp(power) : p.topSpeed * 0.3;
       const along = u * dir;
       const fLaunch = p.mass * p.launch * power;
       const pMax = fLaunch * p.topSpeed * (p.transmission === 'electric' ? 0.5 : 0.42);
@@ -501,6 +508,9 @@ export class VehicleSim {
       // the limiter
       if (roadRpm >= p.redline) torque = 0;
       else if (roadRpm > p.redline * 0.97) torque *= (p.redline - roadRpm) / (p.redline * 0.03);
+      // a damaged engine runs out of breath before the top speed
+      const cap = p.topSpeed * 1.04 * limp(power);
+      if (dir > 0 && u > cap) torque *= Math.max(0, 1 - (u - cap) / 0.8);
     } else {
       // engine braking (clutch closed, rolling)
       torque = roadRpm > p.idleRpm * 1.1 ? -p.peakTorque * 0.14 * (0.3 + x) : 0;
