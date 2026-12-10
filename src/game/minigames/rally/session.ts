@@ -191,7 +191,7 @@ export function startRally(ctx: MiniGameContext, vehicleIds: string[]): MiniGame
     lines: ['🚩 ראלי בעיר', 'בחרו רכב:'],
     card: { icon: '🚩', title: 'ראלי בעיר', lines: ['נוסעים לכל נקודות הראלי בשכונה – בכל סדר', 'ואז חוזרים למטה. הכי מהר שאפשר!', '👻 רוח השיא שלך נוסעת איתך', 'R – חזרה לנקודה האחרונה'], color: '#e8590c' },
     choices: choices.map((c, i) => ({ code: c.code, key: c.key, label: c.label, on: i === 0 })),
-    hint: '1–3 לבחירת רכב · E – הרכב הראשון',
+    hint: `1–${choices.length} לבחירת רכב · E – הרכב הראשון`,
     score: 0,
     timer: null,
   });

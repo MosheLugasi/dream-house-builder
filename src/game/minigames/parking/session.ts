@@ -188,7 +188,7 @@ export function startParking(ctx: MiniGameContext, vehicleIds: string[]): MiniGa
     lines: ['🅿️ אלופת החנייה', 'בחרו רכב:'],
     card: { icon: '🅿️', title: 'אלופת החנייה', lines: ['5 משימות חנייה – מהקלה לקשה', 'עוצרים בתוך המלבן הצהוב, ישר ובאמצע', 'C – מצלמה מלמעלה'], color: '#3b6fd6' },
     choices: choices.map((c, i) => ({ code: c.code, key: c.key, label: c.label, on: i === 0 })),
-    hint: '1–3 לבחירת רכב · E – הרכב הראשון',
+    hint: `1–${choices.length} לבחירת רכב · E – הרכב הראשון`,
     score: 0,
     scoreLabel: 'נקודות',
     timer: null,

@@ -1,3 +1,4 @@
+import type { VehicleSpec } from '../../catalog/types';
 /**
  * Neighbourhood missions ("משימות"): neighbours ask the player for help. Pure data types – the
  * missions themselves are in `list.ts`, the step machine in `machine.ts`, finding the places on the
@@ -37,7 +38,8 @@ export interface SpotRule {
   radius: number;
 }
 
-export type VehicleKind = 'bicycle' | 'scooter' | 'car' | 'bus' | 'other';
+/** the vehicle kinds of the catalog (`VehicleSpec.kind`) */
+export type VehicleKind = VehicleSpec['kind'];
 
 export type StepDef =
   /** walk to a neighbour and press E */

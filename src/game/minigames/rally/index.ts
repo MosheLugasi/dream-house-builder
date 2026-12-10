@@ -3,12 +3,12 @@ import { startRally } from './session';
 import { buildRallyHq } from './venue';
 
 /** the vehicles offered (catalog ids, first = default): any catalog vehicle with `vehicle` works */
-const VEHICLES = ['car-compact', 'bicycle', 'kick-scooter'];
+const VEHICLES = ['car-compact', 'car-sports', 'moto-sport', 'go-kart', 'bicycle', 'kick-scooter'];
 
 export const GAME: MiniGameDef = {
   id: 'rally',
   howTo: [
-    'בוחרים רכב (1–3) ויוצאים מהמטה',
+    'בוחרים רכב (1–6) ויוצאים מהמטה',
     'מגיעים לכל הדגלים הצבעוניים בשכונה – באיזה סדר שרוצים',
     'החץ מראה את הנקודה הקרובה; בסוף חוזרים למטה 🏁',
     '👻 רוח השיא שלך נוסעת איתך – נסו לנצח אותה!',

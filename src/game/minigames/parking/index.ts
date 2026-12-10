@@ -3,12 +3,12 @@ import { startParking } from './session';
 import { buildParkingLot } from './venue';
 
 /** the vehicles offered (catalog ids, first = default): any catalog vehicle with `vehicle` works */
-const VEHICLES = ['car-compact', 'car-family', 'minibus'];
+const VEHICLES = ['car-compact', 'car-family', 'car-taxi', 'car-pickup', 'minibus'];
 
 export const GAME: MiniGameDef = {
   id: 'parking',
   howTo: [
-    'בוחרים רכב (1–3) ונוהגים במגרש החנייה',
+    'בוחרים רכב (1–5) ונוהגים במגרש החנייה',
     '5 משימות: ישר, בין מכוניות, ברוורס, מקבילה וקונוסים',
     'עוצרים בתוך המלבן הצהוב – הוא נהיה ירוק',
     'נקודות על חנייה באמצע, ישרה ומהירה',
