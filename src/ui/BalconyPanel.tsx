@@ -146,10 +146,10 @@ export function BalconyInspector({ balcony: b }: { balcony: Balcony }) {
               set({ wrap: end ? { end, length: b.wrap?.length ?? style.wrap ?? 2 } : undefined });
             }}
           >
-            <option value="">ללא – מרפסת ישרה</option>
+            <option value="">ללא</option>
             {corners.map((e, i) => (
               <option key={e} value={e}>
-                {`ממשיכה מעבר לפינה ${corners.length > 1 ? (i ? 'השנייה' : 'הראשונה') : ''}`}
+                {corners.length > 1 ? `סביב פינה ${i + 1}` : 'סביב הפינה'}
               </option>
             ))}
           </select>
