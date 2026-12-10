@@ -85,7 +85,7 @@ export function sampleProject(): Project {
   prop('picnic-table', -4.5, -45.5);
   prop('trash-bin', -24, -23);
   prop('trash-bin', -28.2, -46.5);
-  for (const [x, y] of [[-47, -47.5], [-39, -47.6], [-30.5, -47.5], [-22, -46.5], [-12, -47.2], [-3, -32.5], [-23, -34], [-47.5, -24]] as const) prop('tree', x, y, x);
+  for (const [x, y] of [[-47, -47.5], [-39, -47.6], [-30.5, -47.5], [-22, -46.5], [-12, -47.2], [-3, -32.5], [-23, -34], [-47.5, -24]] as const) prop(x === -39 || x === -22 || x === -23 ? 'tree-pine' : x === -12 ? 'tree-ficus' : 'tree', x, y, x);
   prop('olive-tree', -21.5, -36);
   prop('palm-tree', -3.4, -36.5);
   prop('palm-tree', -20.5, -43.5);
@@ -123,7 +123,7 @@ export function sampleProject(): Project {
   prop('parking-sign', 13.2, 13.2);
   prop('football-goal', 45, 27, FACE.E);
   prop('football-goal', 58, 27, FACE.W);
-  for (const [x, y] of [[43, 14], [51, 13.5], [59, 14.5], [59, 37], [44, 38]] as const) prop('tree', x, y, x);
+  for (const [x, y] of [[43, 14], [51, 13.5], [59, 14.5], [59, 37], [44, 38]] as const) prop(y > 30 ? 'tree-ficus' : x === 51 ? 'tree-pine' : 'tree', x, y, x);
   prop('picnic-table', 52, 36.5);
 
   // ---- street furniture ----

@@ -57,6 +57,8 @@ varying vec3 vDir;
 void main() {
   vDir = position;
   gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+  // on the far plane: drawn after the scene (see renderOrder), only where nothing else was drawn
+  gl_Position.z = gl_Position.w;
 }`;
 
 const FRAG = /* glsl */ `
@@ -144,7 +146,9 @@ export class PhotoSky {
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(950, 48, 24), this.material);
     this.mesh.name = 'photo-sky';
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -10;
+    // last of the opaque objects (as three's Sky, which sorts last by its distance): the depth test then
+    // skips every pixel the scene already covers instead of shading the whole screen first
+    this.mesh.renderOrder = 10;
     this.mesh.visible = false;
   }
 
