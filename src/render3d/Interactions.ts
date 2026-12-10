@@ -619,7 +619,7 @@ export class Interactions {
     if (walk.driving && vehicle) {
       // emergency vehicles / the ice-cream van: lights + siren or the tune (also Q)
       const special = walk.specialAction();
-      const list: Choice[] = [{ id: 'vehicle', label: vehicle.label, icon: '🚗', run: vehicle.run }];
+      const list: Choice[] = [{ id: 'vehicle', label: vehicle.label, icon: vehicle.icon, run: vehicle.run }];
       if (special) list.push({ id: 'special', label: special.label, icon: special.icon, run: special.run });
       return list;
     }
@@ -648,7 +648,7 @@ export class Interactions {
       return out.slice(0, 4);
     }
     const p = walk.pos;
-    if (vehicle) out.push({ id: 'vehicle', label: vehicle.label, icon: '🚲', run: vehicle.run });
+    if (vehicle) out.push({ id: 'vehicle', label: vehicle.label, icon: vehicle.icon, run: vehicle.run });
     const seat = walk.nearestSeat();
     if (seat) out.push({ id: `seat:${seat.pos.x.toFixed(2)},${seat.pos.y.toFixed(2)}`, label: `${seat.kind === 'lie' ? 'לשכב' : 'לשבת'} · ${seat.name}`, icon: seat.kind === 'lie' ? ICON.lie! : ICON.sit!, run: () => walk.sitOn(seat) });
     const cands: Array<{ d: number; c: Choice }> = [];

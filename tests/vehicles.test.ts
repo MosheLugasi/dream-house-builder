@@ -5,7 +5,7 @@ import type { FurnitureDef, WheelPart } from '../src/catalog/types';
 import { VEHICLE_GROUPS, vehicleGroupOf, vehicleMenu } from '../src/game/vehicleMenu';
 import { useVehicles } from '../src/store/vehicles';
 import { emptyWorld, WalkController, type WalkVehicle, type WalkWorld } from '../src/render3d/WalkController';
-import { circleFree, findExitSpot, findSpawnSpot, footprintFree, hornOf, riderRig, specialLoop, STAND_RADIUS } from '../src/render3d/vehicleSpots';
+import { circleFree, findExitSpot, findSpawnSpot, footprintFree, hornOf, riderRig, specialLoop, STAND_RADIUS, vehicleIcon } from '../src/render3d/vehicleSpots';
 
 const VEHICLES = FURNITURE.filter((d) => d.vehicle);
 const HEBREW = /[֐-׿]/;
@@ -69,6 +69,23 @@ describe('vehicle catalog', () => {
     expect(rig.grip!.z).toBeCloseTo(spec.rider.hands!.z - spec.rider.z, 6);
     expect(rig.pegs!.y).toBeCloseTo(spec.rider.feet!.y, 6);
     expect(riderRig({ ...spec, rider: { x: 0, y: 0.5, z: 0, pose: 'sit' } })).toBeUndefined();
+  });
+});
+
+describe('get-in button icons', () => {
+  it('match the vehicle', () => {
+    const icon = (id: string) => vehicleIcon(getFurniture(id)!);
+    expect(icon('bicycle')).toBe('🚲');
+    expect(icon('kick-scooter')).toBe('🛴');
+    expect(icon('skateboard-ride')).toBe('🛹');
+    expect(icon('moto-sport')).toBe('🏍️');
+    expect(icon('car-police')).toBe('🚓');
+    expect(icon('ambulance')).toBe('🚑');
+    expect(icon('fire-truck')).toBe('🚒');
+    expect(icon('city-bus')).toBe('🚌');
+    expect(icon('tractor')).toBe('🚜');
+    expect(icon('car-family')).toBe('🚗');
+    for (const d of VEHICLES) expect(vehicleIcon(d).length).toBeGreaterThan(0);
   });
 });
 

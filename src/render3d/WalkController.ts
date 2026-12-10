@@ -13,7 +13,7 @@ import { decorateWalkWorld, surfaceBlocks, surfaceSlopeAlong, surfaceTop, type W
 import type { VehicleState, WalkItem, WalkPhysics } from '../physics/types';
 import { PLAYER_TYRES, type DriveIntent } from '../physics/drive';
 import type { BeaconRuntime } from '../catalog/types';
-import { findExitSpot, hornOf, leans, pedalled, riderRig, specialLoop, wallBetween } from './vehicleSpots';
+import { findExitSpot, hornOf, leans, pedalled, riderRig, specialLoop, vehicleIcon, wallBetween } from './vehicleSpots';
 
 export type { WalkSurface } from './walkSurfaces';
 
@@ -661,11 +661,11 @@ export class WalkController {
   }
 
   /** what E does with vehicles right now (for the action buttons) */
-  vehicleAction(): { label: string; run: () => void } | null {
-    if (this.vehicle) return { label: 'לרדת מהרכב', run: () => this.dismount() };
+  vehicleAction(): { label: string; icon: string; run: () => void } | null {
+    if (this.vehicle) return { label: 'לרדת מהרכב', icon: vehicleIcon(this.vehicle.def), run: () => this.dismount() };
     if (this.seat || this.occupation) return null;
     const v = this.nearestVehicle();
-    return v ? { label: v.prompt ?? v.def.vehicle!.prompt, run: () => this.getIn(v) } : null;
+    return v ? { label: v.prompt ?? v.def.vehicle!.prompt, icon: vehicleIcon(v.def), run: () => this.getIn(v) } : null;
   }
 
   /** Get out of the vehicle being driven (if any) onto a free spot next to it. */

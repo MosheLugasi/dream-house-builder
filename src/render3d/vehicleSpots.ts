@@ -300,6 +300,32 @@ export function riderRig(spec: VehicleSpec): VehicleRig | undefined {
 }
 
 /** H: which horn a vehicle has and how high it sounds */
+/** The emoji on the "get in" button. */
+export function vehicleIcon(def: { id: string; vehicle?: VehicleSpec }): string {
+  const v = def.vehicle;
+  if (!v) return '🚲';
+  if (v.special === 'police') return v.kind === 'motorcycle' ? '🏍️' : '🚓';
+  if (v.special === 'ambulance') return '🚑';
+  if (v.special === 'fire') return '🚒';
+  switch (v.kind) {
+    case 'bicycle':
+      return '🚲';
+    case 'scooter':
+      return /skate/.test(def.id) ? '🛹' : '🛴';
+    case 'motorcycle':
+    case 'quad':
+      return '🏍️';
+    case 'bus':
+      return '🚌';
+    case 'truck':
+      return '🚚';
+    case 'car':
+      return /kart|sport/.test(def.id) ? '🏎️' : /taxi/.test(def.id) ? '🚕' : '🚗';
+    case 'other':
+      return /tractor/.test(def.id) ? '🚜' : '🚗';
+  }
+}
+
 export function hornOf(spec: VehicleSpec): { sfx: Sfx; pitch: number } {
   switch (spec.kind) {
     case 'bus':
