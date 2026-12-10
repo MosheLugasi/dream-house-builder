@@ -60,7 +60,8 @@ export class MeshBuilder {
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
       geo.setIndex(b.idx);
       const mesh = new THREE.Mesh(geo, materialFor(key));
-      mesh.castShadow = true;
+      // (decals blended over a surface cast no shadow of their own)
+      mesh.castShadow = !mesh.material.transparent;
       mesh.receiveShadow = true;
       mesh.name = key;
       group.add(mesh);

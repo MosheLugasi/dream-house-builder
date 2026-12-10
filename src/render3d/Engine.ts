@@ -52,6 +52,7 @@ import { LightManager, type LampSource } from './LightManager';
 import { emptyWorld, seatsOf, WalkController, type WalkWorld } from './WalkController';
 import { Interactions } from './Interactions';
 import { itemEvents } from './ItemLayer';
+import { PlotEdges } from './plotEdges';
 import { sound } from '../audio/sound';
 import { useWalk } from '../store/walk';
 import { normalizeLook, type Activity } from './Character';
@@ -112,6 +113,8 @@ export class Engine {
   private buildings = new Map<string, BuildingView>();
   private buildingsGroup = new THREE.Group();
   private props = new ItemLayer();
+  /** garden walls / hedges along the homes' sidewalks (generated: render3d/plotEdges.ts) */
+  private plots = new PlotEdges();
   /** draws the placed items' meshes in a few draw calls (see StaticBatches.ts) */
   readonly batches = new StaticBatches();
   private siteGroup: THREE.Group | null = null;
@@ -211,7 +214,7 @@ export class Engine {
     setDepthLayer(this.ground, DEPTH_LAYER.ground);
     this.scene.add(this.ground);
 
-    this.scene.add(this.buildingsGroup, this.props.group);
+    this.scene.add(this.buildingsGroup, this.props.group, this.plots.group);
     // placed items are drawn through a few batches (one per material) instead of a draw call per mesh;
     // the batches follow their items right before each render (after the world matrices are updated)
     itemBatches.current = this.batches;
@@ -357,6 +360,7 @@ export class Engine {
     this.controls.removeEventListener('change', this.wake);
     this.controls.dispose();
     for (const v of this.buildings.values()) v.dispose();
+    this.plots.dispose();
     if (itemBatches.current === this.batches) itemBatches.current = null;
     this.batches.dispose();
     this.realism.dispose();
@@ -934,6 +938,7 @@ export class Engine {
       // props stand on the ground, which is a little higher on sidewalks
       for (const e of this.props.entries.values()) e.holder.position.y = e.item.elevation + groundHeight(this.roads, e.item.x, e.item.y);
     }
+    if (this.plots.update(project.site, project.buildings)) changed = true;
 
     // lamps of the site and of every furnished building
     const lampKey: unknown[] = [project.site.props, ...project.buildings.flatMap((b) => [b, this.buildings.get(b.id)?.levels[0]?.items.entries.size ?? 0])];

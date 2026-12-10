@@ -4,7 +4,7 @@ import { finishes } from '../materials/finishes';
 import { getGraph, styleOfRoom } from '../model/graph';
 import { SLAB, type Building, type Level, type Opening, type Vec2 } from '../model/types';
 import { MeshBuilder, type V3 } from './MeshBuilder';
-import { architrave, cornice, CORNICE_H, detailMaterial, frameBox, openingDetails, plinth, TRIM, type Frame } from './facadeDetails';
+import { architrave, cornice, CORNICE_H, detailMaterial, footDirt, frameBox, openingDetails, plinth, sillStreak, TRIM, type Frame } from './facadeDetails';
 
 /** A rectangle on the plan with a rotation (stair footprints that pierce floors and ceilings). */
 export interface OrientedRect {
@@ -304,7 +304,10 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
         // (ends reaching a corner stick out by the plinth's depth: closed outside corners)
         const endA = e.aJoined ? 0.025 : 0;
         const endB = e.bJoined ? 0.025 : 0;
-        for (const c of cuts) openingDetails(mb, f, c.opening, c.u0, c.u1, half, wallH);
+        for (const c of cuts) {
+          openingDetails(mb, f, c.opening, c.u0, c.u1, half, wallH);
+          if (c.opening.type === 'window') sillStreak(mb, f, c.u0, c.u1, half, c.y0, opts.ground ? 0.42 : 0);
+        }
         if (opts.ground) {
           let from = lo - endA;
           for (const c of cuts) {
@@ -313,6 +316,14 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
             from = c.u1;
           }
           plinth(mb, plinthKey, f, from, hi + endB, half, foot);
+          // weathering at the foot of the wall: stops at doors, stays under the low windows' sills
+          let at = lo;
+          for (const c of cuts) {
+            footDirt(mb, f, at, c.u0, half, 0.42, 0.025);
+            if (c.y0 > 0.47) footDirt(mb, f, c.u0, c.u1, half, 0.42, 0.025, Math.min(1.05, c.y0 - 0.03));
+            at = Math.max(at, c.u1);
+          }
+          footDirt(mb, f, at, hi, half, 0.42, 0.025);
         }
         if (extra > 0 && isExterior && !opts.parapet) {
           // a stone band where the next floor's slab meets the wall
