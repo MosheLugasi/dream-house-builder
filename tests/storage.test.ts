@@ -20,6 +20,11 @@ describe('project files', () => {
     expect(() => parseProject(JSON.stringify({ ...p, buildings: [] }))).toThrow();
   });
 
+  it('explains a file that is not JSON at all in Hebrew (the message is shown to the player)', () => {
+    expect(() => parseProject('not json')).toThrow('זה לא קובץ של "בונים חלום"');
+    expect(() => parseProject('')).toThrow('זה לא קובץ של "בונים חלום"');
+  });
+
   it('fills in missing arrays of older/partial files', () => {
     const p = emptyProject() as unknown as { buildings: { levels: Record<string, unknown>[] }[] };
     delete p.buildings[0].levels[0].furniture;

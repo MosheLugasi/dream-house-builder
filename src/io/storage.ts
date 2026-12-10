@@ -231,7 +231,13 @@ function cleanItem(f: FurnitureItem): void {
 }
 
 export function parseProject(raw: string): Project {
-  const data = JSON.parse(raw) as Partial<Project>;
+  let data: Partial<Project>;
+  try {
+    data = JSON.parse(raw) as Partial<Project>;
+  } catch {
+    // the message is shown to the player: never the browser's English JSON error
+    throw new Error('זה לא קובץ של "בונים חלום"');
+  }
   if (!data || data.format !== 'dream-house-builder' || !Array.isArray(data.buildings) || !data.buildings.length) {
     throw new Error('זה לא קובץ של "בונים חלום"');
   }
