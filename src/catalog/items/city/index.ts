@@ -8,6 +8,7 @@ import { buildBillboard, buildGasStation, buildKiosk, buildMall, buildOfficeBloc
 import { buildClinic, buildFireStation, buildHospital, buildPolice, buildSchool } from './civic';
 import { buildParkingGarage, buildWarehouse, buildWorkshop } from './industrial';
 import { buildParkingLot, buildPatch, drawPatch } from './ground';
+import { buildParkedCar, drawParkedCar } from './cars';
 
 export { setCityGlow } from './cityMaterials';
 
@@ -383,6 +384,18 @@ export const CITY: FurnitureDef[] = [
     plan: (ctx, s) => drawPatch(ctx, s, 'parking'),
     walkable: true,
     physics: { body: 'none' },
+  }),
+  city({
+    id: 'city-car',
+    name: 'רכב חונה',
+    group: GROUND_GROUP,
+    size: { w: 1.8, d: 4.5, h: 1.45 },
+    resize: { w: [1.6, 2.1], d: [3.6, 5.2], h: [1.3, 2] },
+    colors: [slot('body', 'צבע', '#8c9196')],
+    tags: ['מכונית', 'רכב', 'חונה', 'חניה'],
+    make: buildParkedCar,
+    plan: drawParkedCar,
+    physics: { body: 'static', material: 'metal' },
   }),
 ];
 

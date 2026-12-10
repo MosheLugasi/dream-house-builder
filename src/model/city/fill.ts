@@ -279,8 +279,11 @@ class Filler {
     return true;
   }
 
-  /** A painted surface parking lot (item) with some parked cars in its bays. */
-  parkingLot(o: OBB, cars: number): boolean {
+  /**
+   * A painted surface parking lot (item) with parked cars in its bays: `cars` drivable ones (full vehicle
+   * items, costly: a few only) and light `city-car`s in about `parked` of the other bays.
+   */
+  parkingLot(o: OBB, cars: number, parked = 0.55): boolean {
     if (o.hw * 2 < 6 || o.hd * 2 < 11) return false;
     if (!this.inside(o, 0.1)) return false;
     for (const p of this.patches) if (obbOverlap(o, p, -0.02)) return false;
@@ -301,18 +304,23 @@ class Filler {
     }
     let placed = 0;
     for (const b of bays) {
-      if (placed >= cars) break;
-      const id = this.pick(PARKED_CARS);
+      const drivable = placed < cars;
+      if (!drivable && this.rng() >= parked) continue;
       const at = obbPoint(lot, b.x, b.z + b.dir * 0.15);
       // nose in: the car's front points to the closed end of the bay
       const rot = lot.rot + (b.dir > 0 ? 0 : Math.PI);
+      const id = drivable ? this.pick(PARKED_CARS) : 'city-car';
       const def = getFurniture(id);
       if (!def) continue;
-      const o2: OBB = { x: at.x, y: at.y, hw: def.size.w / 2, hd: def.size.d / 2, rot };
+      const size = drivable ? def.size : this.pick(CITY_CARS);
+      const o2: OBB = { x: at.x, y: at.y, hw: size.w / 2, hd: size.d / 2, rot };
       if (!this.inside(o2, 0.05) || !this.free(o2, 0.2, false)) continue;
-      this.out.props.push({ id: this.id('c'), catalogId: id, x: round3(at.x), y: round3(at.y), rotation: round3(wrapAngle(rot)), elevation: 0, ...(def.colors?.some((c) => c.key === 'body') ? { colors: { body: this.pick(CAR_COLORS) } } : {}) });
+      const item: FurnitureItem = { id: this.id('c'), catalogId: id, x: round3(at.x), y: round3(at.y), rotation: round3(wrapAngle(rot)), elevation: 0 };
+      if (!drivable) item.size = { ...size };
+      if (def.colors?.some((c) => c.key === 'body')) item.colors = { body: this.pick(CAR_COLORS) };
+      this.out.props.push(item);
       this.solids.push(o2);
-      placed++;
+      if (drivable) placed++;
     }
     return true;
   }
@@ -548,6 +556,12 @@ const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 // palettes
 
 const PARKED_CARS = ['car-compact', 'car-family', 'car-family', 'car-compact', 'car-jeep', 'car-pickup'] as const;
+/** light parked cars (`city-car`): sedan, hatchback, SUV */
+const CITY_CARS = [
+  { w: 1.8, d: 4.5, h: 1.45 },
+  { w: 1.72, d: 3.95, h: 1.48 },
+  { w: 1.88, d: 4.65, h: 1.72 },
+] as const;
 const CAR_COLORS = ['#e8e8e6', '#1d1f22', '#8c9196', '#5d6670', '#a8323a', '#2f4f7a', '#c9c3b6', '#ffffff', '#3d5a45'];
 const PLASTER = ['#efe9dc', '#e9e1cf', '#f2ece2', '#ded6c6', '#ebe0cc', '#f0e6d6', '#e4ddd3'];
 const STONE = ['#efe3cb', '#e8dbc0', '#f2e8d4', '#e2d3b8'];
@@ -614,7 +628,7 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
           const o = lot.obb;
           const depth = lot.setback - 1.5;
           const p = obbPoint(o, 0, o.hd + 0.8 + depth / 2);
-          f.parkingLot({ x: p.x, y: p.y, hw: Math.min(o.hw, 30), hd: depth / 2, rot: o.rot }, 6);
+          f.parkingLot({ x: p.x, y: p.y, hw: Math.min(o.hw, 30), hd: depth / 2, rot: o.rot }, 3, 0.65);
         },
       });
     }
@@ -765,7 +779,7 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
     }
     // parking for visitors
     const box = interiorBox(f, 24, 16);
-    if (box) f.parkingLot(box, 3);
+    if (box) f.parkingLot(box, 2);
     f.trees(8, STREET_TREES, 30, 0.8);
     gardenBits(f, 6);
   },
@@ -834,7 +848,7 @@ const FILL: Record<ZoneKind, (f: Filler) => void> = {
     }
     for (let k = 0; k < 4; k++) {
       const box = interiorBox(f, 22, 16, 80, 60);
-      if (!box || !f.parkingLot(box, 8)) break;
+      if (!box || !f.parkingLot(box, 3, 0.7)) break;
     }
     f.trees(7, ['tree', 'olive-tree', 'palm-tree'], 24, 0.6);
     kioskAndBillboard(f);

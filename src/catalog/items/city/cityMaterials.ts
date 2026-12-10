@@ -66,7 +66,8 @@ const VERT_DECL = /* glsl */ `
 varying vec2 vCityUv;
 varying vec3 vCityPos;
 varying vec3 vCityNrm;
-varying vec3 vCityOrigin;
+// (flat: constant per building / per window – interpolating them would flip floor() and mod() from pixel to pixel)
+flat varying vec3 vCityOrigin;
 `;
 const VERT_CODE = /* glsl */ `
 {
@@ -97,12 +98,12 @@ function patch(m: THREE.MeshStandardMaterial, o: PatchOpts, uniforms: Record<str
   m.onBeforeCompile = (shader) => {
     applyShaderPatches(shader);
     Object.assign(shader.uniforms, uniforms);
-    const attrDecl = (o.attrs ?? []).map((a) => `attribute ${a.type} ${a.name};\nvarying ${a.type} v_${a.name};\n`).join('');
+    const attrDecl = (o.attrs ?? []).map((a) => `attribute ${a.type} ${a.name};\nflat varying ${a.type} v_${a.name};\n`).join('');
     const attrCopy = (o.attrs ?? []).map((a) => `v_${a.name} = ${a.name};\n`).join('');
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_DECL}${attrDecl}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\n${VERT_CODE}\n${attrCopy}`);
-    const varDecl = (o.attrs ?? []).map((a) => `varying ${a.type} v_${a.name};\n`).join('');
+    const varDecl = (o.attrs ?? []).map((a) => `flat varying ${a.type} v_${a.name};\n`).join('');
     let fs = shader.fragmentShader.replace('#include <common>', `#include <common>\n${VERT_DECL}${varDecl}${COMMON}${o.fragDecl}`);
     for (const [chunk, code] of o.frag) fs = fs.replace(`#include <${chunk}>`, `#include <${chunk}>\n${code}`);
     shader.fragmentShader = fs;
@@ -114,13 +115,14 @@ function patch(m: THREE.MeshStandardMaterial, o: PatchOpts, uniforms: Record<str
 
 export type FacadeSet = 'plaster' | 'stone' | 'concrete' | 'brick' | 'smooth' | 'panel' | 'metal';
 
-const PHOTO: Record<FacadeSet, { set: string; tile: number; normal: number; rough: number } | null> = {
-  plaster: { set: 'plaster', tile: 2, normal: 0.8, rough: 1 },
-  stone: { set: 'sandstone-blocks', tile: 2.4, normal: 1, rough: 1 },
-  concrete: { set: 'concrete', tile: 2.5, normal: 0.9, rough: 1 },
-  brick: { set: 'brick-red', tile: 1.4, normal: 1, rough: 1 },
-  smooth: { set: 'plaster', tile: 3.5, normal: 0.35, rough: 0.9 },
-  panel: { set: 'concrete', tile: 4, normal: 0.4, rough: 0.7 },
+/** photo set, its size on the wall (m), normal strength, roughness and how much of the photo's contrast to keep */
+const PHOTO: Record<FacadeSet, { set: string; tile: number; normal: number; rough: number; contrast: number } | null> = {
+  plaster: { set: 'plaster', tile: 3, normal: 0.8, rough: 1, contrast: 0.45 },
+  stone: { set: 'sandstone-blocks', tile: 2.4, normal: 1, rough: 1, contrast: 0.9 },
+  concrete: { set: 'concrete', tile: 2.5, normal: 0.9, rough: 1, contrast: 0.7 },
+  brick: { set: 'brick-red', tile: 1.4, normal: 1, rough: 1, contrast: 1 },
+  smooth: { set: 'plaster', tile: 4, normal: 0.35, rough: 0.9, contrast: 0.25 },
+  panel: { set: 'concrete', tile: 4, normal: 0.4, rough: 0.7, contrast: 0.35 },
   metal: null,
 };
 
@@ -185,6 +187,13 @@ function ribNormal(): THREE.Texture {
 }
 
 const FACADE_FRAG = /* glsl */ `
+#ifdef USE_MAP
+{
+  // keep only part of the photo's contrast (a smooth painted wall, not a blotchy one)
+  vec3 cityAvg = textureLod( map, vMapUv, 12.0 ).rgb * diffuse;
+  diffuseColor.rgb = mix( cityAvg, diffuseColor.rgb, cityContrast );
+}
+#endif
 {
   // weathering: a darker splash zone at the bottom, rain streaks below ledges, large-scale variation
   float cityHgt = vCityPos.y - vCityOrigin.y;
@@ -195,6 +204,8 @@ const FACADE_FRAG = /* glsl */ `
   cityGrime += smoothstep( 0.58, 0.95, cityStreak ) * 0.11 * cityVert;
   float cityMacro = cityNoise( vCityPos.xz * 0.05 + vec2( vCityPos.y * 0.035, 0.0 ) ) - 0.5;
   diffuseColor.rgb *= ( 1.0 - cityGrime ) * ( 1.0 + cityMacro * 0.14 );
+  // at night the street lamps and shop windows light the lower floors a little (no real lights)
+  cityNight = diffuseColor.rgb * vec3( 1.0, 0.8, 0.58 ) * cityGlow * ( 0.025 + 0.11 * ( 1.0 - smoothstep( 0.0, 11.0, cityHgt ) ) * cityVert );
 }
 `;
 
@@ -229,7 +240,18 @@ export function facadeMat(set: FacadeSet): THREE.MeshStandardMaterial {
     mat.normalMap = ribNormal();
     mat.roughnessMap = whiteTex();
   }
-  patch(mat, { key: 'city-facade', fragDecl: '', frag: [['map_fragment', FACADE_FRAG]] });
+  patch(
+    mat,
+    {
+      key: 'city-facade',
+      fragDecl: 'uniform float cityContrast;\nuniform float cityGlow;\nvec3 cityNight;\n',
+      frag: [
+        ['map_fragment', FACADE_FRAG],
+        ['emissivemap_fragment', 'totalEmissiveRadiance += cityNight;'],
+      ],
+    },
+    { cityContrast: { value: photo?.contrast ?? 1 }, cityGlow: glowUniform },
+  );
   facadeCache.set(set, mat);
   m = mat;
   return m;
@@ -300,6 +322,9 @@ void cityWindow() {
   float row = floor( max( vCityUv.y, 0.0 ) );
   vec2 f = vec2( vCityUv.x - panel, vCityUv.y - row );
   vec2 pm = vec2( vCityUv.x * W, f.y * H );
+  // how big a pixel is on the pane (m): fine patterns fade to their average instead of shimmering
+  float pxSize = max( length( vec2( dFdx( pm.x ), dFdy( pm.x ) ) ), length( vec2( dFdx( pm.y ), dFdy( pm.y ) ) ) );
+  float detail = 1.0 - smoothstep( 0.02, 0.07, pxSize );
   float bseed = cityH2( floor( vCityOrigin.xz * 0.5 ) * 0.731 + 0.17 );
   float seed = v_cityWin.x + row * 17.31;
   float group = office ? floor( panel / 3.0 ) : panel;
@@ -329,8 +354,10 @@ void cityWindow() {
     shut = clamp( shut + glow * step( 0.6, r3 ) * 0.45, 0.0, 1.0 );
   }
   if ( f.y > 1.0 - shut - 1e-4 && !( kind > 4.5 && kind < 5.5 && onFrame ) ) {
-    float slat = fract( pm.y / ( kind > 4.5 ? 0.08 : 0.048 ) );
+    float slatW = kind > 4.5 ? 0.08 : 0.048;
+    float slat = fract( pm.y / slatW );
     float groove = smoothstep( 0.0, 0.14, slat ) * smoothstep( 1.0, 0.8, slat );
+    groove = mix( 0.62, groove, 1.0 - smoothstep( slatW * 0.25, slatW * 0.7, pxSize ) );
     vec3 sc = kind > 4.5 ? cityDoorC( tintId ) : cityPick( r2, vec3( 0.62, 0.60, 0.56 ), vec3( 0.70, 0.68, 0.63 ), vec3( 0.55, 0.50, 0.42 ), vec3( 0.66, 0.66, 0.66 ), vec3( 0.48, 0.47, 0.45 ) );
     cityAlbedo = sc * ( 0.7 + 0.3 * groove );
     if ( kind < 4.5 && abs( f.y - ( 1.0 - shut ) ) * H < 0.04 ) cityAlbedo *= 0.7;
@@ -377,9 +404,10 @@ void cityWindow() {
 
   vec3 wallC = office ? vec3( 0.62, 0.62, 0.6 ) : cityPick( r1, vec3( 0.78, 0.74, 0.66 ), vec3( 0.66, 0.58, 0.46 ), vec3( 0.55, 0.6, 0.66 ), vec3( 0.6, 0.64, 0.52 ), vec3( 0.74, 0.6, 0.56 ) );
   vec3 floorC = office ? vec3( 0.13, 0.14, 0.16 ) : shop > 0.5 ? vec3( 0.72, 0.71, 0.68 ) : lobby > 0.5 ? vec3( 0.6, 0.57, 0.52 ) : ( r2 < 0.55 ? vec3( 0.33, 0.2, 0.1 ) : vec3( 0.56, 0.54, 0.5 ) );
-  if ( shop > 0.5 ) wallC = vec3( 0.82, 0.82, 0.8 );
+  if ( shop > 0.5 ) wallC = cityPick( r1, vec3( 0.82, 0.82, 0.8 ), vec3( 0.78, 0.7, 0.58 ), vec3( 0.6, 0.72, 0.68 ), vec3( 0.8, 0.64, 0.62 ), vec3( 0.55, 0.57, 0.6 ) );
   if ( lobby > 0.5 ) wallC = vec3( 0.42, 0.28, 0.16 );
-  vec3 col = face < 0.5 ? wallC : face < 1.5 ? wallC * 0.88 : face < 2.5 ? floorC : vec3( 0.86 );
+  vec3 col = face < 0.5 ? wallC : face < 1.5 ? wallC * 0.88 : face < 2.5 ? floorC : vec3( office ? 0.5 : 0.86 );
+  vec3 plainCol = col;
   float extra = 0.0;
 
   // office: desks at 0.75 m (rows across the floor) and ceiling light panels
@@ -397,7 +425,7 @@ void cityWindow() {
     if ( face < 0.5 && fract( h.x / 4.5 ) < 0.22 && h.y < 2.2 ) col = vec3( 0.25, 0.22, 0.2 );
   } else if ( shop > 0.5 ) {
     // shelves full of products on the walls, light strips on the ceiling
-    if ( face < 1.5 && h.y > 0.15 && h.y < 2.2 ) {
+    if ( face < 1.5 && h.y > 0.15 && h.y < 2.67 ) {
       float row = floor( ( h.y - 0.15 ) / 0.42 );
       float along = face < 0.5 ? h.x : h.z;
       float item = floor( along / 0.3 );
@@ -418,12 +446,15 @@ void cityWindow() {
     if ( face > 2.5 && length( h.xz - vec2( 0.0, depth * 0.5 ) ) < 0.22 ) { col = vec3( 1.0 ); extra = 0.6; }
   }
 
+  // far away the furniture, shelves and ceiling lights blend into their average
+  col = mix( plainCol * ( shop > 0.5 ? 0.8 : office ? 0.75 : 1.0 ), col, detail );
+  extra = mix( office ? 0.12 : shop > 0.5 ? 0.12 : 0.0, extra, detail );
   // light in the room: daylight from the window falling off inwards; at night a lamp – or darkness
   float litP = office ? 0.5 : shop > 0.5 ? 0.93 : lobby > 0.5 ? 0.96 : stair > 0.5 ? 0.75 : 0.42;
   float lit = step( r3, litP );
   vec3 lampC = office || stair > 0.5 ? vec3( 0.85, 0.92, 1.0 ) : vec3( 1.0, 0.76, 0.5 );
   float dl = length( h - vec3( 0.0, roomH - 0.15, depth * 0.5 ) );
-  float nightL = office ? 0.5 : shop > 0.5 ? 0.95 : lobby > 0.5 ? 0.7 : 0.85 / ( 1.0 + 0.22 * dl * dl ) + 0.06;
+  float nightL = office ? 0.42 : shop > 0.5 ? 0.34 : lobby > 0.5 ? 0.36 : 0.62 / ( 1.0 + 0.2 * dl * dl ) + 0.05;
   float dayL = ( shop > 0.5 ? 0.24 : lobby > 0.5 ? 0.16 : office ? 0.12 : 0.1 ) * ( 1.0 - 0.55 * clamp( h.z / depth, 0.0, 1.0 ) );
   vec3 light = vec3( dayL ) * dayAmb * ( 1.0 + extra * ( shop + lobby ) ) + lampC * ( nightL * lit * ( 1.0 + extra * 2.5 ) ) * glow + vec3( 0.002, 0.003, 0.006 ) * glow;
   if ( office ) light += vec3( 0.18 ) * extra * dayAmb * lit;
@@ -438,16 +469,17 @@ void cityWindow() {
     vec3 through = cc * ( vec3( dayL * 1.6 ) * dayAmb + lampC * ( 0.5 * lit ) * glow );
     if ( ctype > 0.4 && ctype < 0.75 ) {
       float cw = 0.16 + 0.22 * fract( r3 * 5.0 );
-      float fold = 0.8 + 0.2 * sin( pc.x * 40.0 );
+      float fold = 0.8 + 0.2 * sin( pc.x * 40.0 ) * detail;
       if ( cx01 < cw || cx01 > 1.0 - cw ) room = through * fold;
     } else if ( ctype >= 0.75 && ctype < 0.9 ) {
-      room = mix( room, through * ( 0.9 + 0.1 * sin( pc.x * 30.0 ) ), 0.7 );
+      room = mix( room, through * ( 0.9 + 0.1 * sin( pc.x * 30.0 ) * detail ), 0.7 );
     } else if ( ctype >= 0.9 ) {
       float bl = 0.35 + 0.6 * fract( r1 * 13.0 );
-      if ( pm.y / H > 1.0 - bl ) room = through * ( 0.6 + 0.4 * step( 0.3, fract( pm.y / 0.05 ) ) );
+      if ( pm.y / H > 1.0 - bl ) room = through * ( 0.6 + 0.4 * mix( 0.7, step( 0.3, fract( pm.y / 0.05 ) ), 1.0 - smoothstep( 0.012, 0.035, pxSize ) ) );
     }
   }
-  vec3 tint = office ? cityTint( tintId ) * 1.7 : vec3( 0.9, 0.95, 0.95 );
+  // (at night the lit room counts more than the tint of the glass)
+  vec3 tint = office ? mix( cityTint( tintId ) * 1.7, vec3( 0.8 ), glow * 0.5 ) : vec3( 0.9, 0.95, 0.95 );
   cityEmit = room * tint;
   cityAlbedo = office ? cityTint( tintId ) * 0.22 : vec3( 0.0 );
   cityMetal = office ? 0.3 : 0.0;
@@ -502,13 +534,18 @@ const FAR_FRAG = /* glsl */ `
   bool win = abs( f.x - 0.5 ) < v_cityFar.x * 0.5 && f.y > v_cityFar.z && f.y < v_cityFar.z + v_cityFar.y && style < 3.5;
   if ( style > 4.5 ) win = true;
   cityFarRough = 0.85;
-  cityFarEmit = vec3( 0.0 );
   if ( style > 2.5 && style < 3.5 ) diffuseColor.rgb *= 0.25;
+  float farHgt = vCityPos.y - vCityOrigin.y;
+  cityFarEmit = diffuseColor.rgb * vec3( 1.0, 0.8, 0.58 ) * cityGlow * ( 0.025 + 0.11 * ( 1.0 - smoothstep( 0.0, 11.0, farHgt ) ) * ( 1.0 - abs( normalize( vCityNrm ).y ) ) );
   if ( win ) {
     float glow = cityGlow;
-    float litP = style < 0.5 ? 0.42 : style < 1.5 ? 0.5 : 0.93;
-    float lit = step( r, litP );
-    vec3 lampC = style > 0.5 && style < 1.5 ? vec3( 0.85, 0.92, 1.0 ) : vec3( 1.0, 0.76, 0.5 );
+    // (glass = a curtain wall: lit like offices)
+    bool offi = ( style > 0.5 && style < 1.5 ) || style > 4.5;
+    bool shops = style > 1.5 && style < 2.5;
+    float litP = style < 0.5 ? 0.42 : offi ? 0.5 : 0.93;
+    // offices are lit a stretch of a floor at a time
+    float lit = step( offi ? cityH2( vec2( floor( cell.x / 4.0 ), cell.y ) * vec2( 1.7, 3.3 ) + bseed * 57.0 ) : r, litP );
+    vec3 lampC = offi ? vec3( 0.85, 0.92, 1.0 ) : vec3( 1.0, 0.76, 0.5 );
     float shut = style < 0.5 ? ( r2 < 0.3 ? 0.0 : r2 < 0.7 ? 0.3 : r2 < 0.88 ? 1.0 : 0.6 ) : 0.0;
     float wy = ( f.y - v_cityFar.z ) / max( v_cityFar.y, 1e-3 );
     if ( wy > 1.0 - shut ) {
@@ -517,8 +554,8 @@ const FAR_FRAG = /* glsl */ `
     } else {
       diffuseColor.rgb = style > 0.5 && style < 1.5 || style > 4.5 ? vec3( 0.05, 0.07, 0.09 ) : vec3( 0.012 );
       cityFarRough = 0.06;
-      float day = ( style > 1.5 ? 0.12 : 0.05 ) * ( 1.0 - glow );
-      cityFarEmit = vec3( day ) + lampC * ( style > 1.5 ? 0.6 : 0.32 ) * lit * glow;
+      float day = ( shops ? 0.12 : 0.05 ) * ( 1.0 - glow );
+      cityFarEmit = vec3( day ) + lampC * ( shops ? 0.5 : offi ? 0.17 : 0.3 ) * lit * glow;
       // mullions of curtain walls
       if ( style > 0.5 && style < 1.5 && ( f.x < 0.03 || f.x > 0.97 ) ) { diffuseColor.rgb = vec3( 0.2 ); cityFarEmit = vec3( 0.0 ); }
     }
@@ -571,6 +608,10 @@ export const CM = {
   },
   matte(color: string, rough = 0.85): THREE.MeshStandardMaterial {
     return plain(`matte|${color}|${rough}`, () => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 }));
+  },
+  /** glossy car paint, coloured per vertex (`color` attribute): every parked car shares it */
+  paint(): THREE.MeshStandardMaterial {
+    return plain('paint', () => new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.3, metalness: 0.45, envMapIntensity: 1.2 }));
   },
   /** smoked glass of balcony railings / canopies: opaque, so that it can be batched; it reads as glass by its reflection */
   railGlass(): THREE.MeshStandardMaterial {

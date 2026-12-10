@@ -248,7 +248,7 @@ export class CB {
   }
 
   /** The roof surface (gravel / bitumen) over x0..x1 × z0..z1 at y. */
-  roofDeck(x0: number, x1: number, z0: number, z1: number, y: number, color = '#8d8b86'): void {
+  roofDeck(x0: number, x1: number, z0: number, z1: number, y: number, color = '#b9b6ae'): void {
     this.m.box(this.mat(CM.roof(color), false), x0, y - 0.05, z0, x1, y, z1, 'bottom');
   }
 

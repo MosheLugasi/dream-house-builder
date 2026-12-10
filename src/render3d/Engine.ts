@@ -410,6 +410,9 @@ export class Engine {
   private applyQuality(q: Quality): void {
     this.quality = q;
     this.realism.setQuality(q, this.width, this.height, this.autoQuality ? this.governor.step : NEUTRAL_STEP);
+    // far levels of detail sooner and small far items skipped on weaker presets
+    this.batches.lodScale = this.realism.preset.lodScale ?? 1;
+    this.batches.minSize = this.realism.preset.minItemSize ?? 0.0018;
     useQualityInfo.setState({ preset: q });
   }
 

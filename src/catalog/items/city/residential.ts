@@ -40,7 +40,7 @@ export function buildApartments(id: string, s: ItemSize, c: Colors, kind: AptKin
   const set = stone ? 'stone' : 'plaster';
   const wall = cb.wall(set, c.wall);
   const jamb = cb.wall(set, c.wall, false);
-  const base = cb.wall(stone || cb.chance(0.5) ? 'stone' : 'smooth', stone ? mixHex(c.wall, '#b8a888', 0.25) : c.accent);
+  const base = cb.wall(stone || cb.chance(0.5) ? 'stone' : 'smooth', stone ? mixHex(c.wall, '#b8a888', 0.25) : mixHex(cb.pick(['#d8d2c4', '#a9a397', '#cfc6b4', '#77726a']), c.accent, 0.12));
   const sill = cb.wall('stone', '#ece6d8', false);
   const slab = cb.wall('smooth', stone ? '#e9e2d4' : mixHex(c.wall, '#ffffff', 0.3));
   const frame = cb.pick(kind === 'walkup' ? [FRAME.white, FRAME.white, FRAME.brown, FRAME.alu] : [FRAME.white, FRAME.dark, FRAME.alu, FRAME.white]);
@@ -161,7 +161,7 @@ export function buildApartments(id: string, s: ItemSize, c: Colors, kind: AptKin
     quad(x1 - rec, z0 + rec, x1, z1 - rec);
     for (const side of sides) m.sideRect(slab, side, 0, side.length, ys, G);
     // columns
-    const col = cb.wall('smooth', stone ? '#e6dfd0' : c.accent);
+    const col = cb.wall('smooth', stone ? '#e6dfd0' : mixHex(c.wall, '#ffffff', 0.25));
     const cs = 0.4;
     const colAt = (x: number, z: number) => {
       m.box(col, x - cs / 2, 0, z - cs / 2, x + cs / 2, ys, z + cs / 2, 'top bottom');
@@ -230,7 +230,8 @@ export function buildApartments(id: string, s: ItemSize, c: Colors, kind: AptKin
     }
     avoid.push([cx - rw / 2 - 0.3, cx + rw / 2 + 0.3, cz - rd / 2 - 0.3, cz + rd / 2 + 1.0]);
   }
-  const flats = Math.max(2, (n - (pilotis ? 1 : 0)) * 2 * cores.length);
+  // one heater per flat (about four flats a floor per stairwell)
+  const flats = Math.max(2, (n - (pilotis ? 1 : 0)) * (kind === 'walkup' ? 3 : 4) * cores.length);
   cb.solarHeaters(-w / 2 + 0.6, w / 2 - 0.6, -d / 2 + 0.6, d / 2 - 0.6, roofY + 0.05, flats, avoid);
   if (roomH > 0) cb.antenna(-w / 2 + 1.2, roofY, -d / 2 + 1.2, 2.7);
 

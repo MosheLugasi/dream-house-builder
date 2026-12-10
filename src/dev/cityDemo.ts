@@ -1,4 +1,5 @@
 import type { StoreApi, UseBoundStore } from 'zustand';
+import { FURNITURE } from '../catalog';
 import { fillZone } from '../model/city/fill';
 import type { CityZone, ZoneKind } from '../model/city/zones';
 import { ROAD_CELL, type Vec2 } from '../model/types';
@@ -10,7 +11,7 @@ import type { useStore } from '../store/store';
  * `fillZone`, for screenshots and frame-time measurements. Never part of a production build (imported
  * behind `import.meta.env.DEV` in main.tsx); `sampleProject()` is not touched.
  *
- * `__cityDemo({ only: true })` first clears the site (a city without the neighborhood);
+ * `__cityDemo({ only: true })` first clears the site's props, areas and roads (the houses stay);
  * `__cityDemo({ kinds: ['downtown'] })` fills only some kinds. Returns the zones with their centres.
  */
 
@@ -105,7 +106,6 @@ export function installCityDemo(store: Store): void {
         p.site.props = [];
         p.site.areas = [];
         p.site.roads = [];
-        p.buildings = [];
       }
       const have = new Set(p.site.roads.map(([i, j]) => `${i},${j}`));
       for (const r of demoRoads()) if (!have.has(`${r[0]},${r[1]}`)) p.site.roads.push(r);
@@ -128,6 +128,36 @@ export function installCityDemo(store: Store): void {
         return { id: z.id, kind: z.kind, center: { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 } };
       }),
     };
+  };
+  // every city building in rows (with `only`, on an empty site), for close-ups: returns where each stands
+  w.__cityGallery = (opts: { only?: boolean; at?: { x: number; y: number } } = {}) => {
+    const defs = FURNITURE.filter((d) => d.id.startsWith('city-') && d.group === 'בניינים בעיר');
+    const at = opts.at ?? { x: 160, y: -200 };
+    const placed: Array<{ id: string; x: number; y: number; w: number; d: number; h: number }> = [];
+    let x = at.x;
+    let y = at.y;
+    let rowD = 0;
+    for (const def of defs) {
+      const { w, d, h } = def.size;
+      if (x + w > at.x + 300) {
+        x = at.x;
+        y += rowD + 24;
+        rowD = 0;
+      }
+      placed.push({ id: def.id, x: x + w / 2, y: y + d / 2, w, d, h });
+      x += w + 16;
+      rowD = Math.max(rowD, d);
+    }
+    store.getState().update((p) => {
+      if (opts.only) {
+        p.site.props = [];
+        p.site.areas = [];
+        p.site.roads = [];
+      }
+      for (const g of placed) p.site.props.push({ id: `gallery-${g.id}`, catalogId: g.id, x: g.x, y: g.y, rotation: 0, elevation: 0 });
+      p.site.size = Math.max(p.site.size, Math.max(Math.abs(at.x) + 320, Math.abs(y) + 80));
+    });
+    return placed;
   };
   w.__cityZones = cityDemoZones;
   w.__cityFill = fillZone;
