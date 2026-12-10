@@ -368,6 +368,9 @@ export function drawBalconyLabels(P: PlanPainter, level: Level): void {
     const name = getBalconyStyle(shape.balcony.style).name;
     const s = P.toScreen(shape.center);
     const w = ctx.measureText(name).width + 10;
+    // only where the tag fits inside the balcony's main part
+    const xs = shape.pieces[0].map((q) => P.toScreen(q).x);
+    if (w > Math.max(...xs) - Math.min(...xs) - 4) continue;
     ctx.fillStyle = 'rgba(255,255,255,0.82)';
     ctx.fillRect(s.x - w / 2, s.y - 8, w, 16);
     ctx.fillStyle = INK;

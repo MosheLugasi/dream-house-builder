@@ -441,6 +441,9 @@ export class PhysicsWorld implements WalkPhysics {
     this.pushable.delete(rec.id);
     const i = this.planar.indexOf(rec);
     if (i >= 0) this.planar.splice(i, 1);
+    // a record replaced by a new one with the same id (new holder) must not be settled any more: its body is gone
+    const s = this.settle.indexOf(rec);
+    if (s >= 0) this.settle.splice(s, 1);
     if (this.drivenId === rec.id) this.drivenId = null;
   }
 

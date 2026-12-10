@@ -414,7 +414,7 @@ function materialFor(key: string, exterior: string): THREE.Material {
     case 'coping':
       return M.stone('#ece7dc', 0.6);
     case 'steel':
-      return M.metal('#d4d7da', 0.24, 1);
+      return M.metal('#d4d7da', 0.34, 1);
     case 'metal':
       return M.metal(arg, 0.42, 0.45);
     case 'iron':

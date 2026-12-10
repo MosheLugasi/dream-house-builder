@@ -523,7 +523,9 @@ export function clampBalcony(level: Level, b: Balcony): Balcony {
   const room = frame.uMax - frame.uMin;
   const width = Math.max(Math.min(MIN_WIDTH, room), Math.min(room, b.width));
   const offset = Math.max(frame.uMin + width / 2, Math.min(frame.uMax - width / 2, b.offset));
-  return { ...b, depth, width, offset };
+  // millimetres are plenty (and keep saved files tidy)
+  const mm = (v: number) => Math.round(v * 1000) / 1000;
+  return { ...b, depth: mm(depth), width: mm(width), offset: mm(offset) };
 }
 
 export interface WallSnap {

@@ -129,8 +129,9 @@ export class BuildingView {
       // furniture: everything, or only what stands outdoors (gardens) for shell buildings
       let filter: ((f: FurnitureItem) => boolean) | undefined;
       if (!o.furniture) {
-        if (i > 0) filter = () => false;
+        if (i > 0 && !lvl.balconies?.length) filter = () => false;
         else {
+          // (on upper floors: what stands on the balconies)
           const graph = getGraph(lvl.walls);
           filter = (f) => !roomAt(graph, { x: f.x, y: f.y });
         }
