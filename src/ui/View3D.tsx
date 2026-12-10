@@ -92,7 +92,6 @@ export function View3D({ active, onAvatar }: { active: boolean; onAvatar: () => 
   useEffect(() => {
     if (!active || engineRef.current || error) return;
     let disposed = false;
-    let ro: ResizeObserver | null = null;
     import('../render3d/Engine')
       .then(({ Engine }) => {
         if (disposed || !hostRef.current) return;
@@ -101,8 +100,6 @@ export function View3D({ active, onAvatar }: { active: boolean; onAvatar: () => 
         engineRef.current = engine;
         setEngine(engine);
         (window as unknown as { __engine?: Engine }).__engine = engine;
-        ro = new ResizeObserver(([entry]) => engine.resize(entry.contentRect.width, entry.contentRect.height));
-        ro.observe(hostRef.current);
         engine.start();
       })
       .catch((err) => {
@@ -111,9 +108,18 @@ export function View3D({ active, onAvatar }: { active: boolean; onAvatar: () => 
       });
     return () => {
       disposed = true;
-      ro?.disconnect();
     };
   }, [active, error]);
+
+  // follow the size of the view for as long as the engine lives (not only until the view is first hidden:
+  // the effect above is cleaned up whenever `active` changes)
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!engine || !host) return;
+    const ro = new ResizeObserver(([entry]) => engine.resize(entry.contentRect.width, entry.contentRect.height));
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, [engine]);
 
   useEffect(() => {
     const engine = engineRef.current;
