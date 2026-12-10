@@ -471,7 +471,8 @@ export const CATALOG: FinishSpec[] = [
     swatchMeters: 1.0,
     swatchShade: 0.15,
     normalStrength: 0.5,
-    macro: { strength: 0.2, tint: '#cfc86a', tintAmount: 0.4 },
+    // (patches of greener and drier lawn: a uniform green reads as a game from above)
+    macro: { strength: 0.3, tint: '#cfc86a', tintAmount: 0.6 },
     gen: (n, w, h) => ground.grass(n, w, h, ground.LAWN),
   },
   {

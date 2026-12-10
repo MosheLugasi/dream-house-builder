@@ -39,7 +39,8 @@ to glTF, textures resized to 1024 px WebP, meshopt-compressed. Obtained through 
 ## Texture sets – `textures/` (CC0)
 
 Each set is `color.webp` (1024, ambient occlusion lightly baked in), `normal.webp` (1024, OpenGL convention) and
-`rough.webp` (512). Sources marked (M) came through the npm package `com.mavrodiev.asset-library` 1.4.0 (which
+`rough.webp` (512), each with a half-resolution `*-lo.webp` copy (made here with Pillow, same licence) for slow
+connections. Sources marked (M) came through the npm package `com.mavrodiev.asset-library` 1.4.0 (which
 lists their origin and licence), (P) through https://github.com/mohammedemara48-code/police-command
 (`public/textures/`, CC0).
 

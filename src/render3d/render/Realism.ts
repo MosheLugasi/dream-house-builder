@@ -51,8 +51,8 @@ export class Realism {
     /** the ceilings' fake bounce light in walk mode by day / by night (1 = as in the editor) */
     ceilingDay: 0.35,
     ceilingNight: 0.8,
-    contrast: 0.22,
-    saturation: 1.06,
+    contrast: 0.28,
+    saturation: 1.05,
     vignette: 0.15,
   };
   /** eye adaptation: exposure multiplier, follows the walker in and out of buildings */
