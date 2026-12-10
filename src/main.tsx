@@ -5,7 +5,7 @@ import { useStore } from './store/store';
 import { useProgress } from './game/progress';
 import { useWalk } from './store/walk';
 import { useMiniGame } from './game/minigames/store';
-import { audio } from './audio';
+import { audio, audioReady } from './audio';
 import { sound } from './audio/sound';
 import { startPrebuilding } from './render3d/prebuild';
 import { pauseFinishUpgrades } from './materials/finishes';
@@ -26,6 +26,11 @@ const unlockAudio = (): void => {
 };
 window.addEventListener('pointerdown', unlockAudio);
 window.addEventListener('keydown', unlockAudio);
+// one mute for both engines and the HUD's 🔇: the synthesizer remembers it between visits
+void audioReady.then((a) => {
+  sound.setMuted(a.muted);
+  useWalk.getState().set({ muted: a.muted });
+});
 
 // build the 3D view's items and materials in idle time while the player is still in the 2D editor
 // (the finishes' full-resolution textures wait for the 3D view: see Engine)
