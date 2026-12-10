@@ -228,7 +228,11 @@ const HATCH: CarModel = {
   zf: 1.169,
   zr: -1.259,
   radius: 0.297,
-  plates: { front: [0.613, 1.999], rear: [0.477, -1.887], w: 0.4, h: 0.088, text: '63-482-07' },
+  plates: [
+    { dir: 'front', y: 0.613, z: 1.999, w: 0.4, h: 0.088 },
+    { dir: 'rear', y: 0.477, z: -1.887, w: 0.4, h: 0.088 },
+  ],
+  plateText: '63-482-07',
   interior: (k, c) => {
     const seat = seatFabric(c);
     frontCabin(k, seat, { ...HATCH_SEAT, floor: 0.22, floorZ: [-1.62, 0.62], width: 1.42 });
@@ -403,7 +407,11 @@ const SEDAN: CarModel = {
   zf: 1.343,
   zr: -1.32,
   radius: 0.315,
-  plates: { front: [0.638, 2.285], rear: [0.662, -2.175], w: 0.42, h: 0.092, text: '27-915-36' },
+  plates: [
+    { dir: 'front', y: 0.638, z: 2.285, w: 0.42, h: 0.092 },
+    { dir: 'rear', y: 0.662, z: -2.175, w: 0.42, h: 0.092 },
+  ],
+  plateText: '27-915-36',
   interior: (k, c) => {
     const seat = seatFabric(c);
     frontCabin(k, seat, { ...SEDAN_SEAT, floor: 0.23, floorZ: [-1.3, 1.0], width: 1.5 });
@@ -600,7 +608,11 @@ const VAN: CarModel = {
   zf: 1.701,
   zr: -1.699,
   radius: 0.393,
-  plates: { front: [0.5, 2.84], rear: [0.81, -2.79], w: 0.46, h: 0.1, text: '84-206-51' },
+  plates: [
+    { dir: 'front', y: 0.5, z: 2.84, w: 0.46, h: 0.1 },
+    { dir: 'rear', y: 0.81, z: -2.79, w: 0.46, h: 0.1 },
+  ],
+  plateText: '84-206-51',
   interior: (k, c) => {
     const seat = seatFabric(c);
     const floor = 0.58;

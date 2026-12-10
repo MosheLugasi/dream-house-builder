@@ -42,6 +42,10 @@ export function staticPart(key: string, make: () => THREE.Object3D): THREE.Group
   let tpl = staticCache.get(key);
   if (!tpl) {
     tpl = bake(make(), key);
+    tpl.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && (m.material as THREE.Material).userData?.flakes) paintUV(m.geometry);
+    });
     if (staticCache.size >= MAX_STATIC) {
       const first = staticCache.keys().next().value;
       if (first !== undefined) staticCache.delete(first);
@@ -55,6 +59,146 @@ export function staticPart(key: string, make: () => THREE.Object3D): THREE.Group
 
 const hasDom = typeof document !== 'undefined';
 
+/** deterministic hash noise 0..1 */
+function hash2(x: number, y: number): number {
+  const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return h - Math.floor(h);
+}
+
+/** Tangent-space normal map (RGBA8) from a height field h(u, v) in 0..1 sampled on a w x h grid (tiling). */
+function normalMapFrom(w: number, h: number, height: (x: number, y: number) => number, strength: number, name: string): THREE.DataTexture {
+  const H = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) H[y * w + x] = height(x, y);
+  const data = new Uint8Array(w * h * 4);
+  const at = (x: number, y: number) => H[((y + h) % h) * w + ((x + w) % w)];
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const dx = (at(x + 1, y) - at(x - 1, y)) * strength;
+      const dy = (at(x, y + 1) - at(x, y - 1)) * strength;
+      const l = Math.hypot(dx, dy, 1);
+      const i = (y * w + x) * 4;
+      data[i] = Math.round((-dx / l) * 127.5 + 127.5);
+      data[i + 1] = Math.round((-dy / l) * 127.5 + 127.5);
+      data[i + 2] = Math.round((1 / l) * 127.5 + 127.5);
+      data[i + 3] = 255;
+    }
+  const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.name = name;
+  t.needsUpdate = true;
+  return t;
+}
+
+let flakeTex: THREE.DataTexture | null | undefined;
+/**
+ * Metallic flake of the car paint: a fine random normal per texel (the base coat only – the clear coat
+ * above it stays mirror-smooth). Paint geometry gets world-scale box UVs (`paintUV`), one texel ≈ 6 mm.
+ */
+function flakes(): THREE.DataTexture | null {
+  if (flakeTex !== undefined) return flakeTex;
+  if (!hasDom) return (flakeTex = null);
+  const N = 128;
+  const data = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const a = hash2(x, y) * Math.PI * 2;
+      const r = Math.sqrt(hash2(x + 17.3, y - 4.1)) * 0.55;
+      const nx = Math.cos(a) * r;
+      const ny = Math.sin(a) * r;
+      const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
+      const i = (y * N + x) * 4;
+      data[i] = Math.round(nx * 127.5 + 127.5);
+      data[i + 1] = Math.round(ny * 127.5 + 127.5);
+      data[i + 2] = Math.round(nz * 127.5 + 127.5);
+      data[i + 3] = 255;
+    }
+  const t = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.name = 'vehicle|flakes';
+  t.needsUpdate = true;
+  return (flakeTex = t);
+}
+
+/** metres of paint per repeat of the flake texture */
+const FLAKE_TILE = 0.77;
+
+/**
+ * World-scale box-projected UVs for painted geometry (the flake texture needs them): each vertex takes
+ * the two coordinates across its dominant normal axis. Replaces any existing `uv`.
+ */
+export function paintUV(g: THREE.BufferGeometry, matrix?: THREE.Matrix4): void {
+  const p = g.getAttribute('position') as THREE.BufferAttribute | undefined;
+  const n = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  if (!p || !n) return;
+  // positions / normals as placed by `matrix` (quantized models carry their scale in the node transform)
+  const nm = matrix ? new THREE.Matrix3().getNormalMatrix(matrix) : null;
+  const v = new THREE.Vector3();
+  const w = new THREE.Vector3();
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    w.fromBufferAttribute(n, i);
+    if (matrix && nm) {
+      v.applyMatrix4(matrix);
+      w.applyMatrix3(nm);
+    }
+    const ax = Math.abs(w.x);
+    const ay = Math.abs(w.y);
+    const az = Math.abs(w.z);
+    const [a, b] = ax >= ay && ax >= az ? [v.z, v.y] : ay >= az ? [v.x, v.z] : [v.x, v.y];
+    uv[i * 2] = a / FLAKE_TILE;
+    uv[i * 2 + 1] = b / FLAKE_TILE;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
+let treadTex: THREE.DataTexture | null | undefined;
+/**
+ * Tread + sidewall relief of the procedural tyres (lathe UVs: u around the wheel, v across the profile
+ * from the inner to the outer bead; the tread is the band around v = 0.5).
+ */
+function tread(): THREE.DataTexture | null {
+  if (treadTex !== undefined) return treadTex;
+  if (!hasDom) return (treadTex = null);
+  const W = 512;
+  const Hh = 128;
+  const blocks = 56;
+  treadTex = normalMapFrom(
+    W,
+    Hh,
+    (x, y) => {
+      const u = x / W;
+      const v = y / Hh;
+      const d = Math.abs(v - 0.5);
+      if (d < 0.1) {
+        // tread: two rows of blocks, offset, with a centre groove and diagonal sipes
+        const row = v < 0.5 ? 0 : 0.5;
+        const k = (u * blocks + row + (v - 0.5) * 2.2) % 1;
+        const groove = d < 0.008 ? 0 : 1;
+        const gap = k < 0.16 ? 0 : 1;
+        const sipe = Math.abs(((u * blocks * 2 + v * 6) % 1) - 0.5) < 0.03 ? 0.6 : 1;
+        return groove * gap * sipe;
+      }
+      if (d < 0.13) return 0.5;
+      // sidewall: fine concentric ribs and a band of raised "lettering" dashes
+      const rib = Math.sin(v * Hh * 0.9) * 0.08;
+      const lettering = d > 0.3 && d < 0.36 && hash2(Math.floor(u * 180), 3) > 0.35 ? 0.35 : 0;
+      return 0.4 + rib + lettering;
+    },
+    6,
+    'vehicle|tread',
+  );
+  return treadTex;
+}
+
 function plateTexture(text: string): THREE.CanvasTexture | null {
   if (!hasDom) return null;
   const cv = document.createElement('canvas');
@@ -62,18 +206,31 @@ function plateTexture(text: string): THREE.CanvasTexture | null {
   cv.height = 64;
   const c = cv.getContext('2d');
   if (!c) return null;
-  c.fillStyle = '#f4c81e';
+  // generic yellow plate with a blue band ("IL"), embossed digits and a thin black rim
+  const grad = c.createLinearGradient(0, 0, 0, 64);
+  grad.addColorStop(0, '#ffd83a');
+  grad.addColorStop(1, '#efbd14');
+  c.fillStyle = grad;
   c.fillRect(0, 0, 256, 64);
-  c.fillStyle = '#2148a8';
-  c.fillRect(0, 0, 26, 64);
+  c.fillStyle = '#1d47a6';
+  c.fillRect(0, 0, 30, 64);
+  c.fillStyle = '#ffffff';
+  c.font = '700 13px Arial, sans-serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText('IL', 15, 50);
+  c.strokeStyle = '#ffffff';
+  c.lineWidth = 1.5;
+  c.strokeRect(8, 10, 14, 22);
   c.strokeStyle = '#1c1c1c';
   c.lineWidth = 4;
   c.strokeRect(2, 2, 252, 60);
-  c.fillStyle = '#161616';
   c.font = '900 44px "Arial Narrow", Arial, sans-serif';
-  c.textAlign = 'center';
-  c.textBaseline = 'middle';
-  c.fillText(text, 142, 35);
+  // a soft highlight under the digits reads as stamped metal
+  c.fillStyle = 'rgba(255,255,255,0.35)';
+  c.fillText(text, 144, 36);
+  c.fillStyle = '#141414';
+  c.fillText(text, 143, 35);
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -81,20 +238,49 @@ function plateTexture(text: string): THREE.CanvasTexture | null {
 }
 
 export const VM = {
-  /** Automotive paint: metallic base coat under a deep, sharp clear coat (reflects the sky / IBL). */
+  /**
+   * Automotive paint: a metallic base coat with fine flakes (a noise normal on the base layer only) under a
+   * deep, sharp clear coat that mirrors the sky. Light colours get less metal (solid white / yellow paints).
+   */
   paint(color: string): THREE.MeshPhysicalMaterial {
-    return cachedMat(
-      `paint|${color}`,
-      () =>
-        new THREE.MeshPhysicalMaterial({
-          color,
-          roughness: 0.38,
-          metalness: 0.18,
-          clearcoat: 1,
-          clearcoatRoughness: 0.03,
-          envMapIntensity: 1.2,
-        }),
-    );
+    return cachedMat(`paint|${color}`, () => {
+      const c = new THREE.Color(color);
+      const hsl = { h: 0, s: 0, l: 0 };
+      c.getHSL(hsl);
+      const solid = hsl.l > 0.72 || (hsl.s > 0.6 && hsl.h > 0.1 && hsl.h < 0.2);
+      const map = flakes();
+      const m = new THREE.MeshPhysicalMaterial({
+        color,
+        roughness: solid ? 0.34 : 0.4,
+        metalness: solid ? 0.12 : 0.5,
+        clearcoat: 1,
+        clearcoatRoughness: 0.035,
+        envMapIntensity: 1.25,
+        specularIntensity: 0.9,
+      });
+      if (map) {
+        m.normalMap = map;
+        m.normalScale.set(solid ? 0.12 : 0.28, solid ? 0.12 : 0.28);
+      }
+      m.userData.flakes = true;
+      return m;
+    });
+  },
+  /** Convertible soft top / tonneau: dense black fabric. */
+  softtop(): THREE.MeshPhysicalMaterial {
+    return cachedMat('softtop', () => new THREE.MeshPhysicalMaterial({ color: '#141516', roughness: 0.92, metalness: 0, sheen: 0.6, sheenRoughness: 0.7, sheenColor: '#3a3d42' }));
+  },
+  /** Seat upholstery: leather in the `seats` colour. */
+  seatLeather(color: string): THREE.MeshPhysicalMaterial {
+    return cachedMat(`seatLeather|${color}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: 0.55, metalness: 0, sheen: 0.3, sheenRoughness: 0.5, sheenColor: '#ffffff', clearcoat: 0.15, clearcoatRoughness: 0.5 }));
+  },
+  /** Brushed aluminium (lockers, tread plates, ladders). */
+  brushed(): THREE.MeshPhysicalMaterial {
+    return cachedMat('brushed', () => new THREE.MeshPhysicalMaterial({ color: '#c2c6cb', roughness: 0.34, metalness: 1, envMapIntensity: 1.2 }));
+  },
+  /** Polished brass fittings (fire engine). */
+  brass(): THREE.MeshPhysicalMaterial {
+    return cachedMat('brass', () => new THREE.MeshPhysicalMaterial({ color: '#d4a64a', roughness: 0.22, metalness: 1, clearcoat: 0.4, clearcoatRoughness: 0.1 }));
   },
   /** Glossy powder-coated tube / sheet metal (bike frames, tractor panels). */
   enamel(color: string): THREE.MeshPhysicalMaterial {
@@ -107,8 +293,17 @@ export const VM = {
   glass(): THREE.MeshPhysicalMaterial {
     return M.glass('#a9c6cd', 0.34);
   },
+  /** Procedural tyre: rubber with a tread pattern and sidewall ribs (lathe UVs, see `tread`). */
   tire(): THREE.MeshStandardMaterial {
-    return M.rubber('#1c1c1e');
+    return cachedMat('tire', () => {
+      const m = new THREE.MeshStandardMaterial({ color: '#1c1c1e', roughness: 0.86, metalness: 0 });
+      const t = tread();
+      if (t) {
+        m.normalMap = t;
+        m.normalScale.set(1, 1);
+      }
+      return m;
+    });
   },
   /** Unpainted black plastic: bumpers, cladding, wheel wells, trims. */
   trim(): THREE.MeshStandardMaterial {
@@ -190,21 +385,38 @@ export const VM = {
         }),
     );
   },
+  /** Clear reversing-lamp lens (cloned per vehicle: it lights up white when the vehicle backs up). */
+  reverseUnit(): THREE.MeshPhysicalMaterial {
+    return cachedMat(
+      'reverseUnit',
+      () =>
+        new THREE.MeshPhysicalMaterial({
+          color: '#e9ecef',
+          emissive: '#f4f7ff',
+          emissiveIntensity: 0.02,
+          roughness: 0.08,
+          metalness: 0.5,
+          clearcoat: 1,
+          clearcoatRoughness: 0.03,
+        }),
+    );
+  },
   /** Dark, reflective car glass: the cabin shows through, the sky reflects on it. */
   carGlass(): THREE.MeshPhysicalMaterial {
     return cachedMat(
       'carGlass',
       () =>
         new THREE.MeshPhysicalMaterial({
-          color: '#1c2a31',
-          roughness: 0.02,
+          color: '#1f3036',
+          roughness: 0.015,
           metalness: 0,
           transparent: true,
-          opacity: 0.55,
+          opacity: 0.5,
           depthWrite: false,
           side: THREE.DoubleSide,
-          envMapIntensity: 2,
+          envMapIntensity: 2.4,
           specularIntensity: 1,
+          ior: 1.52,
           clearcoat: 1,
           clearcoatRoughness: 0,
         }),
@@ -227,7 +439,7 @@ export const VM = {
   },
   /** Tyre rubber with a slight sheen. */
   rubber(): THREE.MeshPhysicalMaterial {
-    return cachedMat('rubber', () => new THREE.MeshPhysicalMaterial({ color: '#1b1b1d', roughness: 0.82, metalness: 0, sheen: 0.25, sheenRoughness: 0.6, sheenColor: '#55585c' }));
+    return cachedMat('rubber', () => new THREE.MeshPhysicalMaterial({ color: '#19191b', roughness: 0.84, metalness: 0, sheen: 0.3, sheenRoughness: 0.55, sheenColor: '#5a5e63' }));
   },
   amber(): THREE.MeshPhysicalMaterial {
     return cachedMat(
