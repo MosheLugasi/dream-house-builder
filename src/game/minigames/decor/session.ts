@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { report } from '../../progress';
 import { getFurniture, itemSize } from '../../../catalog';
 import type { Vec2 } from '../../../model/types';
 import { Character } from '../../../render3d/Character';
@@ -202,6 +203,7 @@ export function startDecor(ctx: MiniGameContext): MiniGameSession {
     finished = true;
     phase = 'done';
     const s = decorScore(verdicts, timeLeft);
+    report('room-designed');
     ctx.finish({
       score: s.total,
       detail: `${theme.icon} ${theme.name}: ${s.stars} כוכבים מתוך 15${s.stars >= 13 ? ' – מעצבת אלופה! 🏆' : s.stars >= 9 ? ' – עבודה יפה מאוד!' : ' – בפעם הבאה זה יהיה עוד יותר יפה!'}`,

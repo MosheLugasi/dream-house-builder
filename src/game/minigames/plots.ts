@@ -120,7 +120,7 @@ export interface VenueBuilder {
   toSite(x: number, y: number): Vec2;
 }
 
-const venuePrefix = (game: MiniGameId) => `v-${game}-`;
+const venuePrefix = (game: MiniGameId | 'missions') => `v-${game}-`;
 
 /** Is the venue of a game already in the project? (its start sign is the marker) */
 export function hasVenue(p: Project, game: MiniGameId): boolean {
@@ -128,7 +128,8 @@ export function hasVenue(p: Project, game: MiniGameId): boolean {
 }
 
 /** Run a venue recipe into a project (call inside `update()` – it mutates the draft). */
-export function installVenue(p: Project, game: MiniGameId, plotId: Plot['id'], build: (v: VenueBuilder) => void): void {
+/** (`'missions'`: the buildings of the neighbourhood missions, see game/missions/places.ts) */
+export function installVenue(p: Project, game: MiniGameId | 'missions', plotId: Plot['id'], build: (v: VenueBuilder) => void): void {
   ensureDistrictRoads(p);
   const plot = plotById(plotId);
   // whatever an earlier install of this game left behind goes first

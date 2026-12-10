@@ -5,6 +5,7 @@ import { formatScore, useMiniGame } from '../game/minigames/store';
 import type { Engine } from '../render3d/Engine';
 import { Modal } from './Dialogs';
 import './contests.css';
+import { MissionsButton, MissionsHud } from './MissionsHud';
 
 const engine = (): Engine | undefined => (window as unknown as { __engine?: Engine }).__engine;
 const MEDALS = ['', '🥉', '🥈', '🥇'];
@@ -270,15 +271,19 @@ export function MiniGameHud() {
       {intro && !active && <IntroCard id={intro} />}
       <ResultCard />
       <MiniGamesMenu />
+      <MissionsHud />
     </>
   );
 }
 
-/** The 🎮 button (walk HUD and top bar). */
+/** The 🎮 button (walk HUD and top bar); in the walk HUD the 📜 missions journal comes next to it. */
 export function MiniGamesButton({ className = 'chip', compact = false }: { className?: string; compact?: boolean }) {
   return (
-    <button className={className} onClick={() => useMiniGame.getState().set({ menuOpen: true })} title="משחקי השכונה">
-      🎮{compact ? '' : ' משחקים'}
-    </button>
+    <>
+      <button className={className} onClick={() => useMiniGame.getState().set({ menuOpen: true })} title="משחקי השכונה">
+        🎮{compact ? '' : ' משחקים'}
+      </button>
+      {!compact && <MissionsButton className={className} />}
+    </>
   );
 }

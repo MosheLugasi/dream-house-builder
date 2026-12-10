@@ -5,6 +5,7 @@ import { useStore } from './store/store';
 import { useProgress } from './game/progress';
 import { useWalk } from './store/walk';
 import { useMiniGame } from './game/minigames/store';
+import { useMissions } from './game/missions/store';
 import { audio } from './audio';
 import { sound } from './audio/sound';
 import { startPrebuilding } from './render3d/prebuild';
@@ -16,6 +17,7 @@ import './ui/styles.css';
 (window as unknown as { __progress?: typeof useProgress }).__progress = useProgress;
 (window as unknown as { __walk?: typeof useWalk }).__walk = useWalk;
 (window as unknown as { __minigame?: typeof useMiniGame }).__minigame = useMiniGame;
+(window as unknown as { __missionsUi?: typeof useMissions }).__missionsUi = useMissions;
 
 // browsers only allow sound after a user gesture: wake both engines on the first one
 const unlockAudio = (): void => {

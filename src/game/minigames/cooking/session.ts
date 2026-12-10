@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { report } from '../../progress';
 import type { FurnitureItem, Vec2 } from '../../../model/types';
 import { Character } from '../../../render3d/Character';
 import { randomLook } from '../../../render3d/characterTypes';
@@ -199,6 +200,7 @@ export function startCooking(ctx: MiniGameContext): MiniGameSession {
     points += r.points;
     totalStars += r.stars;
     dishes++;
+    report('dish-served');
     setCarry(null);
     phase = 'serving';
     ctx.ui.banner(`${order.icon} ${order.name} הוגש! +${r.points}`, 1600);

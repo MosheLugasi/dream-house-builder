@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { report } from '../../progress';
 import { getFurniture } from '../../../catalog';
 import type { WalkBox } from '../../../render3d/WalkController';
 import { RoundKit, vehicleChoices, vehicleLabel } from '../gkit';
@@ -151,6 +152,7 @@ export function startParking(ctx: MiniGameContext, vehicleIds: string[]): MiniGa
     const h = car.holder;
     const s = parkScore(b, { x: h.position.x, y: h.position.z, heading: h.rotation.y }, ctx.elapsed() - taskStart, bumps);
     scores.push(s);
+    report('car-parked');
     total += s.total;
     phase = 'parked';
     setDriveSpeed(ctx, 0);

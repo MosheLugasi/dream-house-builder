@@ -13,6 +13,7 @@ import type { MiniGameContext, MiniGameResult, MiniGameSession, PlacedProp } fro
 import type { FurnitureItem, Project } from '../model/types';
 import { useStore } from '../store/store';
 import type { ItemLayer } from './ItemLayer';
+import { MissionRuntime } from './Missions';
 import type { WalkController, WalkWorld } from './WalkController';
 import type { ParticleKind } from './fx';
 
@@ -48,8 +49,11 @@ export class MiniGames {
   private beacon: THREE.Mesh;
   private navTimer = 0;
   private timers = new Set<ReturnType<typeof setTimeout>>();
+  /** the neighbourhood missions run between rounds */
+  readonly missions: MissionRuntime;
 
   constructor(private host: MiniGameHost) {
+    this.missions = new MissionRuntime(host);
     // the floating arrow over the player's head and the light column on the target
     this.arrow = new THREE.Group();
     const mat = new THREE.MeshBasicMaterial({ color: '#ffcf3a', depthTest: false, transparent: true, opacity: 0.95 });
@@ -211,7 +215,7 @@ export class MiniGames {
 
   /** Keys while a round runs (Esc leaves it). Returns true when the key was used. */
   key(code: string, down: boolean): boolean {
-    if (!this.session) return false;
+    if (!this.session) return this.missions.key(code, down);
     // the game sees every key first (Esc may just mean "get off this ride"); otherwise Esc leaves the round
     let used = false;
     try {
@@ -230,6 +234,7 @@ export class MiniGames {
   }
 
   update(dt: number): void {
+    this.missions.update(Math.min(dt, 0.05), !!this.session);
     if (!this.session) return;
     dt = Math.min(dt, 0.05);
     this.t += dt;
@@ -297,6 +302,7 @@ export class MiniGames {
 
   dispose(): void {
     this.stop();
+    this.missions.dispose();
     this.host.scene.remove(this.arrow, this.beacon);
   }
 }

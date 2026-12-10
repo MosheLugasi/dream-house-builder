@@ -5,6 +5,7 @@ import { buildTemplate, FACE } from './templates';
 import { newId, type Building, type Project } from './types';
 import { MINI_GAMES } from '../game/minigames/registry';
 import { ensureDistrictRoads, installVenue } from '../game/minigames/plots';
+import { installMissionPlaces } from '../game/missions/places';
 
 /**
  * The starter project: a small furnished neighborhood so that a first-time player immediately has
@@ -171,6 +172,8 @@ export function sampleProject(): Project {
   // ---- the games district: streets and a venue for every neighborhood mini-game ----
   ensureDistrictRoads(p);
   for (const g of MINI_GAMES) if (g.venue) installVenue(p, g.id, g.venue.plot, g.venue.build);
+  // the community centre and the clinic of the neighbourhood missions
+  installMissionPlaces(p);
 
   return p;
 }

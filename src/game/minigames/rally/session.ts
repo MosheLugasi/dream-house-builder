@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { report } from '../../progress';
 import { getFurniture } from '../../../catalog';
 import { DIRS, roadNet } from '../race/circuit';
 import { backToSign, makeVehicle, mountPlayer, placeVehicle, setDriveSpeed, WorldHooks, type GameVehicle } from '../race/ride';
@@ -170,6 +171,7 @@ export function startRally(ctx: MiniGameContext, vehicleIds: string[]): MiniGame
     const par = parTime(plan.length, vmax, cps.length);
     const best = keepGhost(ghosts, ghostId, real, rec.points);
     if (best) saveGhosts(ghosts);
+    report('rally-finished');
     setDriveSpeed(ctx, 0);
     ctx.finish({
       score: normalisedRally(real, par),

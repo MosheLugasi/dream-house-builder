@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { report } from '../../progress';
 import { getFurniture, itemSize } from '../../../catalog';
 import { Character } from '../../../render3d/Character';
 import { randomLook } from '../../../render3d/characterTypes';
@@ -130,6 +131,7 @@ export function startHideSeek(ctx: MiniGameContext): MiniGameSession {
   const find = (k: Kid) => {
     if (k.found) return;
     k.found = true;
+    report('kid-found');
     const t = ctx.elapsed();
     longest = Math.max(longest, t - lastFind);
     lastFind = t;
