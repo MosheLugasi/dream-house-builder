@@ -752,10 +752,15 @@ kbd {
   .inspector {
     display: none;
   }
-  .text-btn {
-    font-size: 0;
-    gap: 0;
+}
+/* the top bar is ~1430 px wide with its text labels: below that the file buttons keep only their icons (the
+   emoji buttons ⭐ 🎮 👤 have no label to drop and stay visible); the project name needs ~1220 px */
+@media (max-width: 1480px) {
+  .btn-label {
+    display: none;
   }
+}
+@media (max-width: 1240px) {
   .project-name {
     display: none;
   }
