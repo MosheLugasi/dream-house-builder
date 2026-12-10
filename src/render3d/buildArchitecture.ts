@@ -4,6 +4,7 @@ import { finishes } from '../materials/finishes';
 import { getGraph, styleOfRoom } from '../model/graph';
 import { SLAB, type Building, type Level, type Opening, type Vec2 } from '../model/types';
 import { MeshBuilder, type V3 } from './MeshBuilder';
+import { detailMaterial, frameBox, openingDetails, plinth, TRIM, type Frame } from './facadeDetails';
 
 /** A rectangle on the plan with a rotation (stair footprints that pierce floors and ceilings). */
 export interface OrientedRect {
@@ -27,6 +28,10 @@ export interface ArchOptions {
   floorHoles: OrientedRect[];
   /** openings in this level's ceiling and top slab (stairs leaving for the level above) */
   ceilingHoles: OrientedRect[];
+  /** the ground floor: a plinth along the outside walls */
+  ground?: boolean;
+  /** the exterior walls end in a flat roof's parapet: a coping on top */
+  parapet?: boolean;
 }
 
 /** A solid stretch of wall the character cannot pass. */
@@ -71,6 +76,8 @@ export function setCeilingGlow(k: number): void {
 const baseboardMaterial = new THREE.MeshStandardMaterial({ color: '#f6f5f1', roughness: 0.5 });
 
 function materialFor(key: string): THREE.Material {
+  const detail = detailMaterial(key);
+  if (detail) return detail;
   if (key === TOP_KEY) return topMaterial;
   if (key === BASEBOARD_KEY) return baseboardMaterial;
   if (key === CEILING_KEY) return ceilingMaterial;
@@ -158,6 +165,8 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
   }
 
   const extra = opts.wallsLow ? 0 : opts.exteriorExtra;
+  // the plinth: rough stone under stone and plaster, concrete under the rest
+  const plinthKey = /stone|stucco|plaster/.test(building.exterior) && building.exterior !== 'jerusalem-stone-rough' ? 'jerusalem-stone-rough' : 'concrete-smooth';
 
   for (const e of graph.edges) {
     const isExterior = e.posRoom < 0 || e.negRoom < 0;
@@ -262,6 +271,30 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
       }
       rect(cursor, uB, foot, wallH);
       baseboard(cursor, uB);
+
+      // outside: details on the face (see facadeDetails.ts)
+      if (room < 0 && !opts.wallsLow) {
+        const f: Frame = { p: e.pa, d: e.dir, n: { x: e.n.x * side, y: e.n.y * side } };
+        const lo = Math.min(uA, uB);
+        const hi = Math.max(uA, uB);
+        // (ends reaching a corner stick out by the plinth's depth: closed outside corners)
+        const endA = e.aJoined ? 0.025 : 0;
+        const endB = e.bJoined ? 0.025 : 0;
+        for (const c of cuts) openingDetails(mb, f, c.opening, c.u0, c.u1, half, wallH);
+        if (opts.ground) {
+          let from = lo - endA;
+          for (const c of cuts) {
+            if (c.y0 > 0.47) continue;
+            plinth(mb, plinthKey, f, from, c.u0, half, foot);
+            from = c.u1;
+          }
+          plinth(mb, plinthKey, f, from, hi + endB, half, foot);
+        }
+        if (extra > 0 && isExterior && !opts.parapet) {
+          // a stone band where the next floor's slab meets the wall
+          frameBox(mb, TRIM, f, lo - endA * 0.8, hi + endB * 0.8, H + 0.02, Math.min(wallH, H + 0.24), half - 0.01, half + 0.02, true);
+        }
+      }
     }
 
     // reveals inside the openings
@@ -287,6 +320,26 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
         mb.quad(REVEAL_KEY, P(c.u0, c.y1, -1), P(c.u1, c.y1, -1), P(c.u1, c.y1, 1), P(c.u0, c.y1, 1), [0, -1, 0], huv);
       if (c.y0 > 1e-4)
         mb.quad(REVEAL_KEY, P(c.u0, c.y0, -1), P(c.u1, c.y0, -1), P(c.u1, c.y0, 1), P(c.u0, c.y0, 1), [0, 1, 0], huv);
+    }
+
+    // a coping on a flat roof's parapet: slightly wider than the wall, both sides
+    if (opts.parapet && isExterior && extra > 0) {
+      const cap = 0.035;
+      const y0 = wallH;
+      const y1 = wallH + 0.06;
+      const q = (p: Vec2, s: number): Vec2 => ({ x: p.x + e.n.x * cap * s, y: p.y + e.n.y * cap * s });
+      const A = q(e.aNeg, -1);
+      const B = q(e.aPos, 1);
+      const C = q(e.bPos, 1);
+      const D = q(e.bNeg, -1);
+      const up: V3 = [0, 1, 0];
+      mb.quad(TRIM, [A.x, y1, A.y], [B.x, y1, B.y], [C.x, y1, C.y], [D.x, y1, D.y], up, [[A.x, A.y], [B.x, B.y], [C.x, C.y], [D.x, D.y]]);
+      for (const [a, b, s] of [[A, D, -1], [B, C, 1]] as const) {
+        const nn: V3 = [e.n.x * s, 0, e.n.y * s];
+        const L = Math.hypot(b.x - a.x, b.y - a.y);
+        mb.quad(TRIM, [a.x, y0 - 0.02, a.y], [b.x, y0 - 0.02, b.y], [b.x, y1, b.y], [a.x, y1, a.y], nn, [[0, 0], [L, 0], [L, 0.08], [0, 0.08]]);
+        mb.quad(TRIM, [a.x, y0 - 0.02, a.y], [b.x, y0 - 0.02, b.y], [b.x - e.n.x * cap * s, y0 - 0.02, b.y - e.n.y * cap * s], [a.x - e.n.x * cap * s, y0 - 0.02, a.y - e.n.y * cap * s], [0, -1, 0], [[0, 0], [L, 0], [L, cap], [0, cap]]);
+      }
     }
 
     // top

@@ -1,0 +1,218 @@
+/**
+ * Small architectural details that make a box read as a house (all geometry goes through the level's /
+ * roof's MeshBuilder, so it is batched with the walls): stone surrounds and roller shutters on windows,
+ * outdoor AC units, door canopies, a plinth (base course), a band at each floor slab and a coping on
+ * flat-roof parapets, gutters and downpipes on pitched roofs, and the solar water heater (דוד שמש) on
+ * flat roofs. Variety comes from a hash of the opening / building id (stable between rebuilds).
+ */
+import * as THREE from 'three';
+import type { Opening, Vec2 } from '../model/types';
+import type { MeshBuilder, V3 } from './MeshBuilder';
+
+export const TRIM = '__trim';
+export const SHUTTER = '__shutter';
+export const ALU = '__alu';
+export const AC = '__ac';
+export const AC_GRILLE = '__acgrille';
+export const GUTTER = '__gutter';
+export const PANEL = '__panel';
+export const TANK = '__tank';
+export const CURB = '__curb';
+export const CURB_RED = '__curbred';
+export const CURB_WHITE = '__curbwhite';
+export const MANHOLE = '__manhole';
+export const DRAIN = '__drain';
+
+let stripes: THREE.DataTexture | null = null;
+/** roller shutter slats: a dark groove every slat (one texture row = one slat) */
+function slatTexture(): THREE.DataTexture {
+  if (stripes) return stripes;
+  const H = 16;
+  const data = new Uint8Array(4 * H * 4);
+  for (let y = 0; y < H; y++) {
+    const v = y < 2 ? 0.55 : y < 4 ? 0.85 : y > 13 ? 1.05 : 1;
+    for (let x = 0; x < 4; x++) {
+      const i = (y * 4 + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = Math.min(255, Math.round(235 * v));
+      data[i + 3] = 255;
+    }
+  }
+  stripes = new THREE.DataTexture(data, 4, H);
+  stripes.wrapS = stripes.wrapT = THREE.RepeatWrapping;
+  stripes.magFilter = THREE.LinearFilter;
+  stripes.minFilter = THREE.LinearMipmapLinearFilter;
+  stripes.generateMipmaps = true;
+  stripes.colorSpace = THREE.SRGBColorSpace;
+  stripes.needsUpdate = true;
+  return stripes;
+}
+
+const materials = new Map<string, THREE.Material>();
+
+/** The material of a detail key, or null for other keys (finishes). */
+export function detailMaterial(key: string): THREE.Material | null {
+  if (!key.startsWith('__')) return null;
+  let m = materials.get(key);
+  if (m) return m;
+  switch (key) {
+    case TRIM:
+      m = new THREE.MeshStandardMaterial({ color: '#e9e3d6', roughness: 0.82 });
+      break;
+    case SHUTTER:
+      m = new THREE.MeshStandardMaterial({ color: '#dedbd3', roughness: 0.55, metalness: 0.15, map: slatTexture() });
+      break;
+    case ALU:
+      m = new THREE.MeshStandardMaterial({ color: '#c7cacd', roughness: 0.4, metalness: 0.6 });
+      break;
+    case AC:
+      m = new THREE.MeshStandardMaterial({ color: '#eef0ef', roughness: 0.45 });
+      break;
+    case AC_GRILLE:
+      m = new THREE.MeshStandardMaterial({ color: '#2d3033', roughness: 0.7, metalness: 0.3 });
+      break;
+    case GUTTER:
+      m = new THREE.MeshStandardMaterial({ color: '#d9d7d2', roughness: 0.45, metalness: 0.3 });
+      break;
+    case PANEL:
+      m = new THREE.MeshStandardMaterial({ color: '#1d2a3c', roughness: 0.18, metalness: 0.5 });
+      break;
+    case TANK:
+      m = new THREE.MeshStandardMaterial({ color: '#e4e6e6', roughness: 0.35, metalness: 0.45 });
+      break;
+    case CURB:
+      m = new THREE.MeshStandardMaterial({ color: '#c9c6be', roughness: 0.85 });
+      break;
+    case CURB_RED:
+      m = new THREE.MeshStandardMaterial({ color: '#b8352c', roughness: 0.8 });
+      break;
+    case CURB_WHITE:
+      m = new THREE.MeshStandardMaterial({ color: '#ecebe6', roughness: 0.8 });
+      break;
+    case MANHOLE:
+      m = new THREE.MeshStandardMaterial({ color: '#4a4844', roughness: 0.55, metalness: 0.55 });
+      break;
+    case DRAIN: {
+      const t = slatTexture().clone();
+      t.needsUpdate = true;
+      m = new THREE.MeshStandardMaterial({ color: '#4b4a47', roughness: 0.6, metalness: 0.5, map: t });
+      break;
+    }
+    default:
+      return null;
+  }
+  materials.set(key, m);
+  return m;
+}
+
+/** A frame in plan: origin, unit direction `d` (along u), unit offset direction `n` (along o); y is up. */
+export interface Frame {
+  p: Vec2;
+  d: Vec2;
+  n: Vec2;
+}
+
+const at = (f: Frame, u: number, y: number, o: number): V3 => [f.p.x + f.d.x * u + f.n.x * o, y, f.p.y + f.d.y * u + f.n.y * o];
+
+/**
+ * An axis-aligned box in a frame: u0..u1 along d, y0..y1 up, o0..o1 along n. UVs in meters. The bottom is
+ * left out unless asked (most details sit on something).
+ */
+export function frameBox(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: number, y0: number, y1: number, o0: number, o1: number, bottom = false): void {
+  const d: V3 = [f.d.x, 0, f.d.y];
+  const n: V3 = [f.n.x, 0, f.n.y];
+  const neg = (v: V3): V3 => [-v[0], -v[1], -v[2]];
+  const du = u1 - u0;
+  const dy = y1 - y0;
+  const dob = o1 - o0;
+  // front (+n) and back (-n)
+  mb.quad(key, at(f, u0, y0, o1), at(f, u1, y0, o1), at(f, u1, y1, o1), at(f, u0, y1, o1), n, [[u0, y0], [u1, y0], [u1, y1], [u0, y1]]);
+  mb.quad(key, at(f, u0, y0, o0), at(f, u1, y0, o0), at(f, u1, y1, o0), at(f, u0, y1, o0), neg(n), [[u0, y0], [u1, y0], [u1, y1], [u0, y1]]);
+  // ends
+  mb.quad(key, at(f, u0, y0, o0), at(f, u0, y0, o1), at(f, u0, y1, o1), at(f, u0, y1, o0), neg(d), [[0, 0], [dob, 0], [dob, dy], [0, dy]]);
+  mb.quad(key, at(f, u1, y0, o0), at(f, u1, y0, o1), at(f, u1, y1, o1), at(f, u1, y1, o0), d, [[0, 0], [dob, 0], [dob, dy], [0, dy]]);
+  // top, bottom
+  mb.quad(key, at(f, u0, y1, o0), at(f, u1, y1, o0), at(f, u1, y1, o1), at(f, u0, y1, o1), [0, 1, 0], [[0, 0], [du, 0], [du, dob], [0, dob]]);
+  if (bottom) mb.quad(key, at(f, u0, y0, o0), at(f, u1, y0, o0), at(f, u1, y0, o1), at(f, u0, y0, o1), [0, -1, 0], [[0, 0], [du, 0], [du, dob], [0, dob]]);
+}
+
+/** A cylinder along the frame's u axis (centre at offset o, height y), `seg` sides. */
+export function frameCylinderU(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: number, y: number, o: number, r: number, seg = 12): void {
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2;
+    const a1 = ((i + 1) / seg) * Math.PI * 2;
+    const p = (u: number, a: number) => at(f, u, y + Math.sin(a) * r, o + Math.cos(a) * r);
+    const am = (a0 + a1) / 2;
+    const nn: V3 = [f.n.x * Math.cos(am), Math.sin(am), f.n.y * Math.cos(am)];
+    mb.quad(key, p(u0, a0), p(u1, a0), p(u1, a1), p(u0, a1), nn, [[u0, a0 * r], [u1, a0 * r], [u1, a1 * r], [u0, a1 * r]]);
+    // end caps
+    mb.tri(key, at(f, u0, y, o), p(u0, a0), p(u0, a1), [-f.d.x, 0, -f.d.y], [[0, 0], [Math.cos(a0) * r, Math.sin(a0) * r], [Math.cos(a1) * r, Math.sin(a1) * r]]);
+    mb.tri(key, at(f, u1, y, o), p(u1, a0), p(u1, a1), [f.d.x, 0, f.d.y], [[0, 0], [Math.cos(a0) * r, Math.sin(a0) * r], [Math.cos(a1) * r, Math.sin(a1) * r]]);
+  }
+}
+
+/** Stable 0…1 hash of a string (+ salt). */
+export function hash01(s: string, salt = 0): number {
+  let h = 2166136261 ^ salt;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 13;
+  h = Math.imul(h, 0x5bd1e995);
+  h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+/** window styles that get a stone surround and a roller shutter (the modern ones keep their slim look) */
+const CLASSIC = /window-(standard|wide|small|tall)/;
+
+/**
+ * Exterior details of one opening in an exterior wall. `f`: the wall's frame with `n` pointing outside
+ * and o = 0 on the wall's centre line; `half`: half the wall thickness; u0…u1: the opening along the wall.
+ */
+export function openingDetails(mb: MeshBuilder, f: Frame, o: Opening, u0: number, u1: number, half: number, wallH: number): void {
+  const top = Math.min(o.sill + o.height, wallH);
+  const face = half;
+  if (o.type === 'window') {
+    if (!CLASSIC.test(o.style)) return;
+    // stone surround: lintel and jambs standing 3 cm out of the wall
+    const s = 0.09;
+    if (top + 0.15 < wallH) frameBox(mb, TRIM, f, u0 - s, u1 + s, top, top + 0.15, face - 0.01, face + 0.03, true);
+    frameBox(mb, TRIM, f, u0 - s, u0, o.sill, top, face - 0.01, face + 0.03);
+    frameBox(mb, TRIM, f, u1, u1 + s, o.sill, top, face - 0.01, face + 0.03);
+    // roller shutter (תריס) in the reveal, a few centimetres behind the face, lowered by a different
+    // amount on every window; its two side guides
+    const r = hash01(o.id, 7);
+    const lowered = r < 0.25 ? 0.12 : r < 0.5 ? 0.3 : r < 0.75 ? 0.48 : r < 0.92 ? 0.7 : 0.97;
+    const h = (top - o.sill) * lowered;
+    const so = face - 0.055;
+    frameBox(mb, SHUTTER, f, u0 + 0.025, u1 - 0.025, top - h, top, so - 0.015, so, true);
+    frameBox(mb, ALU, f, u0, u0 + 0.03, o.sill, top, so - 0.03, so + 0.01);
+    frameBox(mb, ALU, f, u1 - 0.03, u1, o.sill, top, so - 0.03, so + 0.01);
+    // an outdoor AC unit under some of the windows
+    const w = u1 - u0;
+    if (o.sill >= 0.95 && w >= 0.9 && hash01(o.id, 11) < 0.33) {
+      const c = (u0 + u1) / 2 + (hash01(o.id, 13) < 0.5 ? -0.15 : 0.15);
+      const y0 = o.sill - 0.82;
+      const y1 = y0 + 0.56;
+      frameBox(mb, AC, f, c - 0.41, c + 0.41, y0, y1, face, face + 0.3, true);
+      // fan grille on the front, and the two wall brackets
+      frameBox(mb, AC_GRILLE, f, c - 0.3, c + 0.12, y0 + 0.08, y1 - 0.08, face + 0.3, face + 0.305);
+      for (const bu of [c - 0.3, c + 0.3]) frameBox(mb, ALU, f, bu - 0.015, bu + 0.015, y0 - 0.04, y0, face, face + 0.33, true);
+    }
+    return;
+  }
+  if (o.type === 'door' && o.sill < 0.05 && top + 0.5 < wallH + 0.4) {
+    // a concrete canopy over the door
+    frameBox(mb, TRIM, f, u0 - 0.35, u1 + 0.35, top + 0.12, top + 0.22, face, face + 0.95, true);
+    // and a stone frame around it
+    frameBox(mb, TRIM, f, u0 - 0.1, u0, 0, top, face - 0.01, face + 0.03);
+    frameBox(mb, TRIM, f, u1, u1 + 0.1, 0, top, face - 0.01, face + 0.03);
+  }
+}
+
+/** Plinth (base course) along an exterior wall face, from below the ground to `h`, `out` in front of it. */
+export function plinth(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: number, half: number, foot: number, h = 0.42, out = 0.025): void {
+  if (u1 - u0 < 0.05) return;
+  frameBox(mb, key, f, u0, u1, foot, h, half - 0.01, half + out);
+}

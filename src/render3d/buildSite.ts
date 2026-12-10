@@ -3,6 +3,7 @@ import { finishes } from '../materials/finishes';
 import { ROAD_CELL, ROAD_SIDEWALK, type Site } from '../model/types';
 import { waterMaterial } from './effects';
 import { MeshBuilder, type V3 } from './MeshBuilder';
+import { CURB, CURB_RED, CURB_WHITE, detailMaterial, DRAIN, hash01, MANHOLE } from './facadeDetails';
 
 export const SIDEWALK_HEIGHT = 0.12;
 const ASPHALT_Y = 0.035;
@@ -146,6 +147,18 @@ export function setDepthLayer(mesh: THREE.Mesh, layer: number): void {
 /** Depth layers (bigger = pushed further back): ground < areas < asphalt / sidewalks < markings. */
 export const DEPTH_LAYER = { ground: 3, area: 2, road: 1, mark: 0 } as const;
 
+/** A flat disc (manhole cover) with a ring of lighter concrete around it. */
+function disc(mb: MeshBuilder, key: string, x: number, y: number, h: number, r: number, seg: number): void {
+  const up: V3 = [0, 1, 0];
+  for (let k = 0; k < seg; k++) {
+    const a0 = (k / seg) * Math.PI * 2;
+    const a1 = ((k + 1) / seg) * Math.PI * 2;
+    const p = (a: number, rr: number, hh = h): V3 => [x + Math.cos(a) * rr, hh, y + Math.sin(a) * rr];
+    mb.tri(key, [x, h, y], p(a0, r), p(a1, r), up, [[0.5, 0.5], [0.5 + Math.cos(a0) / 2, 0.5 + Math.sin(a0) / 2], [0.5 + Math.cos(a1) / 2, 0.5 + Math.sin(a1) / 2]]);
+    mb.quad(CURB, p(a0, r, h - 0.001), p(a1, r, h - 0.001), p(a1, r + 0.09, h - 0.001), p(a0, r + 0.09, h - 0.001), up, [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  }
+}
+
 /** Roads (asphalt, raised sidewalks, markings) and ground-cover areas. */
 export function buildSite(site: Site): THREE.Group {
   const mb = new MeshBuilder();
@@ -166,28 +179,68 @@ export function buildSite(site: Site): THREE.Group {
     const p = roadPieces(set, i, j);
     for (const r of p.asphalt) flat('asphalt', r, ASPHALT_Y);
     for (const r of p.marks) flat(MARK, r, MARK_Y);
+    // kerbs painted red and white at junctions (no stopping), plain concrete along the streets
+    const junction = [roadKey(i, j - 1), roadKey(i, j + 1), roadKey(i - 1, j), roadKey(i + 1, j)].filter((k) => set.has(k)).length >= 3;
     for (const r of p.sidewalk) {
       flat('pavers', r, SIDEWALK_HEIGHT);
       const [x0, y0, x1, y1] = r;
       const h = SIDEWALK_HEIGHT;
       const side = (ax: number, ay: number, bx: number, by: number, n: V3) => {
         const L = Math.hypot(bx - ax, by - ay);
-        mb.quad('concrete-smooth', [ax, 0, ay], [bx, 0, by], [bx, h, by], [ax, h, ay], n, [
-          [0, 0],
-          [L, 0],
-          [L, h],
-          [0, h],
-        ]);
+        // an edge facing the road is a kerb: a row of kerb stones (top and face)
+        const kerb = groundHeight(set, (ax + bx) / 2 + n[0] * 0.05, (ay + by) / 2 + n[2] * 0.05) === ASPHALT_Y;
+        if (!kerb) {
+          mb.quad('concrete-smooth', [ax, 0, ay], [bx, 0, by], [bx, h, by], [ax, h, ay], n, [
+            [0, 0],
+            [L, 0],
+            [L, h],
+            [0, h],
+          ]);
+          return;
+        }
+        const dx = (bx - ax) / L;
+        const dy = (by - ay) / L;
+        const seg = junction ? 0.5 : L;
+        const W = 0.16;
+        const top = h + 0.006;
+        for (let u = 0, k = 0; u < L - 1e-3; u += seg, k++) {
+          const v = Math.min(L, u + seg);
+          const key = junction ? (k % 2 ? CURB_WHITE : CURB_RED) : CURB;
+          const A: V3 = [ax + dx * u, 0, ay + dy * u];
+          const B: V3 = [ax + dx * v, 0, ay + dy * v];
+          mb.quad(key, A, B, [B[0], top, B[2]], [A[0], top, A[2]], n, [[u, 0], [v, 0], [v, h], [u, h]]);
+          const inA: V3 = [A[0] - n[0] * W, top, A[2] - n[2] * W];
+          const inB: V3 = [B[0] - n[0] * W, top, B[2] - n[2] * W];
+          mb.quad(key, [A[0], top, A[2]], [B[0], top, B[2]], inB, inA, up, [[u, 0], [v, 0], [v, W], [u, W]]);
+        }
       };
       side(x0, y0, x1, y0, [0, 0, -1]);
       side(x1, y1, x0, y1, [0, 0, 1]);
       side(x0, y1, x0, y0, [-1, 0, 0]);
       side(x1, y0, x1, y1, [1, 0, 0]);
     }
+    // a manhole cover in some cells, and a drain at the kerb in others
+    const hsh = hash01(`${i},${j}`, 5);
+    const C = ROAD_CELL;
+    const cx = i * C + C / 2;
+    const cy = j * C + C / 2;
+    if (hsh < 0.45) {
+      const mx = cx + (hash01(`${i},${j}`, 6) - 0.5) * 3;
+      const my = cy + (hash01(`${i},${j}`, 8) - 0.5) * 3;
+      disc(mb, MANHOLE, mx, my, ASPHALT_Y + 0.006, 0.33, 18);
+    } else if (hsh > 0.7 && !junction) {
+      // along the kerb of the first asphalt arm that ends at a sidewalk
+      const S = ROAD_SIDEWALK;
+      const g = 0.32;
+      if (!set.has(roadKey(i, j - 1)) && set.has(roadKey(i - 1, j)) && set.has(roadKey(i + 1, j)))
+        flat(DRAIN, [cx - 0.3, j * C + S + 0.03, cx + 0.3, j * C + S + 0.03 + g], ASPHALT_Y + 0.006);
+      else if (!set.has(roadKey(i - 1, j)) && set.has(roadKey(i, j - 1)) && set.has(roadKey(i, j + 1)))
+        flat(DRAIN, [i * C + S + 0.03, cy - 0.3, i * C + S + 0.03 + g, cy + 0.3], ASPHALT_Y + 0.006);
+    }
   }
   const group = mb.build((key) => {
     const finish = key.startsWith(AREA) ? key.slice(AREA.length) : key;
-    return finish === MARK ? markMaterial : finish === 'water' ? waterMaterial() : finishes.material(finish);
+    return finish === MARK ? markMaterial : finish === 'water' ? waterMaterial() : (detailMaterial(finish) ?? finishes.material(finish));
   });
   group.traverse((o) => {
     o.castShadow = false;
