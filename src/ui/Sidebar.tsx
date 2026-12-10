@@ -8,6 +8,7 @@ import { TEMPLATES } from '../model/templates';
 import { useStore, type Tool } from '../store/store';
 import { Icon } from './icons';
 import { requestThumbnail } from './thumbnails';
+import { BalconyPicker } from './BalconyPanel';
 
 type Tab = 'build' | 'openings' | 'furniture' | 'finishes' | 'site' | 'buildings' | 'props';
 
@@ -142,6 +143,7 @@ function BuildTab() {
           </button>
         ))}
       </div>
+      <BalconyPicker />
       <h4>מדרגות לקומה שמעל</h4>
       <div className="grid">
         {FURNITURE.filter((f) => f.stair).map((f) => (

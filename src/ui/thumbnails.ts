@@ -11,6 +11,8 @@ const cache = new Map<string, string>();
 const waiting = new Map<string, Set<(url: string) => void>>();
 const queue: string[] = [];
 let busy = false;
+/** Previews of things that are not catalog items (balcony styles…): a builder and a view direction. */
+const custom = new Map<string, { build: () => THREE.Object3D; dir?: [number, number, number] }>();
 let ctx: { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; slot: THREE.Group } | null | undefined;
 
 function init(): typeof ctx {
@@ -37,13 +39,19 @@ function init(): typeof ctx {
   return ctx;
 }
 
+/** Register a preview builder for a non-catalog id (its geometry is disposed after rendering). */
+export function registerThumbnail(id: string, build: () => THREE.Object3D, dir?: [number, number, number]): void {
+  if (!custom.has(id)) custom.set(id, { build, dir });
+}
+
 function renderOne(id: string): string | null {
   const c = init();
-  const def = getFurniture(id);
-  if (!c || !def) return null;
+  const extra = custom.get(id);
+  const def = extra ? undefined : getFurniture(id);
+  if (!c || (!def && !extra)) return null;
   let obj: THREE.Object3D;
   try {
-    obj = def.build({ colors: resolveColors(def) });
+    obj = extra ? extra.build() : def!.build({ colors: resolveColors(def!) });
   } catch {
     return null;
   }
@@ -53,12 +61,13 @@ function renderOne(id: string): string | null {
   const center = box.getCenter(new THREE.Vector3());
   const radius = box.getSize(new THREE.Vector3()).length() / 2 || 0.5;
   const dist = radius / Math.sin(THREE.MathUtils.degToRad(c.camera.fov / 2)) * 1.02;
-  const dir = new THREE.Vector3(0.62, 0.52, 0.78).normalize();
+  const dir = new THREE.Vector3(...(extra?.dir ?? [0.62, 0.52, 0.78])).normalize();
   c.camera.position.copy(center).addScaledVector(dir, dist);
   c.camera.lookAt(center);
   c.renderer.render(c.scene, c.camera);
   const url = c.renderer.domElement.toDataURL('image/png');
   c.slot.clear();
+  if (extra) obj.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
   return url;
 }
 

@@ -139,6 +139,23 @@ function swingLeaf(
   return { kind: 'swing', leaf: pivot, angle: -dirX * swingSign * (Math.PI / 2) * 0.96 };
 }
 
+/** A fully glazed leaf on its hinge (French doors). */
+function glazedLeaf(g: THREE.Group, o: Opening, leafW: number, hingeX: number, dirX: 1 | -1, frame: THREE.Material): OpeningAnim {
+  const h = o.height - 0.07;
+  const pivot = new THREE.Group();
+  pivot.position.set(hingeX, 0, 0);
+  const cx = (dirX * leafW) / 2;
+  glassPane(pivot, leafW, h - 0.2, cx, 0.2 + (h - 0.2) / 2 + 0.005, frame, 0.06);
+  pivot.add(box(leafW, 0.2, 0.05, frame, cx, 0.105, 0));
+  // glazing bars
+  for (const f of [0.42, 0.7]) pivot.add(box(leafW - 0.1, 0.025, 0.03, frame, cx, h * f, 0));
+  pivot.add(box(0.025, h - 0.28, 0.03, frame, cx, 0.2 + (h - 0.2) / 2, 0));
+  handle(pivot, dirX * (leafW - 0.07), 1.02, 0.031);
+  g.add(pivot);
+  const swingSign = o.flipV ? -1 : 1;
+  return { kind: 'swing', leaf: pivot, angle: -dirX * swingSign * (Math.PI / 2) * 0.96 };
+}
+
 function swingDoor(mat: THREE.Material, opts: { thick?: number; glassPanel?: boolean; casingMat?: THREE.Material } = {}) {
   return (o: Opening, t: number): THREE.Object3D => {
     const g = new THREE.Group();
@@ -280,6 +297,29 @@ export const OPENINGS: OpeningDef[] = [
       return g;
     },
     draw2d: (ctx, o, t) => drawSwing2d(ctx, o, t, 2),
+  },
+  {
+    id: 'door-french',
+    name: 'דלת צרפתית',
+    type: 'door',
+    width: 1.4,
+    height: 2.15,
+    sill: 0,
+    passable: true,
+    build: (o, t) => {
+      const g = new THREE.Group();
+      casing(g, o, t, mats.white);
+      const inner = o.width - 0.12;
+      g.userData.anim = [glazedLeaf(g, o, inner / 2 - 0.003, -inner / 2, 1, mats.white), glazedLeaf(g, o, inner / 2 - 0.003, inner / 2, -1, mats.white)];
+      return g;
+    },
+    draw2d: (ctx, o, t) => {
+      drawSwing2d(ctx, o, t, 2);
+      ctx.save();
+      ctx.fillStyle = 'rgba(160,205,222,0.7)';
+      ctx.fillRect(-o.width / 2 + 0.05, -0.02, o.width - 0.1, 0.04);
+      ctx.restore();
+    },
   },
   {
     id: 'door-sliding-glass',

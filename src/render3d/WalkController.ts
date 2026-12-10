@@ -71,7 +71,8 @@ export interface WalkStair {
 
 /** The floors of one building: where you can stand on each level (site coordinates). */
 export interface WalkFloors {
-  levels: { y: number; rooms: Vec2[][] }[];
+  /** `decks`: balconies, outdoors but standable at the level's height */
+  levels: { y: number; rooms: Vec2[][]; decks?: Vec2[][] }[];
 }
 
 export interface WalkVehicle {
@@ -1248,8 +1249,8 @@ export class WalkController {
       for (let i = 0; i < floors.levels.length; i++) {
         const lv = floors.levels[i];
         if (lv.y > y + 0.4) continue;
-        // an upper floor carries you where it has rooms, or where the level below forms a terrace
-        const here = inRooms(p, lv.rooms) || (i > 0 && inRooms(p, floors.levels[i - 1].rooms));
+        // an upper floor carries you where it has rooms or balconies, or where the level below forms a terrace
+        const here = inRooms(p, lv.rooms) || (!!lv.decks && inRooms(p, lv.decks)) || (i > 0 && inRooms(p, floors.levels[i - 1].rooms));
         if (here && (best < 0 || lv.y > floors.levels[best].y)) best = i;
       }
       if (best > 0) {
@@ -1325,7 +1326,7 @@ export class WalkController {
         // never step off the edge of an upper floor
         if (upstairs && this.stairHeight(this.pos, this.y) === null) {
           const lv = upstairs.floors.levels;
-          const ok = inRooms(this.pos, lv[upstairs.level].rooms) || inRooms(this.pos, lv[upstairs.level - 1].rooms);
+          const ok = inRooms(this.pos, lv[upstairs.level].rooms) || inRooms(this.pos, lv[upstairs.level].decks ?? []) || inRooms(this.pos, lv[upstairs.level - 1].rooms);
           if (!ok) this.pos = prev;
         }
         const moved = Math.hypot(this.pos.x - prev.x, this.pos.y - prev.y);

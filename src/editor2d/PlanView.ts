@@ -3,7 +3,7 @@ import { getOpeningDef } from '../catalog/openings';
 import { finishes } from '../materials/finishes';
 import { add, closestOnSegment, dist, dot, mul, norm, perp, rotate, snapTo, sub } from '../model/geom';
 import { getGraph, roomAt, styleOfRoom, type LevelGraph } from '../model/graph';
-import type { FurnitureItem, Level, Opening, Vec2, Wall } from '../model/types';
+import type { Balcony, FurnitureItem, Level, Opening, Vec2, Wall } from '../model/types';
 import {
   addFurniture,
   addRoomRect,
@@ -20,6 +20,22 @@ import {
   updateOpening,
 } from '../store/actions';
 import { currentBuilding, currentLevel, useStore, type Selection } from '../store/store';
+import { balconyAt, balconyAtCursor, balconyProblem, balconyShape, levelBalconyShapes } from '../model/balcony';
+import { addBalcony, updateBalcony } from '../store/balconyActions';
+import {
+  balconyDimensions,
+  balconyHandlePatch,
+  balconyHandles,
+  drawBalconyLabels,
+  drawBalconySelection,
+  drawBalconyShape,
+  drawCursorNote,
+  drawLevelBalconies,
+  grabOffset,
+  movedBalcony,
+  type BalconyHandleKind,
+  type PlanPainter,
+} from './balconyPlan';
 
 type Drag =
   | { kind: 'pan'; lastX: number; lastY: number }
@@ -28,7 +44,10 @@ type Drag =
   | { kind: 'opening'; id: string; moved: boolean }
   | { kind: 'node'; from: Vec2; moved: boolean }
   | { kind: 'wall'; id: string; start: Vec2; a: Vec2; b: Vec2; moved: boolean }
-  | { kind: 'room'; start: Vec2 };
+  | { kind: 'room'; start: Vec2 }
+  | { kind: 'balcony'; id: string; grab: number; moved: boolean }
+  | { kind: 'balconyHandle'; id: string; handle: BalconyHandleKind; moved: boolean }
+  | { kind: 'balconyNew'; start: Vec2; moved: boolean };
 
 interface SnapResult {
   p: Vec2;
@@ -141,6 +160,7 @@ export class PlanView {
       grow(w.b);
     });
     lvl.furniture.forEach((f) => grow({ x: f.x, y: f.y }));
+    for (const s of levelBalconyShapes(lvl).values()) s?.poly.forEach(grow);
     if (minX === Infinity) {
       minX = -6;
       minY = -4;
@@ -337,6 +357,36 @@ export class PlanView {
 
   // ---- events --------------------------------------------------------------------------------
 
+  /** How far from an exterior wall the balcony tool still finds it. */
+  private balconyReach = (): number => Math.max(1.2, this.px(60));
+
+  /** The balcony the balcony tool would add for the cursor (or the drag in progress). */
+  private balconyCandidate(): { balcony: ReturnType<typeof balconyAtCursor>; problem: string | null } | null {
+    const tool = this.state().tool;
+    if (tool.type !== 'balcony') return null;
+    const lvl = this.level();
+    const from = this.drag?.kind === 'balconyNew' && this.drag.moved ? this.drag.start : null;
+    const step = this.state().view.snap ? 0.05 : 0.01;
+    const b = balconyAtCursor(lvl, tool.style, this.cursor, this.balconyReach(), from, step);
+    return b ? { balcony: b, problem: balconyProblem(lvl, b) } : null;
+  }
+
+  private hitBalconyHandle(p: Vec2): { id: string; handle: BalconyHandleKind } | null {
+    const sel = this.state().selection;
+    if (sel?.kind !== 'balcony') return null;
+    const shape = levelBalconyShapes(this.level()).get(sel.id);
+    if (!shape) return null;
+    const h = balconyHandles(shape).find((x) => dist(x.p, p) < this.px(11));
+    return h ? { id: sel.id, handle: h.kind } : null;
+  }
+
+  private painter = (): PlanPainter => ({
+    ctx: this.ctx,
+    scale: this.scale,
+    toScreen: this.toScreen,
+    dimension: (a, b, off, color, bold) => this.dimensionLabel(a, b, off, color, bold),
+  });
+
   private onContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
     if (this.chainStart) {
@@ -439,6 +489,12 @@ export class PlanView {
             return;
           }
         }
+        // resize handles of the selected balcony
+        const bh = this.hitBalconyHandle(world);
+        if (bh) {
+          this.drag = { kind: 'balconyHandle', id: bh.id, handle: bh.handle, moved: false };
+          return;
+        }
         // endpoints of the selected wall
         if (sel?.kind === 'wall') {
           const node = this.hitNode(world);
@@ -464,11 +520,20 @@ export class PlanView {
           st.select({ kind: 'wall', id: wallHit.wall.id });
           if (node) this.drag = { kind: 'node', from: { ...node }, moved: false };
           else this.drag = { kind: 'wall', id: wallHit.wall.id, start: world, a: { ...wallHit.wall.a }, b: { ...wallHit.wall.b }, moved: false };
+        } else if (balconyAt(this.level(), world)) {
+          const b = balconyAt(this.level(), world)!;
+          const shape = levelBalconyShapes(this.level()).get(b.id)!;
+          st.select({ kind: 'balcony', id: b.id });
+          this.drag = { kind: 'balcony', id: b.id, grab: grabOffset(shape, world), moved: false };
         } else {
           const room = roomAt(this.graph(), world);
           st.select(room ? { kind: 'room', point: { ...room.labelPoint } } : null);
           this.drag = { kind: 'pan', lastX: pos.x, lastY: pos.y };
         }
+        break;
+      }
+      case 'balcony': {
+        this.drag = { kind: 'balconyNew', start: world, moved: false };
         break;
       }
       case 'wall': {
@@ -524,13 +589,16 @@ export class PlanView {
         const f = this.hitFurniture(world);
         const o = this.hitOpening(world);
         const w = this.hitWall(world);
+        const bc = !o && !f && !w ? balconyAt(this.level(), world) : null;
         const target: Selection | null = o
           ? { kind: 'opening', id: o.id }
           : f
             ? { kind: 'furniture', id: f.id }
             : w
               ? { kind: 'wall', id: w.wall.id }
-              : null;
+              : bc
+                ? { kind: 'balcony', id: bc.id }
+                : null;
         if (target) {
           deleteSelection(target);
           pruneRoomStyles();
@@ -640,6 +708,33 @@ export class PlanView {
         case 'room':
           this.snapInfo = this.snapPoint(world);
           break;
+        case 'balconyNew':
+          if (!drag.moved && dist(world, drag.start) > this.px(8)) drag.moved = true;
+          break;
+        case 'balcony':
+        case 'balconyHandle': {
+          const shape = levelBalconyShapes(this.level()).get(drag.id);
+          if (!shape) break;
+          const step = st.view.snap && !e.altKey ? 0.05 : 0.01;
+          let patch: Partial<Balcony> | null;
+          if (drag.kind === 'balcony') {
+            const moved = movedBalcony(this.level(), shape, world, drag.grab, this.balconyReach(), step);
+            if (moved && !moved.sameWall) drag.grab = 0;
+            patch = moved?.balcony ?? null;
+          } else {
+            patch = balconyHandlePatch(shape, drag.handle, world, step);
+          }
+          if (!patch) break;
+          const b = shape.balcony;
+          const same = (Object.keys(patch) as (keyof Balcony)[]).every((k) => JSON.stringify(patch![k]) === JSON.stringify(b[k]));
+          if (same) break;
+          if (!drag.moved) {
+            st.checkpoint();
+            drag.moved = true;
+          }
+          updateBalcony(drag.id, patch, true);
+          break;
+        }
       }
       this.requestDraw();
       return;
@@ -663,6 +758,19 @@ export class PlanView {
       const end = this.snapPoint(this.cursor).p;
       addRoomRect(drag.start, end, this.state().wallThickness);
     }
+    if (drag.kind === 'balconyNew') {
+      this.drag = drag; // the candidate follows the drag
+      const cand = this.balconyCandidate();
+      this.drag = null;
+      if (cand?.balcony) {
+        const { id: _id, ...rest } = cand.balcony;
+        const id = addBalcony(rest);
+        if (id) {
+          this.state().setTool({ type: 'select' });
+          this.state().select({ kind: 'balcony', id });
+        }
+      }
+    }
     if ((drag.kind === 'node' || drag.kind === 'wall') && drag.moved) pruneRoomStyles();
     this.snapInfo = null;
     this.requestDraw();
@@ -673,8 +781,10 @@ export class PlanView {
     let cursor = 'default';
     if (this.spaceDown) cursor = 'grab';
     else if (tool.type === 'select') {
-      if (this.hitFurniture(world) || this.hitOpening(world)) cursor = 'move';
+      if (this.hitBalconyHandle(world)) cursor = 'grab';
+      else if (this.hitFurniture(world) || this.hitOpening(world)) cursor = 'move';
       else if (this.hitWall(world)) cursor = 'pointer';
+      else if (balconyAt(this.level(), world)) cursor = 'move';
     } else if (tool.type === 'erase') cursor = 'not-allowed';
     else cursor = 'crosshair';
     this.canvas.style.cursor = cursor;
@@ -739,6 +849,7 @@ export class PlanView {
         this.tracePolygon([e.aNeg, e.pa, e.aPos, e.bPos, e.pb, e.bNeg]);
         ctx.fill();
       }
+      drawLevelBalconies(ctx, below, 'below', this.scale);
     }
 
     // rooms
@@ -758,6 +869,9 @@ export class PlanView {
         ctx.fill('evenodd');
       }
     }
+
+    // balconies (furniture may stand on them)
+    drawLevelBalconies(ctx, lvl, 'current', this.scale);
 
     // stair openings arriving from the level below
     if (below) {
@@ -805,10 +919,14 @@ export class PlanView {
     // openings
     for (const o of lvl.openings) this.drawOpening(o, lvl, sel?.kind === 'opening' && sel.id === o.id);
 
+    // balconies of the storey above, as a dashed guide
+    drawLevelBalconies(ctx, building.levels[st.levelIndex + 1], 'above', this.scale);
+
     ctx.restore();
 
     // screen-space overlays
     this.drawRoomLabels(graph, lvl);
+    drawBalconyLabels(this.painter(), lvl);
     if (st.view.showDimensions) this.drawWallDimensions(lvl);
     this.drawSelectionOverlay(lvl);
     this.drawToolPreview(lvl);
@@ -992,6 +1110,9 @@ export class PlanView {
       ctx.fill();
       ctx.stroke();
       ctx.restore();
+    } else if (sel.kind === 'balcony') {
+      const shape = levelBalconyShapes(lvl).get(sel.id);
+      if (shape) drawBalconySelection(this.painter(), shape);
     } else if (sel.kind === 'wall') {
       const w = lvl.walls.find((x) => x.id === sel.id);
       if (!w) return;
@@ -1112,6 +1233,18 @@ export class PlanView {
         const p1 = add(hit.wall.a, mul(d, hit.offset + preview.width / 2));
         this.dimensionLabel(hit.wall.a, p0, 18, COLORS.accent);
         this.dimensionLabel(p1, hit.wall.b, 18, COLORS.accent);
+      }
+    } else if (tool.type === 'balcony') {
+      const cand = this.balconyCandidate();
+      const shape = cand?.balcony && balconyShape(lvl, cand.balcony);
+      if (cand && shape) {
+        ctx.save();
+        ctx.translate(this.origin.x, this.origin.y);
+        ctx.scale(this.scale, this.scale);
+        drawBalconyShape(ctx, shape, cand.problem ? 'bad' : 'ok', this.scale);
+        ctx.restore();
+        if (cand.problem) drawCursorNote(this.painter(), this.cursor, cand.problem);
+        else balconyDimensions(this.painter(), shape, COLORS.accent);
       }
     } else if (tool.type === 'furniture') {
       const placed = this.furniturePlacement(this.cursor, tool.catalogId, this.placeRotation);

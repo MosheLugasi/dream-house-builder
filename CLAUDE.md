@@ -27,6 +27,9 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
   records are merged on write, never overwritten.
 - Two edit scopes: `site` (neighborhood map; items in site coordinates) and `building` (inside one building; building-local
   coordinates). Convert with `toSite` / `toLocal` from `model/types.ts`.
+- Balconies (`Level.balconies`, optional) hang on an exterior wall by `wallId` + `offset` (+ `side`); all geometry is in
+  `model/balcony.ts` (pure), 3D in `render3d/buildBalcony.ts`, editing in `store/balconyActions.ts` (adding one also adds a
+  door out). In walk mode decks extend the floors and railings are walk walls.
 - Stairs and vehicles are catalog items (`stair` / `vehicle` on `FurnitureDef`, both `noBake`). Kit `box()` takes the height of
   the box's BOTTOM, not its center.
 - Placed items can be resized and mirrored (`item.size`, `item.mirror`); always read sizes through `itemSize(def, item)` and

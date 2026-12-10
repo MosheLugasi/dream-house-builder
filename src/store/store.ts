@@ -20,6 +20,7 @@ export type Tool =
   | { type: 'road' }
   | { type: 'area'; finish: string }
   | { type: 'building'; template: string }
+  | { type: 'balcony'; style: string }
   | { type: 'erase' };
 
 export type Selection =
@@ -29,7 +30,8 @@ export type Selection =
   | { kind: 'room'; point: { x: number; y: number } }
   | { kind: 'prop'; id: string }
   | { kind: 'building'; id: string }
-  | { kind: 'area'; id: string };
+  | { kind: 'area'; id: string }
+  | { kind: 'balcony'; id: string };
 
 export interface ViewOptions {
   wallsLow: boolean;

@@ -285,7 +285,7 @@ export class PhysicsWorld implements WalkPhysics {
       for (const lv of floors.levels) {
         const verts: number[] = [];
         const idx: number[] = [];
-        for (const poly of lv.rooms) {
+        for (const poly of lv.decks ? [...lv.rooms, ...lv.decks] : lv.rooms) {
           if (poly.length < 3) continue;
           const contour = poly.map((p) => new THREE.Vector2(p.x, p.y));
           let tris: number[][];
@@ -441,6 +441,9 @@ export class PhysicsWorld implements WalkPhysics {
     this.pushable.delete(rec.id);
     const i = this.planar.indexOf(rec);
     if (i >= 0) this.planar.splice(i, 1);
+    // a record replaced by a new one with the same id (new holder) must not be settled any more: its body is gone
+    const s = this.settle.indexOf(rec);
+    if (s >= 0) this.settle.splice(s, 1);
     if (this.drivenId === rec.id) this.drivenId = null;
   }
 
@@ -569,7 +572,7 @@ export class PhysicsWorld implements WalkPhysics {
     const x = b.x;
     const z = b.y;
     if (Math.abs(bottom - w.groundAt(x, z)) < 0.08 || bottom < 0.08) return true;
-    for (const f of w.floors) for (const lv of f.levels) if (Math.abs(lv.y - bottom) < 0.08 && lv.rooms.some((poly) => pointInPolygon({ x, y: z }, poly))) return true;
+    for (const f of w.floors) for (const lv of f.levels) if (Math.abs(lv.y - bottom) < 0.08 && (lv.rooms.some((poly) => pointInPolygon({ x, y: z }, poly)) || !!lv.decks?.some((poly) => pointInPolygon({ x, y: z }, poly)))) return true;
     for (const box of w.boxes) {
       if (box.id === r.id || Math.abs(box.y1 - bottom) > 0.1) continue;
       const c = Math.cos(-box.rotation);
@@ -1230,6 +1233,7 @@ function staticKey(w: WalkWorld): string {
   for (const f of w.floors) for (const lv of f.levels) {
     parts.push(r3(lv.y));
     for (const poly of lv.rooms) for (const p of poly) parts.push(r3(p.x), r3(p.y));
+    for (const poly of lv.decks ?? []) for (const p of poly) parts.push(r3(p.x), r3(p.y));
   }
   parts.push(-2);
   for (const r of w.raised ?? []) parts.push(...r.map(r3));
