@@ -1099,6 +1099,8 @@ export class WalkController {
   private onKeyDown = (e: KeyboardEvent): void => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    // a dialog is open over the game (album, projects, character…): its keys are not for the walker
+    if (document.querySelector('.modal-backdrop')) return;
     sound.unlock();
     audio.unlock();
     if (!e.repeat && this.onGameKey(e.code, true)) {
