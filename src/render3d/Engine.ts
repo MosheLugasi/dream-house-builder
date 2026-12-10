@@ -10,6 +10,7 @@ import { estimateThroughput, pickAssetTier, readDownloads, readNetInfo } from '.
 import { getFurniture, itemSize, type ItemAnchors } from '../catalog';
 import { placedBoxes, placedLight, placedSeats } from '../catalog/placed';
 import { setWindowGlow } from '../catalog/openings';
+import { setCityGlow } from '../catalog/items/city/cityMaterials';
 import { finishes, onFinishTexturesUpdated, pauseFinishUpgrades } from '../materials/finishes';
 import { setMaxAnisotropy } from '../materials/textureGen';
 import { snapTo } from '../model/geom';
@@ -788,6 +789,8 @@ export class Engine {
     const before = this.atmosphere.night;
     this.atmosphere.setTime(this.time);
     const night = this.atmosphere.night;
+    // the city's windows, signs and lamps (seen from anywhere, also from inside a house)
+    setCityGlow(night);
     if (before > 0.45 !== night > 0.45) this.interactions.refreshLights();
     // lit windows glow for whoever looks at a house from outside; from inside the panes stay dark
     const indoors = this.mode === 'walk' && this.walk.indoors;
