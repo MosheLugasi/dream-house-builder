@@ -96,7 +96,7 @@ function normalMapFrom(w: number, h: number, height: (x: number, y: number) => n
 let flakeTex: THREE.DataTexture | null | undefined;
 /**
  * Metallic flake of the car paint: a fine random normal per texel (the base coat only – the clear coat
- * above it stays mirror-smooth). Paint geometry gets world-scale box UVs (`paintUV`), one texel ≈ 6 mm.
+ * above it stays mirror-smooth). Paint geometry gets world-scale box UVs (`paintUV`), one texel ≈ 2 mm (mip-mapped to a soft sparkle).
  */
 function flakes(): THREE.DataTexture | null {
   if (flakeTex !== undefined) return flakeTex;
@@ -128,7 +128,7 @@ function flakes(): THREE.DataTexture | null {
 }
 
 /** metres of paint per repeat of the flake texture */
-const FLAKE_TILE = 0.77;
+const FLAKE_TILE = 0.3;
 
 /**
  * World-scale box-projected UVs for painted geometry (the flake texture needs them): each vertex takes
@@ -260,7 +260,7 @@ export const VM = {
       });
       if (map) {
         m.normalMap = map;
-        m.normalScale.set(solid ? 0.12 : 0.28, solid ? 0.12 : 0.28);
+        m.normalScale.set(solid ? 0.06 : 0.14, solid ? 0.06 : 0.14);
       }
       m.userData.flakes = true;
       return m;
@@ -272,7 +272,8 @@ export const VM = {
   },
   /** Seat upholstery: leather in the `seats` colour. */
   seatLeather(color: string): THREE.MeshPhysicalMaterial {
-    return cachedMat(`seatLeather|${color}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: 0.55, metalness: 0, sheen: 0.3, sheenRoughness: 0.5, sheenColor: '#ffffff', clearcoat: 0.15, clearcoatRoughness: 0.5 }));
+    // (sheen only, no clear coat: the same shader program as the tyres and the soft top)
+    return cachedMat(`seatLeather|${color}`, () => new THREE.MeshPhysicalMaterial({ color, roughness: 0.5, metalness: 0, sheen: 0.35, sheenRoughness: 0.45, sheenColor: '#ffffff' }));
   },
   /** Brushed aluminium (lockers, tread plates, ladders). */
   brushed(): THREE.MeshPhysicalMaterial {

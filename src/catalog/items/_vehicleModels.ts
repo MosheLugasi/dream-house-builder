@@ -188,13 +188,19 @@ function sceneNight(scene: THREE.Object3D): number {
   return stars.visible ? Math.min(1, (stars.material as THREE.PointsMaterial).opacity / 0.95) : 0;
 }
 
-/** How long a `vehicleLights.set` call rules the lamps before the vehicle drives them itself again (s). */
+/**
+ * A `vehicleLights.set` call rules the lamps for this long (s) and for at least this many lamp updates (slow
+ * frames), then the vehicle drives them itself again.
+ */
 const EXTERNAL_HOLD = 0.5;
+const EXTERNAL_FRAMES = 3;
 
 /** The `userData.vehicleLights` of a vehicle root: one external state shared by all its lamp sets. */
 interface LightsHub extends VehicleLights {
   ext: { brake: boolean; reverse: boolean; headlights: boolean; front: number; rear: number };
   at: number;
+  /** number of `set` calls so far */
+  serial: number;
 }
 
 const brokenValue = (v: number | boolean | undefined): number => Math.min(1, Math.max(0, +(v ?? 0) || 0));
@@ -205,7 +211,9 @@ function lightsHub(root: THREE.Object3D): LightsHub {
   const hub: LightsHub = {
     ext: { brake: false, reverse: false, headlights: false, front: 0, rear: 0 },
     at: -99,
+    serial: 0,
     set(s: VehicleLightState) {
+      hub.serial++;
       hub.ext.brake = !!s.brake;
       hub.ext.reverse = !!s.reverse;
       hub.ext.headlights = !!s.headlights;
@@ -248,6 +256,9 @@ class LampDriver {
   private brakeAt = -99;
   private frame = -1;
   private broken = [0, 0];
+  /** the hub's `serial` at the last update, and the updates since it changed */
+  private serial = 0;
+  private since = 0;
   private lenses: LensBase[];
   beacons?: Beacons;
 
@@ -285,7 +296,12 @@ class LampDriver {
       if ((decel > 2 && Math.abs(this.speed) > 0.3) || (Math.abs(this.speed) < 0.15 && now - this.moved < 4)) this.brakeAt = now;
     }
     this.angle = this.spin.rotation.x;
-    const ext = now - this.hub.at < EXTERNAL_HOLD ? this.hub.ext : null;
+    const hub = this.hub;
+    if (hub.serial !== this.serial) {
+      this.serial = hub.serial;
+      this.since = 0;
+    } else this.since++;
+    const ext = hub.serial > 0 && (this.since < EXTERNAL_FRAMES || now - hub.at < EXTERNAL_HOLD) ? hub.ext : null;
     let lit: number;
     let brake: boolean;
     let reverse: boolean;
