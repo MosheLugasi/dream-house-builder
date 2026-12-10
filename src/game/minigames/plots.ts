@@ -11,7 +11,7 @@ import type { MiniGameId } from './meta';
  * Site coordinates (meters, x east, y south). Road grid cells are 10 m (ROAD_CELL).
  */
 export interface Plot {
-  id: 'sw' | 'se' | 'south' | 'e-north' | 'e-mid' | 'e-south' | 'e-far' | 'west' | 'w-mid' | 'w-south' | 'w-far' | 'n-west' | 'n-mid' | 'n-east';
+  id: 'sw' | 'se' | 'south' | 'e-north' | 'e-mid' | 'e-south' | 'e-far' | 'west' | 'w-mid' | 'w-south' | 'w-far' | 'n-mid' | 'n-east';
   /** north-west corner */
   x0: number;
   y0: number;
@@ -34,7 +34,6 @@ export const PLOTS: Plot[] = [
   { id: 'w-mid', x0: -110, y0: 10, w: 50, h: 30 },
   { id: 'w-south', x0: -110, y0: 50, w: 50, h: 40 },
   { id: 'w-far', x0: -110, y0: 100, w: 50, h: 50 },
-  { id: 'n-west', x0: -110, y0: -110, w: 50, h: 50 },
   { id: 'n-mid', x0: -50, y0: -110, w: 50, h: 50 },
   { id: 'n-east', x0: 10, y0: -110, w: 50, h: 50 },
 ];

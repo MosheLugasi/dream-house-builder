@@ -4,8 +4,8 @@ import type { FurnitureItem, Vec2 } from '../../model/types';
 import type { MiniGameContext } from './types';
 
 /**
- * Small three.js helpers shared by team G's competitions (decor, cooking, parking, hide-and-seek,
- * rally, boats). Everything a round makes goes under `ctx.root`; `RoundKit.dispose()` frees the
+ * Small three.js helpers shared by the neighbourhood competitions (decor, cooking, parking,
+ * hide-and-seek, rally). Everything a round makes goes under `ctx.root`; `RoundKit.dispose()` frees the
  * textures and materials it made and detaches the catalog objects it borrowed (their geometry is
  * shared with the catalog's template cache, so the runtime must not dispose it).
  */

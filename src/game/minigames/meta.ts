@@ -17,8 +17,7 @@ export type MiniGameId =
   | 'parking'
   | 'cooking'
   | 'decor'
-  | 'hideseek'
-  | 'boats';
+  | 'hideseek';
 
 export interface MiniGameMeta {
   id: MiniGameId;
@@ -49,7 +48,6 @@ export const MINI_GAME_META: MiniGameMeta[] = [
   { id: 'parking', name: 'אלופת החנייה', icon: '🅿️', tagline: 'לחנות בדיוק בתוך המקום – ישר, ברוורס ובמקביל', color: '#3b6fd6', contest: true },
   { id: 'rally', name: 'ראלי בעיר', icon: '🚩', tagline: 'לעבור בכל הדגלים בעיר הכי מהר – נגד רוח השיא שלך', color: '#e8590c', contest: true },
   { id: 'hideseek', name: 'מחבואים', icon: '🙈', tagline: 'לספור עד 10 ולמצוא את כל ילדי השכונה שהתחבאו', color: '#2bb3a3', contest: true },
-  { id: 'boats', name: 'מירוץ סירות', icon: '🚣', tagline: 'לחתור סביב המצופים באגם נגד שלוש סירות', color: '#1e88c8', contest: true },
 ];
 
 export const miniGameMeta = (id: MiniGameId): MiniGameMeta => MINI_GAME_META.find((m) => m.id === id)!;
