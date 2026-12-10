@@ -205,3 +205,39 @@ export function plinth(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: n
   if (u1 - u0 < 0.05) return;
   frameBox(mb, key, f, u0, u1, foot, h, half - 0.01, half + out);
 }
+
+/** height of the ceiling cornice */
+export const CORNICE_H = 0.1;
+
+/**
+ * A plaster cornice along a wall face where it meets the ceiling at `ceil`: a fascia and a chamfered
+ * cove. The face is at offset `half`; `inA` / `inB` say whether the ends meet an inner corner
+ * (1: the cove's ceiling edge is shortened by its depth), an outer one (-1: lengthened) or nothing (0).
+ */
+export function cornice(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: number, inA: number, inB: number, half: number, ceil: number): void {
+  if (u1 - u0 < 0.05) return;
+  const lip = 0.012;
+  const depth = 0.075;
+  const y0 = ceil - CORNICE_H;
+  const y1 = ceil - 0.07;
+  const n: V3 = [f.n.x, 0, f.n.y];
+  const a = (o: number) => u0 + inA * (o - half);
+  const b = (o: number) => u1 - inB * (o - half);
+  const L = u1 - u0;
+  // the fascia (its 12 mm underside is left out: seen edge-on it was a dotted line of lit pixels)
+  mb.quad(key, at(f, a(half + lip), y0, half + lip), at(f, b(half + lip), y0, half + lip), at(f, b(half + lip), y1, half + lip), at(f, a(half + lip), y1, half + lip), n, [[0, 0], [L, 0], [L, y1 - y0], [0, y1 - y0]]);
+  // the cove, facing down into the room
+  const cove = new THREE.Vector3(f.n.x * 0.07, -(depth - lip), f.n.y * 0.07).normalize();
+  mb.quad(key, at(f, a(half + lip), y1, half + lip), at(f, b(half + lip), y1, half + lip), at(f, b(half + depth), ceil, half + depth), at(f, a(half + depth), ceil, half + depth), [cove.x, cove.y, cove.z], [[0, 0], [L, 0], [L, 0.1], [0, 0.1]]);
+}
+
+/** Flat architraves around a door on a wall face: two jambs and a head, 7 cm wide. */
+export function architrave(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: number, top: number, half: number, wallH: number): void {
+  const w = 0.07;
+  const o0 = half - 0.005;
+  const o1 = half + 0.016;
+  const head = Math.min(wallH - 0.01, top + w);
+  frameBox(mb, key, f, u0 - w, u0, 0, head, o0, o1);
+  frameBox(mb, key, f, u1, u1 + w, 0, head, o0, o1);
+  if (head > top + 0.01) frameBox(mb, key, f, u0, u1, top, head, o0, o1, true);
+}
