@@ -173,7 +173,7 @@ export function startParking(ctx: MiniGameContext, vehicleIds: string[]): MiniGa
     ctx.finish({
       score: total,
       detail: scores.every((s) => s.total >= 140) ? 'כל החניות מעולות – אלופת החנייה! 🏆' : `חנית ${scores.length} פעמים – כל הכבוד!`,
-      stats: bays.map((b, i): [string, string] => [`${b.icon} ${b.name}`, scores[i] ? `${scores[i].total} (${scores[i].offset.toFixed(1)} מ׳)` : '—']),
+      stats: bays.map((b, i): [string, string] => [`${b.icon} ${b.name}`, scores[i] ? String(scores[i].total) : '—']),
     });
   };
 

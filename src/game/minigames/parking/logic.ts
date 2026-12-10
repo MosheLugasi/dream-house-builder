@@ -152,17 +152,17 @@ export interface ParkScore {
 }
 
 /**
- * Points for one parked car (at most 200): up to 100 for parking in the middle (0 at 1 m off), up
- * to 50 for being straight (0 at 20°), up to 50 for time (full within 10 s, 0 after 50 s), minus
+ * Points for one parked car (at most 200): up to 100 for parking in the middle (0 at 1.5 m off), up
+ * to 50 for being straight (0 at 25°), up to 50 for time (full within 15 s, 0 after 60 s), minus
  * 10 per knocked cone – but never fewer than 20: parking is always worth something.
  */
 export function parkScore(bay: Bay, car: { x: number; y: number; heading: number }, seconds: number, bumps: number): ParkScore {
   const offset = Math.hypot(car.x - bay.x, car.y - bay.y);
   const angle = (Math.abs(wrapAngle(car.heading - bay.heading)) * 180) / Math.PI;
   const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
-  const accuracy = Math.round(100 * clamp01(1 - offset / 1.0));
-  const straight = Math.round(50 * clamp01(1 - angle / 20));
-  const time = Math.round(50 * clamp01(1 - (seconds - 10) / 40));
+  const accuracy = Math.round(100 * clamp01(1 - offset / 1.5));
+  const straight = Math.round(50 * clamp01(1 - angle / 25));
+  const time = Math.round(50 * clamp01(1 - (seconds - 15) / 45));
   const total = Math.max(20, accuracy + straight + time - bumps * 10);
   const word = total >= 180 ? 'מושלם! 🏆' : total >= 140 ? 'מעולה! ⭐' : total >= 90 ? 'יפה מאוד! 👍' : 'חנית! 🙂';
   return { offset, angle, accuracy, straight, time, bumps, total, word };

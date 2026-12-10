@@ -14,7 +14,7 @@ export const GAME: MiniGameDef = {
     'נקודות על חנייה באמצע, ישרה ומהירה',
     'C – מבט מלמעלה',
   ],
-  medals: { bronze: 450, silver: 650, gold: 850, unit: 'points' },
+  medals: { bronze: 450, silver: 650, gold: 820, unit: 'points' },
   vehicles: VEHICLES,
   venue: { plot: 'w-mid', build: buildParkingLot },
   start: (ctx) => startParking(ctx, GAME.vehicles ?? VEHICLES),
