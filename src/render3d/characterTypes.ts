@@ -22,7 +22,14 @@ export interface CharacterLook {
   accessoryColor?: string;
   /** stature in meters (optional): scales the body type uniformly; its natural height when missing */
   height?: number;
+  /** figure (optional; 'regular' when missing) */
+  build?: BodyBuildStyle;
+  /** face shape 0..3 (optional; 0 when missing) */
+  face?: number;
 }
+
+/** Figure of the realistic body. */
+export type BodyBuildStyle = 'regular' | 'slim' | 'heavy' | 'athletic';
 
 export const DEFAULT_LOOK: CharacterLook = {
   body: 'girl',

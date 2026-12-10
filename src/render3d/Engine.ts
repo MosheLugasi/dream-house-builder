@@ -58,7 +58,7 @@ import { itemEvents } from './ItemLayer';
 import { PlotEdges } from './plotEdges';
 import { sound } from '../audio/sound';
 import { useWalk } from '../store/walk';
-import { normalizeLook, type Activity } from './Character';
+import { Character, normalizeLook, type Activity } from './Character';
 
 import { DAY_MOMENTS, momentOf, type TimeOfDay } from './dayMoments';
 export { DAY_MOMENTS, momentOf, type TimeOfDay };
@@ -502,7 +502,7 @@ export class Engine {
     // anything that appears later waits (hidden) until its shaders are ready
     this.warmTimer -= dt;
     if (big) this.warm.scan(this.scene, { all: true, hold: 5000 });
-    else if (changed || this.warmTimer <= 0) {
+    else if (changed || Character.takeMeshChanges() || this.warmTimer <= 0) {
       this.warmTimer = 0.5;
       this.warm.scan(this.scene);
     }

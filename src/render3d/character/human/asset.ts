@@ -1,0 +1,128 @@
+/**
+ * Loading of the realistic human asset (`public/assets/people/`): the body data (`humans.bin`, gzip) and its
+ * textures. Characters are built procedurally until it has arrived (and always in Node); then they switch to the
+ * realistic bodies (see `Character`). Nothing here ever blocks a frame: the file is fetched and unpacked in the
+ * background and the first character that needs it starts the download (or `preloadHumans` in idle time).
+ */
+import * as THREE from 'three';
+import { assetTier, assetUrl, hasDom, loadTexture } from '../../../assets/loader';
+import { HumanData } from './data';
+
+export interface HumanTextures {
+  /** skin detail (linear RGB around 0.5 = ×1; tinted by the skin colour) */
+  skin: THREE.Texture | null;
+  /** R = eyebrows, G = scalp (hairline), B = beard, A = lips */
+  skinMask: THREE.Texture | null;
+  /** fine pores (tiled normal map) */
+  pores: THREE.Texture | null;
+  /** eyeballs: RGB, A = iris */
+  eye: THREE.Texture | null;
+  lashes: THREE.Texture | null;
+  /** hair strands: luminance + alpha */
+  hair: THREE.Texture | null;
+  /** fabrics (tiled normal maps) */
+  knit: THREE.Texture | null;
+  denim: THREE.Texture | null;
+  fleece: THREE.Texture | null;
+}
+
+let data: HumanData | null = null;
+let loading: Promise<HumanData | null> | null = null;
+let failed = false;
+let version = 0;
+const listeners = new Set<() => void>();
+export const humanTextures: HumanTextures = { skin: null, skinMask: null, pores: null, eye: null, lashes: null, hair: null, knit: null, denim: null, fleece: null };
+
+/** The realistic bodies, once loaded (null before, in Node, after a failure or when disabled). */
+export function humanData(): HumanData | null {
+  return enabled ? data : null;
+}
+
+/** Bumps whenever the realistic bodies become available or are switched on / off. */
+export function humanVersion(): number {
+  return version;
+}
+
+let enabled = true;
+/** Switch the realistic bodies off / on (diagnostics, comparisons). */
+export function setHumansEnabled(on: boolean): void {
+  if (on === enabled) return;
+  enabled = on;
+  version++;
+  for (const l of listeners) l();
+}
+
+export function onHumansReady(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+/** Install already-loaded data (tests, tools). */
+export function installHumanData(d: HumanData): void {
+  data = d;
+  version++;
+  for (const l of listeners) l();
+}
+
+async function gunzip(buf: ArrayBuffer): Promise<Uint8Array> {
+  const bytes = new Uint8Array(buf);
+  // already unpacked (a server that decoded it on the way)
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  const DS = (globalThis as unknown as { DecompressionStream?: new (f: string) => TransformStream<Uint8Array, Uint8Array> }).DecompressionStream;
+  if (DS) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DS('gzip'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  const { gunzipSync } = await import('three/examples/jsm/libs/fflate.module.js');
+  return gunzipSync(bytes);
+}
+
+const TEX: [keyof HumanTextures, string, boolean][] = [
+  ['skin', 'people/skin.webp', false],
+  ['skinMask', 'people/skin-mask.webp', false],
+  ['pores', 'people/pores.webp', false],
+  ['eye', 'people/eye.webp', true],
+  ['lashes', 'people/lashes.webp', true],
+  ['hair', 'people/hair.webp', false],
+  ['knit', 'people/knit.webp', false],
+  ['denim', 'people/denim.webp', false],
+  ['fleece', 'people/fleece.webp', false],
+];
+
+/** the light tier takes the half-size textures of this folder too */
+function peoplePath(path: string): string {
+  return assetTier() === 'lite' && /people\/[a-z-]+\.webp$/.test(path) && !path.endsWith('-lo.webp') ? path.replace(/\.webp$/, '-lo.webp') : path;
+}
+
+/** Start loading (once). Resolves with the data, or null where it cannot load. */
+export function preloadHumans(): Promise<HumanData | null> {
+  if (loading) return loading;
+  if (!hasDom || failed) return (loading = Promise.resolve(null));
+  loading = (async () => {
+    try {
+      const texs = Promise.all(
+        TEX.map(([key, path, srgb]) =>
+          loadTexture(peoplePath(path), { srgb, anisotropy: 4 })
+            .then((t) => {
+              t.wrapS = t.wrapT = key === 'pores' || key === 'knit' || key === 'denim' || key === 'fleece' || key === 'hair' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+              t.needsUpdate = true;
+              humanTextures[key] = t;
+            })
+            .catch(() => undefined),
+        ),
+      );
+      const res = await fetch(assetUrl('people/humans.bin'));
+      if (!res.ok) throw new Error(`humans.bin: ${res.status}`);
+      const bytes = await gunzip(await res.arrayBuffer());
+      const d = new HumanData(bytes);
+      await texs;
+      installHumanData(d);
+      return d;
+    } catch (err) {
+      console.warn('realistic characters unavailable', err);
+      failed = true;
+      return null;
+    }
+  })();
+  return loading;
+}
