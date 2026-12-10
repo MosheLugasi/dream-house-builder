@@ -278,24 +278,37 @@ const topHemY = (style: TopStyle, c: Ctx) => (style === 'hoodie' ? c.s.hipY - 0.
 /** where the body-shaped part of a top ends (a ring around the pelvis, above the legs) */
 const topCutY = (style: TopStyle, c: Ctx) => (style === 'dress' ? topHemY(style, c) : c.s.hipY + 0.02 * c.k);
 
+/**
+ * The neckline: bare inside an upright cylinder around the neck and above `low`. The cylinder is wider in front
+ * (the same radius all across the front) and, in front, elliptic – wider than deep – so it closes in a round U
+ * where the chest comes forwards, not a V. Positive outside (covered), in meters.
+ */
+function neckField(style: TopStyle, c: Ctx): (v: WVert) => number {
+  const { s, k } = c;
+  const rn = s.r.neck;
+  const [rBack, rFront] =
+    style === 'hoodie' ? [rn + 0.01 * k, rn + 0.032 * k] : style === 'dress' ? [rn + 0.035 * k, rn + 0.085 * k] : [rn + 0.012 * k, rn + 0.045 * k];
+  const low = s.shoulderY - (style === 'dress' ? 0.09 : 0.035) * k;
+  return (v) => {
+    const [x, y, z] = v.p;
+    const dz = z - c.neckZ;
+    const f = Math.max(0, dz / (Math.hypot(x, dz) || 1));
+    const d = Math.hypot(x * (1 - 0.3 * smooth(0, 0.6, f)), dz);
+    return Math.max(low - y, d - (rBack + (rFront - rBack) * smooth(0, 0.8, f)));
+  };
+}
+
 function topField(style: TopStyle, c: Ctx): Field {
   const { s, k } = c;
   const hemY = topCutY(style, c);
   const sleeveY =
     style === 'tshirt' ? s.shoulderY - 0.52 * s.upperArm : style === 'dress' ? s.shoulderY - 0.3 * s.upperArm : c.wristY + 0.025 * k;
-  // the neckline: bare inside an upright cylinder around the neck, wider in front – the same radius all across
-  // the front (so it closes in a round U where the chest comes forwards, not a V) – and above `low`
-  const rn = s.r.neck;
-  const [rBack, rFront] =
-    style === 'hoodie' ? [rn + 0.01 * k, rn + 0.032 * k] : style === 'dress' ? [rn + 0.035 * k, rn + 0.085 * k] : [rn + 0.012 * k, rn + 0.05 * k];
-  const low = s.shoulderY - (style === 'dress' ? 0.09 : 0.035) * k;
+  const neck = neckField(style, c);
   return (v) => {
     // (continuous everywhere near the hem: a jump to -1 there would move the cut off its line)
     if (share(v, HEAD) > 0.4) return -1;
-    const [x, y, z] = v.p;
-    const dz = z - c.neckZ;
-    const f = Math.max(0, dz / (Math.hypot(x, dz) || 1));
-    const n = Math.max(low - y, Math.hypot(x, dz) - (rBack + (rFront - rBack) * smooth(0, 0.8, f)));
+    const y = v.p[1];
+    const n = neck(v);
     if (share(v, ARM) > 0.5) return Math.min(y - sleeveY, n);
     return Math.min(y - hemY, n);
   };
@@ -970,6 +983,7 @@ export function buildHumanArrays(data: HumanData, look: CharacterLook): HumanArr
   const zAxis = (ms.torso[6][2] - ms.torso[6][3]) / 2;
   const surf: { shirtR?: (th: number, y: number) => number } = {};
   {
+    const neckF = neckField(top, c);
     const loose = top === 'hoodie' ? 0.012 : top === 'dress' ? 0.004 : 0.005;
     // over the waistband of the trousers / skirt the top stands a little further out
     const overBand = top === 'dress' ? 0 : 0.004;
@@ -977,7 +991,8 @@ export function buildHumanArrays(data: HumanData, look: CharacterLook): HumanArr
       const hem = dress ? null : hemEdges(m, topCutY(top, c));
       // the chest: fabric does not follow the nipples or the gaps between the ribs
       relax(m, 8, (w) => share(w, ARM) < 0.5 && w.p[1] < ms.shoulderY && w.p[1] > ms.spineY);
-      fit(m, (w) => (loose + overBand * smooth(c.waistY + 0.03 * k, c.waistY - 0.01 * k, w.p[1]) + (share(w, ARM) > 0.5 ? 0.008 * smooth(ms.shoulderY - 0.06 * k, ms.shoulderY - 0.5 * ms.upperArm, w.p[1]) : 0)) * k);
+      // (a neck band: the fabric stands off a little more along the neckline)
+      fit(m, (w) => (loose + 0.004 * smooth(0.02 * k, 0, neckF(w)) + overBand * smooth(c.waistY + 0.03 * k, c.waistY - 0.01 * k, w.p[1]) + (share(w, ARM) > 0.5 ? 0.008 * smooth(ms.shoulderY - 0.06 * k, ms.shoulderY - 0.5 * ms.upperArm, w.p[1]) : 0)) * k);
       bridgeFront(m, (w) => share(w, ARM) < 0.3, ms.chestY - 0.12 * k, ms.shoulderY + 0.02 * k, top === 'hoodie' ? 1 : 0.9);
       drape(m, (w) => smooth(0.5, 0.2, share(w, ARM)), () => [0, zAxis], ms.chestY + 0.06 * k, ms.hipY - 0.1 * k, top === 'hoodie' ? 0.85 : top === 'dress' ? 0.35 : 0.65);
       if (hem) extrudeHem(m, hem, topCutY(top, c), topHemY(top, c), zAxis, top === 'hoodie' ? 0.02 : 0.05, k);
