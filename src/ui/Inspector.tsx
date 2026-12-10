@@ -23,6 +23,7 @@ import { currentBuilding, currentLevel, useStore } from '../store/store';
 import { Icon } from './icons';
 import { ItemEditor } from './ItemEditor';
 import { BalconyInspector } from './BalconyPanel';
+import { StreetInspector } from './StreetPanel';
 import { getBalconyStyle } from '../model/balcony';
 
 const ROOF_TYPES: { id: RoofType; label: string }[] = [
@@ -283,6 +284,12 @@ export function Inspector() {
     if (bc) {
       title = getBalconyStyle(bc.style).name;
       body = <BalconyInspector balcony={bc} />;
+    }
+  } else if (selection?.kind === 'street') {
+    const edge = project.site.streets?.edges.find((e) => e.id === selection.id);
+    if (edge) {
+      title = edge.name || 'רחוב';
+      body = <StreetInspector edge={edge} />;
     }
   } else if (selection?.kind === 'room') {
     const room = roomAt(graph, selection.point);

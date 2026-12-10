@@ -8,6 +8,9 @@ import { roadPieces, roadSet } from '../render3d/buildSite';
 import { addArea, addBuilding, addProp, deleteSelection, setRoad, updateArea, updateBuilding, updateProp } from '../store/actions';
 import { useStore, type Selection } from '../store/store';
 import { useVehicles } from '../store/vehicles';
+import { nearestEdge, nearestNode } from '../model/roads/edit';
+import { bendStreet, deleteStreet, drawStreet, moveStreetNode, roundaboutAt, streetTarget, type StreetTarget } from '../store/streetActions';
+import { drawStreetNames, drawStreets, drawStreetSelection, streetHandle } from './streets2d';
 
 type Drag =
   | { kind: 'pan'; lastX: number; lastY: number }
@@ -16,6 +19,8 @@ type Drag =
   | { kind: 'building'; id: string; grab: Vec2; moved: boolean }
   | { kind: 'area-move'; id: string; grab: Vec2; moved: boolean }
   | { kind: 'road'; on: boolean; started: boolean }
+  | { kind: 'bend'; id: string; moved: boolean }
+  | { kind: 'street-node'; id: string; moved: boolean }
   | { kind: 'area'; start: Vec2 };
 
 const C = {
@@ -74,6 +79,8 @@ export class SiteView {
   private fitted = false;
   /** where the pointer went down while choosing a place for a vehicle (a click starts driving there) */
   private vehiclePress: { x: number; y: number } | null = null;
+  /** the street being drawn with the street tool: where the next piece starts */
+  private chain: { from: StreetTarget; prevEdge?: string } | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -88,7 +95,10 @@ export class SiteView {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     this.unsub = useStore.subscribe((s, prev) => {
-      if (s.tool !== prev.tool) this.placeRotation = 0;
+      if (s.tool !== prev.tool) {
+        this.placeRotation = 0;
+        this.chain = null;
+      }
       if (s.project.id !== prev.project.id) this.fit();
       this.requestDraw();
     });
@@ -146,6 +156,7 @@ export class SiteView {
       grow(a.x1, a.y1);
     }
     for (const f of project.site.props) grow(f.x, f.y);
+    for (const n of project.site.streets?.nodes ?? []) grow(n.x, n.y);
     if (minX === Infinity) {
       minX = -20;
       minY = -20;
@@ -153,7 +164,7 @@ export class SiteView {
       maxY = 20;
     }
     const pad = 12;
-    this.scale = Math.max(1.5, Math.min(40, Math.min(this.width / (maxX - minX + pad * 2), this.height / (maxY - minY + pad * 2))));
+    this.scale = Math.max(0.5, Math.min(40, Math.min(this.width / (maxX - minX + pad * 2), this.height / (maxY - minY + pad * 2))));
     this.origin.x = this.width / 2 - ((minX + maxX) / 2) * this.scale;
     this.origin.y = this.height / 2 - ((minY + maxY) / 2) * this.scale;
     this.requestDraw();
@@ -161,7 +172,7 @@ export class SiteView {
 
   zoomBy(factor: number, sx = this.width / 2, sy = this.height / 2): void {
     const before = this.toWorld(sx, sy);
-    this.scale = Math.max(1, Math.min(120, this.scale * factor));
+    this.scale = Math.max(0.3, Math.min(120, this.scale * factor));
     this.origin.x = sx - before.x * this.scale;
     this.origin.y = sy - before.y * this.scale;
     this.requestDraw();
@@ -272,6 +283,9 @@ export class SiteView {
     if (e.code === 'Space') {
       this.spaceDown = true;
       e.preventDefault();
+    } else if (e.key === 'Escape' && this.chain) {
+      this.chain = null;
+      this.requestDraw();
     } else if (e.key === 'Escape') {
       this.state().setTool({ type: 'select' });
       this.state().select(null);
@@ -312,6 +326,11 @@ export class SiteView {
   };
 
   private onDblClick = (e: MouseEvent): void => {
+    if (this.state().tool.type === 'street') {
+      this.chain = null;
+      this.requestDraw();
+      return;
+    }
     if (this.state().tool.type !== 'select') return;
     const pos = this.eventPos(e);
     const world = this.toWorld(pos.x, pos.y);
@@ -361,10 +380,28 @@ export class SiteView {
             return;
           }
         }
+        const net = st.project.site.streets;
+        if (net && sel?.kind === 'street') {
+          const h = streetHandle(net, sel.id);
+          if (h && Math.hypot(h.x - world.x, h.y - world.y) < this.px(12)) {
+            this.drag = { kind: 'bend', id: sel.id, moved: false };
+            return;
+          }
+          const e = net.edges.find((x) => x.id === sel.id);
+          const n = nearestNode(net, world, this.px(10));
+          if (e && n && (n.id === e.a || n.id === e.b)) {
+            this.drag = { kind: 'street-node', id: n.id, moved: false };
+            return;
+          }
+        }
         const prop = this.hitProp(world);
         const building = prop ? null : this.hitBuilding(world);
         const area = prop || building ? null : this.hitArea(world);
-        if (prop) {
+        const street = prop || building || !net ? null : nearestEdge(net, world, Math.max(2.5, this.px(8)));
+        if (street && (!area || street.d < 4)) {
+          st.select({ kind: 'street', id: street.edge.id });
+          this.drag = { kind: 'pan', lastX: pos.x, lastY: pos.y };
+        } else if (prop) {
           st.select({ kind: 'prop', id: prop.id });
           this.drag = { kind: 'prop', id: prop.id, grab: sub(world, { x: prop.x, y: prop.y }), moved: false };
         } else if (building) {
@@ -389,6 +426,22 @@ export class SiteView {
       }
       case 'area':
         this.drag = { kind: 'area', start: { x: snapTo(world.x, 0.5), y: snapTo(world.y, 0.5) } };
+        break;
+      case 'street': {
+        const target = streetTarget(world, Math.max(2, this.px(10)));
+        if (!this.chain) {
+          this.chain = { from: target };
+          break;
+        }
+        const done = drawStreet(this.chain.from, target, tool.kind, this.chain.prevEdge);
+        if (!done) break;
+        // joining a street, a junction or a grid street ends the street being drawn
+        const joined = 'node' in target || 'edge' in target || ('portal' in target && target.portal);
+        this.chain = joined ? null : { from: { node: done.node, at: target.at }, prevEdge: done.edge };
+        break;
+      }
+      case 'roundabout':
+        roundaboutAt(world, this.px(10));
         break;
       case 'furniture': {
         const id = addProp(tool.catalogId, { x: snapTo(world.x, 0.1), y: snapTo(world.y, 0.1) }, this.placeRotation);
@@ -420,7 +473,10 @@ export class SiteView {
             : area
               ? { kind: 'area', id: area.id }
               : null;
+        const net = st.project.site.streets;
+        const street = target || !net ? null : nearestEdge(net, world, Math.max(2.5, this.px(8)));
         if (target) deleteSelection(target);
+        else if (street) deleteStreet(street.edge.id);
         else setRoad(i, j, false);
         break;
       }
@@ -507,6 +563,14 @@ export class SiteView {
           setRoad(i, j, drag.on, true);
           break;
         }
+        case 'bend':
+          begin(drag);
+          bendStreet(drag.id, { x: snapTo(world.x, 0.5), y: snapTo(world.y, 0.5) });
+          break;
+        case 'street-node':
+          begin(drag);
+          moveStreetNode(drag.id, { x: snapTo(world.x, 0.5), y: snapTo(world.y, 0.5) });
+          break;
         case 'area':
           break;
       }
@@ -596,6 +660,9 @@ export class SiteView {
       for (const [x0, y0, x1, y1] of p.marks) ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
     }
 
+    // the street network (curved streets, junctions, roundabouts, bridges)
+    drawStreets(ctx, site, this.px(1));
+
     // buildings
     for (const b of project.buildings) this.drawBuilding(b, 1);
 
@@ -604,6 +671,7 @@ export class SiteView {
     for (const f of site.props.slice().sort((a, b) => order(a) - order(b))) this.drawItem(f, 1);
     ctx.restore();
 
+    drawStreetNames(ctx, site, this.toScreen, this.scale);
     this.drawLabels(project.buildings);
     this.drawSelection();
     this.drawPreview();
@@ -720,6 +788,10 @@ export class SiteView {
     const st = this.state();
     const sel = st.selection;
     if (!sel) return;
+    if (sel.kind === 'street') {
+      drawStreetSelection(ctx, st.project.site, sel.id, this.toScreen, C.accent);
+      return;
+    }
     ctx.save();
     ctx.strokeStyle = C.accent;
     ctx.lineWidth = 2;
@@ -790,7 +862,30 @@ export class SiteView {
       return;
     }
     if (!this.cursorOn) return;
-    if (tool.type === 'road') {
+    if (tool.type === 'street' || tool.type === 'roundabout') {
+      const t = streetTarget(this.cursor, Math.max(2, this.px(10)));
+      const at = this.toScreen(t.at);
+      ctx.save();
+      if (tool.type === 'street' && this.chain) {
+        const from = this.toScreen(this.chain.from.at);
+        ctx.strokeStyle = 'rgba(226,112,58,0.45)';
+        ctx.lineCap = 'round';
+        ctx.lineWidth = Math.max(4, 8 * this.scale);
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(at.x, at.y);
+        ctx.stroke();
+      }
+      const snapped = 'node' in t || 'edge' in t || ('portal' in t && t.portal);
+      ctx.beginPath();
+      ctx.arc(at.x, at.y, tool.type === 'roundabout' ? Math.max(8, 15 * this.scale) : snapped ? 8 : 5, 0, Math.PI * 2);
+      ctx.fillStyle = snapped ? 'rgba(226,112,58,0.35)' : 'rgba(255,255,255,0.6)';
+      ctx.fill();
+      ctx.strokeStyle = C.accent;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    } else if (tool.type === 'road') {
       const [i, j] = this.cell(this.cursor);
       const p = this.toScreen({ x: i * ROAD_CELL, y: j * ROAD_CELL });
       ctx.save();

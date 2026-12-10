@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { produce } from 'immer';
 import { newId, type Building, type Level, type Project } from '../model/types';
+import type { RoadKind } from '../model/roads/types';
 import { emptyProject } from '../model/defaults';
 import { sampleProject } from '../model/neighborhood';
 import { changedElsewhere, isStored, loadCurrentProject, loadProject, lostOwnSave, saveProject, watchOtherTabs } from '../io/storage';
@@ -18,6 +19,8 @@ export type Tool =
   | { type: 'furniture'; catalogId: string }
   | { type: 'paint'; target: 'floor' | 'wall' | 'exterior'; finish: string }
   | { type: 'road' }
+  | { type: 'street'; kind: RoadKind }
+  | { type: 'roundabout' }
   | { type: 'area'; finish: string }
   | { type: 'building'; template: string }
   | { type: 'balcony'; style: string }
@@ -31,7 +34,8 @@ export type Selection =
   | { kind: 'prop'; id: string }
   | { kind: 'building'; id: string }
   | { kind: 'area'; id: string }
-  | { kind: 'balcony'; id: string };
+  | { kind: 'balcony'; id: string }
+  | { kind: 'street'; id: string };
 
 export interface ViewOptions {
   wallsLow: boolean;
