@@ -74,7 +74,7 @@ const PATCH_H = 0.03;
 const LOT_H = 0.15;
 
 const left = (t: Vec2): Vec2 => ({ x: -t.y, y: t.x });
-const round3 = (v: number) => Math.round(v * 1000) / 1000;
+const round3 = (v: number) => Math.round(v * 1000) / 1000 + 0; // + 0: no -0 (it does not survive JSON)
 const quant = (v: number, step: number) => Math.round(v / step) * step;
 
 class Filler {
