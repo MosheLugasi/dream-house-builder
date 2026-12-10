@@ -40,8 +40,8 @@ export interface RenderPreset {
   indoorAmbient: boolean;
   /** nearest lit lamps that cast (soft) shadows at night */
   lampShadows: number;
-  /** blades of grass around the camera */
-  grass: boolean;
+  /** blades of grass around the camera: 0 none, 1 a lighter patch, 2 the full patch */
+  grass: 0 | 1 | 2;
   /** photo: resolution multiplier and jittered samples per pixel */
   photoScale: number;
   photoSamples: number;
@@ -62,7 +62,7 @@ export const PRESETS: Record<Quality, RenderPreset> = {
     windowLights: 0,
     indoorAmbient: false,
     lampShadows: 0,
-    grass: false,
+    grass: 0,
     photoScale: 1,
     photoSamples: 1,
   },
@@ -80,7 +80,7 @@ export const PRESETS: Record<Quality, RenderPreset> = {
     windowLights: 3,
     indoorAmbient: true,
     lampShadows: 0,
-    grass: false,
+    grass: 1,
     photoScale: 2,
     photoSamples: 4,
   },
@@ -98,7 +98,7 @@ export const PRESETS: Record<Quality, RenderPreset> = {
     windowLights: 6,
     indoorAmbient: true,
     lampShadows: 1,
-    grass: true,
+    grass: 2,
     photoScale: 2,
     photoSamples: 6,
   },

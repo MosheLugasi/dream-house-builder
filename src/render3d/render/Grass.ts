@@ -5,22 +5,24 @@ import { ROAD_CELL, toSite, type Project } from '../../model/types';
 import { windStrength, windTime } from '../effects';
 
 /**
- * Blades of grass around the camera (ultra quality). One instanced draw call: tufts sit on a
+ * Blades of grass around the camera (high: a lighter, smaller patch; ultra: the full one). One instanced draw call: tufts sit on a
  * world-locked grid that wraps around the camera (so the grass never swims), are thinned out with
  * distance, fade out at the edge of the patch and only grow where the ground is a lawn (a top-down mask
  * of the site: no grass on roads, paths, water or inside buildings). Wind uses the shared wind clock.
  * The blades are shaded with ground-like normals so that they blend into the lawn texture underneath.
  */
 
-const TILE = 40; // m: the patch wraps every TILE meters
-const RADIUS = 19; // m: grass is drawn up to here (fading out over the last few meters)
-const TUFTS = 22000;
-const BLADES = 9;
+/** density levels: 1 = high (≈ 280 k vertices), 2 = ultra (≈ 1 M vertices) */
+const LEVELS = {
+  1: { tile: 28, radius: 13, tufts: 10800, blades: 6 },
+  2: { tile: 40, radius: 19, tufts: 22000, blades: 9 },
+} as const;
+export type GrassLevel = 0 | 1 | 2;
 const SEGMENTS = 2;
 const MASK_RES = 0.25; // m per mask pixel
 const LAWNS = new Set(['grass', 'grass-dry']);
 
-function tuftGeometry(): THREE.BufferGeometry {
+function tuftGeometry(BLADES: number): THREE.BufferGeometry {
   const pos: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
@@ -83,26 +85,44 @@ export class Grass {
     uGrassBox: { value: new THREE.Vector4(0, 0, 0, 0) },
     uWindTime: windTime,
     uWindStrength: windStrength,
+    /** patch wrap size, radius (m) */
+    uGrassTile: { value: new THREE.Vector2(LEVELS[2].tile, LEVELS[2].radius) },
   };
+  private level: GrassLevel = 2;
 
-  constructor() {
-    const tuft = tuftGeometry();
+  private geometry(l: (typeof LEVELS)[1 | 2]): THREE.InstancedBufferGeometry {
+    const tuft = tuftGeometry(l.blades);
     const geo = new THREE.InstancedBufferGeometry();
     geo.index = tuft.index;
     geo.setAttribute('position', tuft.getAttribute('position'));
     geo.setAttribute('color', tuft.getAttribute('color'));
     geo.setAttribute('normal', tuft.getAttribute('normal'));
-    const data = new Float32Array(TUFTS * 4);
+    const data = new Float32Array(l.tufts * 4);
     let seed = 97;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
-    for (let i = 0; i < TUFTS; i++) {
-      data[i * 4] = rnd() * TILE;
-      data[i * 4 + 1] = rnd() * TILE;
+    for (let i = 0; i < l.tufts; i++) {
+      data[i * 4] = rnd() * l.tile;
+      data[i * 4 + 1] = rnd() * l.tile;
       data[i * 4 + 2] = rnd() * Math.PI * 2;
       data[i * 4 + 3] = rnd();
     }
     geo.setAttribute('aTuft', new THREE.InstancedBufferAttribute(data, 4));
-    geo.instanceCount = TUFTS;
+    geo.instanceCount = l.tufts;
+    return geo;
+  }
+
+  /** Density of the grass (quality preset); 0 = none. Rebuilds the tufts (no new shader). */
+  setLevel(level: GrassLevel): void {
+    if (level === this.level || level === 0) return;
+    this.level = level;
+    const l = LEVELS[level];
+    this.mesh.geometry.dispose();
+    this.mesh.geometry = this.geometry(l);
+    this.uniforms.uGrassTile.value.set(l.tile, l.radius);
+  }
+
+  constructor() {
+    const geo = this.geometry(LEVELS[2]);
     this.material = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.78, metalness: 0, side: THREE.DoubleSide });
     this.material.onBeforeCompile = (shader) => {
       applyShaderPatches(shader);
@@ -118,6 +138,7 @@ uniform sampler2D uGrassMask;
 uniform vec4 uGrassBox;
 uniform float uWindTime;
 uniform float uWindStrength;
+uniform vec2 uGrassTile;
 varying vec3 vGrassTint;`,
         )
         .replace(
@@ -127,14 +148,14 @@ varying vec3 vGrassTint;`,
         )
         .replace(
           '#include <begin_vertex>',
-          `vec2 grassRel = mod( aTuft.xy - uGrassCenter + ${(TILE / 2).toFixed(1)}, ${TILE.toFixed(1)} ) - ${(TILE / 2).toFixed(1)};
+          `vec2 grassRel = mod( aTuft.xy - uGrassCenter + uGrassTile.x * 0.5, uGrassTile.x ) - uGrassTile.x * 0.5;
 vec2 grassXZ = uGrassCenter + grassRel;
 float grassD = length( grassRel );
 // thinned out with distance: a tuft shrinks away near its threshold instead of popping (walking, the
 // thresholds sweep across the lawn and the hard step made the grass crawl)
 float grassKeep = smoothstep( aTuft.w, aTuft.w + 0.1, 1.0 / ( 1.0 + grassD * grassD * 0.012 ) );
 vec4 grassM = texture2D( uGrassMask, ( grassXZ - uGrassBox.xy ) * uGrassBox.zw );
-float grassS = grassKeep * grassM.r * uGrassFade * ( 1.0 - smoothstep( ${(RADIUS * 0.72).toFixed(1)}, ${RADIUS.toFixed(1)}, grassD ) );
+float grassS = grassKeep * grassM.r * uGrassFade * ( 1.0 - smoothstep( uGrassTile.y * 0.72, uGrassTile.y, grassD ) );
 float grassC = cos( aTuft.z );
 float grassSn = sin( aTuft.z );
 vec3 transformed = vec3( position.x * grassC - position.z * grassSn, position.y, position.x * grassSn + position.z * grassC );
