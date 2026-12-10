@@ -1,8 +1,9 @@
 # Asset credits and licences
 
 Every file under `public/assets/` was downloaded once, converted for the web and committed; nothing is fetched
-from the network at runtime. All files are **CC0 1.0** (public domain dedication) except the plant models,
-which are **CC BY 4.0** and need the attribution below wherever the game is published.
+from the network at runtime. All files are **CC0 1.0** (public domain dedication) except the oak and bush
+models (`plants/oak*.glb`, `plants/bush*.glb`), which are **CC BY 4.0** and need the attribution below wherever
+the game is published.
 
 Conversion tools (not shipped): glTF-Transform (meshopt, quantization, WebP), Pillow (resizing, WebP, colour
 grading), three.js `FBXLoader` / `GLTFExporter` (FBX → glTF), a small RGBE script (HDRI 2k → 1k).
@@ -35,6 +36,25 @@ materials), meshopt-compressed.
 (https://creativecommons.org/licenses/by/4.0/). Modified: one variant each, LOD0 + LOD1 only, converted from FBX
 to glTF, textures resized to 1024 px WebP, meshopt-compressed. Obtained through the npm package
 `com.mavrodiev.asset-library` 1.4.0 (its `Third Party Notices.md` lists the same source and licence).
+
+## Generated plants – `plants/` (CC0)
+
+Made for this game by an offline generator (space-colonisation branching, bark tubes, leaf cards on the twigs,
+three levels of detail; `-lo` copies have the two lighter levels and half-size textures). Only the photographs
+are third-party: leaf / twig / flower photos cut out of the Poly Haven atlases below, composed into twig cards
+(1024 px RGBA WebP, colour-graded), and bark photos (512 px WebP colour + normal map). Hedge and flower-bed
+plantings are generated the same way from the same leaf cards.
+
+| File | Leaves / flowers from | Bark from | Licence |
+|---|---|---|---|
+| `olive.glb` (עץ זית) | "Shrub 02" – https://polyhaven.com/a/shrub_02 (Rico Cilliers) | "Bark Willow 02" – https://polyhaven.com/a/bark_willow_02 (Charlotte Baglioni) | CC0 1.0 |
+| `lemon.glb` (עץ לימון) | "Island Tree 01" – https://polyhaven.com/a/island_tree_01 (Rob Tuytel, Rico Cilliers) | "Chinese Hackberry Bark" – https://polyhaven.com/a/chinese_hackberry_bark (Charlotte Baglioni) | CC0 1.0 |
+| `ficus.glb` (עץ פיקוס), `hedge.glb` (גדר חיה) | "Island Tree 03" – https://polyhaven.com/a/island_tree_03 (Rob Tuytel, Rico Cilliers) | "Chinese Hackberry Bark" (as above) | CC0 1.0 |
+| `pine.glb` (אורן ירושלים) | "Pine Tree 01" – https://polyhaven.com/a/pine_tree_01 (Rob Tuytel, Rico Cilliers) | "Pine Bark" – https://polyhaven.com/a/pine_bark (Dimitrios Savva) | CC0 1.0 |
+| `cypress.glb` (ברוש) | "Fir Tree 01" – https://polyhaven.com/a/fir_tree_01 (Rob Tuytel, Rico Cilliers) | "Japanese Cedar Bark" – https://polyhaven.com/a/japanese_cedar_bark (Charlotte Baglioni) | CC0 1.0 |
+| `flowers.glb` (ערוגת פרחים) | "Flower Gazania" – https://polyhaven.com/a/flower_gazania (James Ray Cock, Jenelle van Heerden); petals made neutral so the game can colour them | – | CC0 1.0 |
+
+`oak-lo.glb` and `bush-lo.glb` are the CC BY models above with their textures halved (512 px).
 
 ## Texture sets – `textures/` (CC0)
 

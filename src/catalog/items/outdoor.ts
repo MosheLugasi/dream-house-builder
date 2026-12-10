@@ -352,15 +352,65 @@ const tree: FurnitureDef = {
   draw2d: (ctx, c) => drawTree(ctx, c, 1.75, 0.17, 3),
 };
 
+/**
+ * Generated trees (space-colonisation skeleton, Poly Haven bark and leaf photos on twig cards; the
+ * generator and the sources are listed in public/assets/CREDITS.md). Trunk at the origin, three LODs.
+ */
+const GEN = { anchorBase: true, wind: 0.6 } as const;
+const LEMON: PlantSpec = { ...GEN, file: 'lemon', leaves: '#4f7f3f', trunk: '#6d5544', tints: { fruit: ['fruit', '#edc531'] }, overhang: 1.2 };
+const CYPRESS: PlantSpec = { ...GEN, file: 'cypress', leaves: '#3f6a3c', trunk: '#5f4a3b', overhang: 1.35, wind: 0.35 };
+const PINE: PlantSpec = { ...GEN, file: 'pine', leaves: '#5d6a3a', trunk: '#6a5a4a', overhang: 1.45 };
+const FICUS: PlantSpec = { ...GEN, file: 'ficus', leaves: '#405a28', trunk: '#7a7266', overhang: 1.2 };
+
 const fruitTree: FurnitureDef = {
   id: 'tree-fruit',
   name: 'עץ לימון',
   category: 'outdoor',
   size: { w: 2.0, d: 2.0, h: 2.95 },
   colors: [slot('leaves', 'עלווה', '#4f7f3f'), slot('fruit', 'פרי', '#edc531'), slot('trunk', 'גזע', '#6d5544')],
-  build: ({ colors }) => buildTree(colors, TREE_FRUIT),
+  noBake: true,
+  build: ({ colors }) => modelPlant('tree-fruit', colors, LEMON, fruitTree.size, () => buildTree(colors, TREE_FRUIT)),
   draw2d: (ctx, c) => drawTree(ctx, c, 1.0, 0.085, 8, 9),
 };
+
+function cypressFallback(c: Colors): THREE.Object3D {
+  const k = new Kit();
+  k.cyl(0.09, 0.5, M.bark(c.trunk), 0, 0, 0, 0.07, 8);
+  const R = 0.52;
+  const y0 = 0.32;
+  const H = 5.5 - y0 - 0.06;
+  const radius = (t: number) => R * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.42)), 0.8) * (1 - t * 0.1);
+  const profile: Array<[number, number]> = [];
+  const N = 30;
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    profile.push([Math.max(0.001, radius(t)), y0 + t * H]);
+  }
+  // big lumps of foliage with smaller tufts on them, and a few upright sprays: a broken, tufted
+  // outline like a real Mediterranean cypress instead of a smooth cone
+  const g = organicGeo(organicGeo(latheGeo(profile, 20), 0.07, 2.2, 5), 0.028, 7.5, 9);
+  const crown = [k.geo(g, M.foliage(c.leaves))];
+  const r = rng(11);
+  const tuft = M.foliage(darken(c.leaves, 0.04));
+  for (let i = 0; i < 7; i++) {
+    const t = 0.15 + r() * 0.6;
+    const a = r() * Math.PI * 2;
+    const rr = radius(t) * 0.86;
+    const sz = 0.08 + r() * 0.05 * (1 - t);
+    const tg = organicGeo(new THREE.IcosahedronGeometry(sz, 1).scale(1, 2.2, 1), sz * 0.18, 9, i + 1);
+    crown.push(k.geo(tg, tuft, Math.cos(a) * rr, y0 + t * H, Math.sin(a) * rr));
+  }
+  // the lumps reach past the profile: shrink the crown back into the declared size
+  const box = new THREE.Box3();
+  for (const m of crown) box.expandByObject(m);
+  const fx = Math.min(1, (cypress.size.w / 2 - 0.005) / Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z));
+  const fy = Math.min(1, (cypress.size.h - 0.005) / box.max.y);
+  for (const m of crown) {
+    m.geometry.scale(fx, fy, fx);
+    m.position.multiply(new THREE.Vector3(fx, fy, fx));
+  }
+  return k.g;
+}
 
 const cypress: FurnitureDef = {
   id: 'tree-cypress',
@@ -368,50 +418,39 @@ const cypress: FurnitureDef = {
   category: 'outdoor',
   size: { w: 1.06, d: 1.06, h: 5.46 },
   colors: [slot('leaves', 'עלווה', '#3f6a3c'), slot('trunk', 'גזע', '#5f4a3b')],
-  build: ({ colors: c }) => {
-    const k = new Kit();
-    k.cyl(0.09, 0.5, M.bark(c.trunk), 0, 0, 0, 0.07, 8);
-    const R = 0.52;
-    const y0 = 0.32;
-    const H = 5.5 - y0 - 0.06;
-    const radius = (t: number) => R * Math.pow(Math.sin(Math.PI * Math.pow(t, 0.42)), 0.8) * (1 - t * 0.1);
-    const profile: Array<[number, number]> = [];
-    const N = 30;
-    for (let i = 0; i <= N; i++) {
-      const t = i / N;
-      profile.push([Math.max(0.001, radius(t)), y0 + t * H]);
-    }
-    // big lumps of foliage with smaller tufts on them, and a few upright sprays: a broken, tufted
-    // outline like a real Mediterranean cypress instead of a smooth cone
-    const g = organicGeo(organicGeo(latheGeo(profile, 20), 0.07, 2.2, 5), 0.028, 7.5, 9);
-    const crown = [k.geo(g, M.foliage(c.leaves))];
-    const r = rng(11);
-    const tuft = M.foliage(darken(c.leaves, 0.04));
-    for (let i = 0; i < 7; i++) {
-      const t = 0.15 + r() * 0.6;
-      const a = r() * Math.PI * 2;
-      const rr = radius(t) * 0.86;
-      const sz = 0.08 + r() * 0.05 * (1 - t);
-      const tg = organicGeo(new THREE.IcosahedronGeometry(sz, 1).scale(1, 2.2, 1), sz * 0.18, 9, i + 1);
-      crown.push(k.geo(tg, tuft, Math.cos(a) * rr, y0 + t * H, Math.sin(a) * rr));
-    }
-    // the lumps reach past the profile: shrink the crown back into the declared size
-    const box = new THREE.Box3();
-    for (const m of crown) box.expandByObject(m);
-    const fx = Math.min(1, (cypress.size.w / 2 - 0.005) / Math.max(-box.min.x, box.max.x, -box.min.z, box.max.z));
-    const fy = Math.min(1, (cypress.size.h - 0.005) / box.max.y);
-    for (const m of crown) {
-      m.geometry.scale(fx, fy, fx);
-      m.position.multiply(new THREE.Vector3(fx, fy, fx));
-    }
-    return k.g;
-  },
+  noBake: true,
+  build: ({ colors: c }) => modelPlant('tree-cypress', c, CYPRESS, cypress.size, () => cypressFallback(c)),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
       D.foliage(ctx, 0, 0, 0.52, tint(c.leaves, 0.4) + 'e0', 8, 5);
       D.circle(ctx, 0, 0, 0.3, null, tint(c.leaves, 0.05), LINE_THIN);
       D.circle(ctx, 0, 0, 0.09, tint(c.trunk, 0.2), undefined, LINE_THIN);
     }),
+};
+
+const TREE_PINE: TreeOpts = { seed: 12, trunkH: 4.3, trunkR: 0.19, canopyY: 6.0, canopyR: 2.1, squash: 0.5, fit: 2.25, fitH: 7.6 };
+const TREE_FICUS: TreeOpts = { seed: 14, trunkH: 2.3, trunkR: 0.22, canopyY: 3.9, canopyR: 2.15, squash: 0.78, fit: 2.25, fitH: 5.8 };
+
+const pine: FurnitureDef = {
+  id: 'tree-pine',
+  name: 'אורן ירושלים',
+  category: 'outdoor',
+  size: { w: 4.6, d: 4.6, h: 7.6 },
+  colors: [slot('leaves', 'מחטים', '#5d6a3a'), slot('trunk', 'גזע', '#6a5a4a')],
+  noBake: true,
+  build: ({ colors }) => modelPlant('tree-pine', colors, PINE, pine.size, () => buildTree(colors, TREE_PINE)),
+  draw2d: (ctx, c) => drawTree(ctx, c, 2.25, 0.19, 12),
+};
+
+const ficus: FurnitureDef = {
+  id: 'tree-ficus',
+  name: 'עץ פיקוס',
+  category: 'outdoor',
+  size: { w: 4.6, d: 4.6, h: 5.8 },
+  colors: [slot('leaves', 'עלווה', '#405a28'), slot('trunk', 'גזע', '#7a7266')],
+  noBake: true,
+  build: ({ colors }) => modelPlant('tree-ficus', colors, FICUS, ficus.size, () => buildTree(colors, TREE_FICUS)),
+  draw2d: (ctx, c) => drawTree(ctx, c, 2.25, 0.22, 14),
 };
 
 /** photographic bush clump: three copies of one game-ready bush (see public/assets/CREDITS.md) */
@@ -463,6 +502,20 @@ const bush: FurnitureDef = {
 };
 
 const HEDGE = { w: 1.6, d: 0.6, h: 1.1 };
+/** generated clipped hedge: twig cards over a dark core (see `GEN`) */
+const HEDGE_MODEL: PlantSpec = { file: 'hedge', leaves: '#4c7a40', tints: { core: ['leaves', '#4c7a40'] }, wind: 0.2, lodDistance: 22 };
+
+function hedgeFallback(c: Colors): THREE.Object3D {
+  const k = new Kit();
+  const { w, d, h } = HEDGE;
+  const m = 0.012;
+  const bh = h - 0.06;
+  const base = roundedBoxGeo(w - 2 * m, bh, d - 2 * m, 0.12, 4);
+  const g = organicGeo(base, 0.028, 4.2, 7);
+  k.geo(g, M.foliage(c.leaves), 0, bh / 2 + 0.035, 0);
+  k.box(w - 0.3, 0.06, d - 0.3, M.soil(), 0, 0, 0);
+  return k.g;
+}
 
 const hedge: FurnitureDef = {
   id: 'hedge',
@@ -470,17 +523,8 @@ const hedge: FurnitureDef = {
   category: 'outdoor',
   size: HEDGE,
   colors: [slot('leaves', 'עלווה', '#4c7a40')],
-  build: ({ colors: c }) => {
-    const k = new Kit();
-    const { w, d, h } = HEDGE;
-    const m = 0.012;
-    const bh = h - 0.06;
-    const base = roundedBoxGeo(w - 2 * m, bh, d - 2 * m, 0.12, 4);
-    const g = organicGeo(base, 0.028, 4.2, 7);
-    k.geo(g, M.foliage(c.leaves), 0, bh / 2 + 0.035, 0);
-    k.box(w - 0.3, 0.06, d - 0.3, M.soil(), 0, 0, 0);
-    return k.g;
-  },
+  noBake: true,
+  build: ({ colors: c }) => modelPlant('hedge', c, HEDGE_MODEL, HEDGE, () => hedgeFallback(c)),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
       const { w, d } = HEDGE;
@@ -517,12 +561,44 @@ function flowerSpots(): Array<{ x: number; z: number; h: number; k: number }> {
   return out;
 }
 
+/** generated gazania planting (leaf rosettes + flower heads whose petals take the flower colour) */
+const BED_PLANTS: PlantSpec = { file: 'flowers', leaves: '#5a7238', tints: { flowers: ['flowers', '#ffffff'] }, wind: 0.5, lodDistance: 16 };
+const BED_SOIL_Y = 0.17;
+
+/** the procedural planting: until the model has loaded, and in Node */
+function bedPlantsFallback(c: Colors): THREE.Object3D {
+  const k = new Kit();
+  const { w, d } = BED;
+  const soilY = 0;
+  // leafy tufts
+  const greens = [M.foliage('#5b8a48'), M.foliage('#6f9c55'), M.foliage('#4c7a40')];
+  const r = rng(5);
+  for (let i = 0; i < 9; i++) {
+    const x = -w / 2 + 0.16 + (i / 8) * (w - 0.32) + (r() - 0.5) * 0.08;
+    const z = (r() - 0.5) * (d - 0.3);
+    const rad = 0.09 + r() * 0.04;
+    const m = k.geo(blobGeo(rad, 1, 50 + i, 0.25, 3), greens[i % 3], x, soilY + rad * 0.5, z);
+    m.scale.y = 0.75;
+  }
+  // flowers: stem + blossom
+  const petals = [M.matte(c.flowers), M.matte(lighten(c.flowers, 0.35)), M.matte(mix(c.flowers, '#f2c14e', 0.75))];
+  const centre = M.matte('#f2c14e');
+  const stem = M.foliage('#5f8f4d');
+  for (const f of flowerSpots()) {
+    k.rod([f.x, soilY, f.z], [f.x + 0.01, soilY + f.h, f.z + 0.01], 0.005, stem, 0.004, 4);
+    k.sphere(0.036, petals[f.k], f.x + 0.01, soilY + f.h + 0.012, f.z + 0.01, 1, 0.55, 1, 7);
+    k.sphere(0.014, centre, f.x + 0.01, soilY + f.h + 0.03, f.z + 0.01, 1, 0.7, 1, 5);
+  }
+  return k.g;
+}
+
 const flowerBed: FurnitureDef = {
   id: 'flower-bed',
   name: 'ערוגת פרחים',
   category: 'outdoor',
   size: BED,
   colors: [slot('flowers', 'פרחים', '#d9728a'), slot('border', 'מסגרת', PAL.teak)],
+  noBake: true,
   build: ({ colors: c }) => {
     const k = new Kit();
     const { w, d } = BED;
@@ -534,26 +610,10 @@ const flowerBed: FurnitureDef = {
     }
     const soil = organicGeo(roundedBoxGeo(w - 0.07, 0.1, d - 0.07, 0.03, 1), 0.01, 9, 2);
     k.geo(soil, M.soil(), 0, 0.12, 0);
-    const soilY = 0.17;
-    // leafy tufts
-    const greens = [M.foliage('#5b8a48'), M.foliage('#6f9c55'), M.foliage('#4c7a40')];
-    const r = rng(5);
-    for (let i = 0; i < 9; i++) {
-      const x = -w / 2 + 0.16 + (i / 8) * (w - 0.32) + (r() - 0.5) * 0.08;
-      const z = (r() - 0.5) * (d - 0.3);
-      const rad = 0.09 + r() * 0.04;
-      const m = k.geo(blobGeo(rad, 1, 50 + i, 0.25, 3), greens[i % 3], x, soilY + rad * 0.5, z);
-      m.scale.y = 0.75;
-    }
-    // flowers: stem + blossom
-    const petals = [M.matte(c.flowers), M.matte(lighten(c.flowers, 0.35)), M.matte(mix(c.flowers, '#f2c14e', 0.75))];
-    const centre = M.matte('#f2c14e');
-    const stem = M.foliage('#5f8f4d');
-    for (const f of flowerSpots()) {
-      k.rod([f.x, soilY, f.z], [f.x + 0.01, soilY + f.h, f.z + 0.01], 0.005, stem, 0.004, 4);
-      k.sphere(0.036, petals[f.k], f.x + 0.01, soilY + f.h + 0.012, f.z + 0.01, 1, 0.55, 1, 7);
-      k.sphere(0.014, centre, f.x + 0.01, soilY + f.h + 0.03, f.z + 0.01, 1, 0.7, 1, 5);
-    }
+    // the planting: the photographic model when loaded (same pattern as the trees)
+    const plants = modelPlant('flower-bed', c, BED_PLANTS, { w: w - 0.1, d: d - 0.1, h: BED.h - BED_SOIL_Y }, () => bedPlantsFallback(c));
+    plants.position.y = BED_SOIL_Y;
+    k.g.add(plants);
     return k.g;
   },
   draw2d: (ctx, c) =>
@@ -930,6 +990,8 @@ export const OUTDOOR: FurnitureDef[] = [
   tree,
   fruitTree,
   cypress,
+  pine,
+  ficus,
   bush,
   hedge,
   flowerBed,
@@ -939,4 +1001,4 @@ export const OUTDOOR: FurnitureDef[] = [
   gardenLamp,
 ];
 
-preloadPlants(['oak', 'bush']);
+preloadPlants(['oak', 'bush', 'cypress', 'lemon', 'hedge', 'flowers']);
