@@ -318,7 +318,7 @@ export const carJeep: FurnitureDef = {
 /* ================================================================== convertible sports car */
 
 const SPORTS_WHEEL: WheelSpec = { r: 0.33, w: 0.25, rimR: 0.235, style: 'alloy10' };
-const SPORTS = { zf: 1.36, zr: -1.24, x: 0.79, seat: 0.36, floor: 0.2, hipX: 0.38, hipZ: -0.08, wheel: [0.55, 0.17, 0.25, 0.46, 0.4] as [number, number, number, number, number] };
+const SPORTS = { zf: 1.36, zr: -1.24, x: 0.79, seat: 0.47, floor: 0.2, hipX: 0.38, hipZ: -0.08, wheel: [0.55, 0.17, 0.25, 0.46, 0.4] as [number, number, number, number, number] };
 
 function sportsStatic(c: Colors): THREE.Object3D {
   const k = new Kit();
@@ -334,7 +334,7 @@ function sportsStatic(c: Colors): THREE.Object3D {
   const seat = M.leather(c.seats);
   for (const s of [-1, 1]) {
     carSeat(k, s * SPORTS.hipX, SPORTS.hipZ, SPORTS.seat, seat, 0.48, SPORTS.floor, false);
-    k.sphere(0.5, paint, s * SPORTS.hipX, 0.86, -0.62, 0.36, 0.2, 0.6, 16);
+    k.sphere(0.5, paint, s * SPORTS.hipX, 0.86, -0.62, 0.36, 0.13, 0.6, 16);
     k.tube(
       [
         [s * SPORTS.hipX - 0.16, 0.86, -0.42],
