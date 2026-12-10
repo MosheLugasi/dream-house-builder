@@ -90,6 +90,9 @@ async function renderOne(id: string): Promise<string | null> {
   } catch {
     return null;
   }
+  // a model that is still downloading (vehicles: `userData.ready`) – show it, not its stand-in
+  const ready = obj.userData.ready as Promise<unknown> | undefined;
+  if (ready) await Promise.race([ready, new Promise((r) => setTimeout(r, 8000))]);
   c.slot.clear();
   c.slot.add(obj);
   const box = new THREE.Box3().setFromObject(obj);

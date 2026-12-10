@@ -341,6 +341,12 @@ class LampDriver {
   }
 }
 
+/** `root.userData.lampDrivers` entries (tests, tools) */
+export interface LampHandle {
+  lamps: VehicleLamps;
+  update(now: number, night: number): void;
+}
+
 /**
  * Animate `lamps` in an onBeforeRender hook on `target` (a mesh that is drawn whenever the vehicle is):
  * from `root.userData.vehicleLights.set(...)` when the driving code calls it, otherwise from the wheel
@@ -356,15 +362,15 @@ export function driveLamps(root: THREE.Object3D, target: THREE.Object3D, lamps: 
     root.userData.beacons = rt;
   }
   target.onBeforeRender = d.hook;
-  // for tests / tools: advance the lamps without a renderer
-  ((root.userData.lampDrivers ??= []) as Array<(now: number, night: number) => void>).push((now, night) => d.update(now, night));
+  // for tests / tools: the lamp sets, advanced without a renderer by `update(now s, night 0..1)`
+  ((root.userData.lampDrivers ??= []) as LampHandle[]).push({ lamps, update: (now, night) => d.update(now, night) });
   return d.hook;
 }
 
 /* ------------------------------------------------------------------ part tags */
 
-const LAMP_FRONT = /headUnit/;
-const LAMP_REAR = /tailUnit|reverseUnit/;
+const LAMP_FRONT = /headUnit|^vehicle\|lamp$/;
+const LAMP_REAR = /tailUnit|reverseUnit|^vehicle\|tail$/;
 const GLASS = /glass|visor|screen/i;
 const CABIN = /cabin|fabric|leather|seat|velvet|knit|linen|cloth/i;
 const PAINT = /paint|enamel|lacquer/i;
@@ -551,7 +557,9 @@ const fallbackScale = new Map<string, THREE.Vector3>();
 function ownLamps(body: THREE.Object3D, lamps: VehicleLamps): THREE.Mesh | null {
   const swap = new Map<THREE.Material, THREE.Material>([
     [VM.headUnit(), lamps.head],
+    [VM.lamp(), lamps.head],
     [VM.tailUnit(), lamps.tail],
+    [VM.tail(), lamps.tail],
     [VM.reverseUnit(), lamps.reverse],
   ]);
   let paint: THREE.Mesh | null = null;
