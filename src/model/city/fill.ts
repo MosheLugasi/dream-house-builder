@@ -98,14 +98,14 @@ function innerRect(poly: Vec[], margin: number): [number, number, number, number
 }
 
 const KIT: Record<CityZone['kind'], { finish: string | null; trees: string[]; per: number; extras: string[]; cap: number }> = {
-  downtown: { finish: 'pavers', trees: ['palm-tree', 'olive-tree'], per: 520, extras: ['street-bench', 'planter', 'kiosk', 'trash-bin', 'bike-rack', 'fountain'], cap: 26 },
-  commercial: { finish: 'pavers', trees: ['palm-tree', 'tree'], per: 600, extras: ['street-bench', 'planter', 'kiosk', 'trash-bin', 'bike-rack'], cap: 22 },
-  apartments: { finish: null, trees: ['tree', 'olive-tree', 'tree-cypress'], per: 420, extras: ['street-bench', 'play-slide', 'play-swing-double', 'sandbox', 'flower-bed'], cap: 24 },
-  residential: { finish: null, trees: ['tree', 'olive-tree', 'tree-fruit', 'tree-cypress'], per: 380, extras: ['street-bench', 'flower-bed', 'hedge', 'swing-set'], cap: 24 },
-  industrial: { finish: 'concrete-smooth', trees: ['tree-cypress'], per: 1400, extras: ['farm-crates', 'recycling-bins', 'trash-bin', 'bollard'], cap: 14 },
-  civic: { finish: 'pavers', trees: ['olive-tree', 'palm-tree'], per: 520, extras: ['flagpole', 'street-bench', 'fountain', 'planter'], cap: 18 },
-  park: { finish: null, trees: ['tree', 'olive-tree', 'tree-cypress', 'palm-tree', 'tree-fruit'], per: 330, extras: ['street-bench', 'picnic-table', 'garden-lamp', 'drinking-fountain', 'play-climbing-frame'], cap: 48 },
-  parking: { finish: 'asphalt', trees: ['tree'], per: 2000, extras: ['parking-sign', 'bollard'], cap: 8 },
+  downtown: { finish: 'pavers', trees: ['palm-tree', 'tree-cypress', 'bush'], per: 1400, extras: ['street-bench', 'planter', 'kiosk', 'trash-bin', 'bike-rack', 'fountain'], cap: 10 },
+  commercial: { finish: 'pavers', trees: ['tree-cypress', 'bush', 'tree'], per: 1500, extras: ['street-bench', 'planter', 'kiosk', 'trash-bin', 'bike-rack'], cap: 9 },
+  apartments: { finish: null, trees: ['tree', 'tree-cypress', 'bush'], per: 1100, extras: ['street-bench', 'play-slide', 'play-swing-double', 'sandbox', 'flower-bed'], cap: 10 },
+  residential: { finish: null, trees: ['olive-tree', 'tree-cypress', 'bush', 'tree-fruit'], per: 1000, extras: ['street-bench', 'flower-bed', 'hedge', 'swing-set'], cap: 10 },
+  industrial: { finish: 'concrete-smooth', trees: ['tree-cypress'], per: 3000, extras: ['farm-crates', 'recycling-bins', 'trash-bin', 'bollard'], cap: 5 },
+  civic: { finish: 'pavers', trees: ['olive-tree', 'tree-cypress'], per: 1400, extras: ['flagpole', 'street-bench', 'fountain', 'planter'], cap: 8 },
+  park: { finish: null, trees: ['tree', 'olive-tree', 'tree-cypress', 'bush', 'tree-fruit'], per: 800, extras: ['street-bench', 'picnic-table', 'garden-lamp', 'drinking-fountain', 'play-climbing-frame'], cap: 20 },
+  parking: { finish: 'asphalt', trees: ['tree-cypress'], per: 3000, extras: ['parking-sign', 'bollard'], cap: 4 },
 };
 
 /** Deterministic (same zone -> same content). Pure: no DOM, no store. Content must not cross the polygon. */

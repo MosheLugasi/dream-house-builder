@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { canvasMat, crr, galv, type C2D } from '../../catalog/items/_street_shared';
+import { darken, lighten, M } from '../../catalog/kit';
 import type { Site } from '../../model/types';
 import { roadFurniture, type RoadFurniture, type SignKind, type SignPlace } from '../../model/roads/furniture';
 import { roadQuery, type RoadQuery } from '../../model/roads/query';
@@ -48,6 +49,84 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   for (const g of parts) g.dispose();
   return out;
 }
+
+/**
+ * A light date palm for the long rows along the avenues (~300 triangles instead of the catalog palm's
+ * ~3800): a tapered trunk and a crown of folded fronds in three tones, with the catalog's frond and bark
+ * materials (the wind sways it the same way). Returns [trunk, frond tone 0, 1, 2] geometries.
+ */
+function roadPalmGeoms(): THREE.BufferGeometry[] {
+  const H = 5.6;
+  const prof: Array<[number, number]> = [
+    [0.34, 0],
+    [0.24, 0.35],
+    [0.2, 1.6],
+    [0.18, H - 0.4],
+    [0.25, H],
+    [0.08, H + 0.35],
+  ];
+  const trunk = new THREE.LatheGeometry(
+    prof.map(([r, y]) => new THREE.Vector2(r, y)),
+    7,
+  );
+  const tones: { pos: number[]; uv: number[] }[] = [0, 1, 2].map(() => ({ pos: [], uv: [] }));
+  const N = 12;
+  const SEG = 5;
+  for (let i = 0; i < N; i++) {
+    const t = i / (N - 1);
+    const az = i * 2.39996;
+    const elev = 1.0 - t * 1.35;
+    const len = 2.2 + t * 0.7;
+    const bend = 0.8 + t * 0.6;
+    const hw = 0.55 + t * 0.1;
+    const lat = { x: -Math.sin(az), z: Math.cos(az) };
+    const ring: number[][][] = [];
+    let rad = 0.12;
+    let y = H + 0.05;
+    for (let j = 0; j <= SEG; j++) {
+      const s = j / SEG;
+      if (j > 0) {
+        const phi = elev - bend * (s - 0.5 / SEG) * (s - 0.5 / SEG) * 1.6;
+        rad += (Math.cos(phi) * len) / SEG;
+        y += (Math.sin(phi) * len) / SEG;
+      }
+      const cx = Math.cos(az) * rad;
+      const cz = Math.sin(az) * rad;
+      const w = hw * (j === 0 ? 0.5 : 1 - 0.35 * s);
+      const rise = w * 0.4;
+      ring.push([
+        [cx - lat.x * w, y + rise, cz - lat.z * w],
+        [cx, y, cz],
+        [cx + lat.x * w, y + rise, cz + lat.z * w],
+      ]);
+    }
+    const out = tones[i % 3];
+    for (let j = 0; j < SEG; j++) {
+      const v0 = j / SEG;
+      const v1 = (j + 1) / SEG;
+      for (let h = 0; h < 2; h++) {
+        const a = ring[j][h];
+        const b = ring[j][h + 1];
+        const c = ring[j + 1][h + 1];
+        const d = ring[j + 1][h];
+        const u0 = h * 0.5;
+        const u1 = u0 + 0.5;
+        out.pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+        out.uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+      }
+    }
+  }
+  const leaves = tones.map((arr) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(arr.pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(arr.uv, 2));
+    g.computeVertexNormals();
+    return g;
+  });
+  return [trunk, ...leaves];
+}
+
+let palmGeoms: THREE.BufferGeometry[] | null = null;
 
 let geoms: ReturnType<typeof makeGeoms> | null = null;
 function makeGeoms() {
@@ -437,7 +516,7 @@ export class RoadView {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(glow, 3));
       const mat = new THREE.PointsMaterial({
-        size: 1.25,
+        size: 1.6,
         map: tex,
         color: new THREE.Color(LAMP_COLOR).multiplyScalar(2.4),
         transparent: true,
@@ -447,8 +526,8 @@ export class RoadView {
       });
       this.owned.push(mat);
       this.ownGeoms.push(geo);
+      // (always in the scene, so its shader is compiled with the rest; by day it adds black)
       this.glow = new THREE.Points(geo, mat);
-      this.glow.visible = false;
       this.glow.frustumCulled = false;
       this.group.add(this.glow);
     }
@@ -507,9 +586,20 @@ export class RoadView {
     for (const g of gantries) this.gantry(g);
 
     // ---- trees (catalog items, drawn through the static batches)
-    // (one build per kind of tree, the rest are clones sharing its geometry and materials)
+    // palms (most of the trees: the avenue medians): light instanced palms in the catalog palm's colours
+    const palms = f.trees.filter((t) => t.catalogId === 'palm-tree');
+    if (palms.length) {
+      palmGeoms ??= roadPalmGeoms();
+      const leaves = '#55803a';
+      const mats = [M.bark('#8a7257'), M.frond(leaves), M.frond(darken(leaves, 0.16)), M.frond(lighten(leaves, 0.1))];
+      const list = palms.map((t) => _m.compose(_p.set(t.x, t.z, t.y), _q.setFromAxisAngle(_up, -t.rotation), _s.set(1, 1, 1)).clone());
+      palmGeoms.forEach((g, i) => add(instanced(g, mats[i], list)));
+      for (const t of palms) this.boxes.push({ x: t.x, y: t.y, hw: 0.24, hd: 0.24, rotation: 0, y0: t.z, y1: t.z + 3 });
+    }
+    // the others are catalog trees (one build per kind, the rest are clones sharing its geometry and materials)
     const protos = new Map<string, THREE.Object3D | null>();
     f.trees.forEach((t, i) => {
+      if (t.catalogId === 'palm-tree') return;
       if (!protos.has(t.catalogId)) protos.set(t.catalogId, makeItemHolder({ catalogId: t.catalogId }, { levelHeight: 2.7, rise: 3, lights: false })?.userData.body ?? null);
       const proto = protos.get(t.catalogId);
       if (!proto) return;
@@ -602,7 +692,7 @@ export class RoadView {
     const lit = night > 0.45;
     if (lit !== this.night > 0.45 || this.night < 0) {
       lampLens.emissiveIntensity = lit ? 2.4 : 0;
-      if (this.glow) this.glow.visible = lit;
+      if (this.glow) (this.glow.material as THREE.PointsMaterial).color.set(LAMP_COLOR).multiplyScalar(lit ? 2.4 : 0);
     }
     this.night = night;
   }
