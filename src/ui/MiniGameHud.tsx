@@ -259,12 +259,12 @@ export function MiniGameHud() {
         ))}
       </div>
       {banner && (
-        <div key={banner.id} className="mg-banner">
+        <div key={`b${banner.id}`} className="mg-banner">
           {banner.text}
         </div>
       )}
       {countdown && (
-        <div key={countdown} className="mg-countdown">
+        <div key={`c${countdown}`} className="mg-countdown">
           {countdown}
         </div>
       )}
