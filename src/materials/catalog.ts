@@ -65,7 +65,7 @@ const PHOTOS: Record<string, PhotoSet> = {
   'marble-white': { set: 'marble', tile: [1.6, 1.6], color: '#fbfaf8', roughness: 0.5 },
   'porcelain-grey': { set: 'floor-tiles-large', tile: [1.8, 1.8] },
   'terracotta-tiles': { set: 'floor-tiles-terracotta', tile: [1.5, 1.5] },
-  'oak-planks': { set: 'wood-planks', tile: [2.4, 2.4], roughness: 1.1, normalScale: 0.8 },
+  'oak-planks': { set: 'wood-planks', tile: [2.4, 2.4], color: '#f5e0c6', roughness: 1.1, normalScale: 0.8 },
   'walnut-planks': { set: 'wood-planks', tile: [2.4, 2.4], color: '#8e7a6e', roughness: 1.05, normalScale: 0.8 },
   'carpet-beige': { set: 'carpet', tile: [1.2, 1.2], color: '#fdeacb' },
   'carpet-grey': { set: 'carpet', tile: [1.2, 1.2], color: '#b9bbbf' },

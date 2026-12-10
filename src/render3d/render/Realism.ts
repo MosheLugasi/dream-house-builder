@@ -61,7 +61,7 @@ export class Realism {
     /** brightness of the view out of a window, × daylight × environment intensity */
     windowRadiance: 10,
     /** exposure multiplier inside by day (the eye adapts to the darker room) */
-    indoorExposure: 2.45,
+    indoorExposure: 2.3,
     /** … and by night (a lamp-lit room) */
     indoorExposureNight: 2.3,
     /** the ceilings' fake bounce light in walk mode by day / by night (1 = as in the editor) */
@@ -69,7 +69,7 @@ export class Realism {
     ceilingNight: 0.8,
     contrast: 0.3,
     /** … plus this much inside by day (the room's light falls off: deeper shadows) */
-    indoorContrast: 0.06,
+    indoorContrast: 0.12,
     saturation: 1.05,
     vignette: 0.15,
   };

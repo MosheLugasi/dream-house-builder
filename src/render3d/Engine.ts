@@ -1108,6 +1108,7 @@ export class Engine {
       const def = getFurniture(f.catalogId);
       if (def?.vehicle && entry) world.vehicles.push({ id: f.id, def, holder: entry.holder });
     }
+    world.boxes.push(...this.plots.boxes);
     this.stars.build(project, world.groundAt);
     this.traffic.setRoads(project.site.roads, world.groundAt, randomLook);
     world.boxes.push(...this.traffic.boxes);

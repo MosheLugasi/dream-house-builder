@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { describe, expect, it, vi } from 'vitest';
+
+// (the finish library paints its textures on canvases: Node has none)
+vi.mock('../src/materials/finishes', () => ({ finishes: { material: () => new THREE.MeshStandardMaterial() } }));
 import { sampleProject } from '../src/model/neighborhood';
 import { ROAD_CELL } from '../src/model/types';
-import { plotEdgeItems } from '../src/render3d/plotEdges';
+import { PlotEdges, plotEdgeItems } from '../src/render3d/plotEdges';
 
 describe('garden walls along the sidewalks', () => {
   const p = sampleProject();
@@ -26,5 +30,27 @@ describe('garden walls along the sidewalks', () => {
       const id = i.id.split(':')[1];
       expect(p.buildings.find((b) => b.id === id)?.kind ?? 'house').toBe('house');
     }
+  });
+
+  it('leaves no stubs of wall', () => {
+    for (const i of items) expect(i.size!.w).toBeGreaterThan(1.19);
+  });
+
+  it('draws the stone walls as a few plain boxes and makes every piece solid in walk mode', () => {
+    const edges = new PlotEdges();
+    expect(edges.update(p.site, p.buildings)).toBe(true);
+    expect(edges.update(p.site, p.buildings)).toBe(false);
+    expect(edges.boxes.length).toBe(items.length);
+    const stone = items.filter((i) => i.catalogId === 'stone-wall').length;
+    let tris = 0;
+    edges.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && /stone|__trim/.test(m.name)) tris += m.geometry.index!.count / 3;
+    });
+    // two boxes a piece (the catalog wall has thousands of triangles)
+    expect(tris).toBeGreaterThan(0);
+    expect(tris).toBeLessThanOrEqual(stone * 24);
+    edges.dispose();
+    expect(edges.boxes.length).toBe(0);
   });
 });
