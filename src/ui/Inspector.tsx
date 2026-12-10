@@ -342,7 +342,7 @@ export function Inspector() {
         <div className="finish-row">
           <span>{lvl.name}</span>
           <strong>
-            {graph.rooms.length} חדרים · {totalArea.toFixed(1)} מ"ר
+            {graph.rooms.length === 1 ? 'חדר אחד' : `${graph.rooms.length} חדרים`} · {totalArea.toFixed(1)} מ"ר
           </strong>
         </div>
         <NumberField
