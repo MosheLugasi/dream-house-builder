@@ -25,6 +25,7 @@ import { GAME_ITEMS_B } from './items/gameItemsB';
 import { GAME_ITEMS_C } from './items/gameItemsC';
 import { GAME_ITEMS_D } from './items/gameItemsD';
 import { GAME_ITEMS_E } from './items/gameItemsE';
+import { GAME_ITEMS_G } from './items/gameItemsG';
 import { TEXTILES } from './items/textiles';
 import { PLANTS } from './items/plants';
 import { WALL_DECOR } from './items/walldecor';
@@ -225,6 +226,7 @@ const RAW: FurnitureDef[] = [
   ...GAME_ITEMS_C,
   ...GAME_ITEMS_D,
   ...GAME_ITEMS_E,
+  ...GAME_ITEMS_G,
 ];
 
 if (import.meta.env?.DEV) {
