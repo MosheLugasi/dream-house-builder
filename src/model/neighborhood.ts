@@ -5,6 +5,7 @@ import { buildTemplate, FACE } from './templates';
 import { newId, type Building, type Project } from './types';
 import { MINI_GAMES } from '../game/minigames/registry';
 import { ensureDistrictRoads, installVenue } from '../game/minigames/plots';
+import { installCity } from './city/install';
 import { installMissionPlaces } from '../game/missions/places';
 
 /**
@@ -176,6 +177,8 @@ export function sampleProject(): Project {
   for (const g of MINI_GAMES) if (g.venue) installVenue(p, g.id, g.venue.plot, g.venue.build);
   // the community centre and the clinic of the neighbourhood missions
   installMissionPlaces(p);
+  // the city round the neighbourhood: ring highway, avenues, roundabouts, an interchange, districts
+  installCity(p);
 
   return p;
 }

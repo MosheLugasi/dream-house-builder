@@ -1,5 +1,6 @@
 import type { FurnitureItem, Project } from '../model/types';
 import { sanitizeBalconies } from '../model/balcony';
+import { sanitizeStreets } from '../model/roads/types';
 
 /**
  * Local persistence (localStorage) + backup files.
@@ -252,6 +253,10 @@ export function parseProject(raw: string): Project {
   site.areas ??= [];
   site.props ??= [];
   site.props.forEach(cleanItem);
+  // the street network (optional): drop what does not hold together
+  const streets = sanitizeStreets(site.streets);
+  if (streets) site.streets = streets;
+  else delete site.streets;
   data.site = site as Project['site'];
   for (const b of data.buildings) {
     if (!Array.isArray(b.levels) || !b.levels.length) throw new Error('קובץ פגום: חסרות קומות');

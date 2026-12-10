@@ -219,3 +219,47 @@ export const RING_WIDTH = 7;
 export function isRoadKind(k: unknown): k is RoadKind {
   return typeof k === 'string' && (ROAD_KINDS as string[]).includes(k);
 }
+
+const finite = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
+const point = (v: unknown): Vec2 | undefined => {
+  const p = v as Partial<Vec2> | null;
+  return p && typeof p === 'object' && finite(p.x, -1e4, 1e4) && finite(p.y, -1e4, 1e4) ? { x: p.x, y: p.y } : undefined;
+};
+
+/**
+ * A street network read from a file / storage, cleaned up: bad nodes and edges are dropped (edges whose
+ * nodes are missing, unknown kinds, loops), numbers are clamped. Returns undefined when nothing is left.
+ */
+export function sanitizeStreets(raw: unknown): StreetNetwork | undefined {
+  const r = raw as Partial<StreetNetwork> | null;
+  if (!r || typeof r !== 'object' || !Array.isArray(r.nodes) || !Array.isArray(r.edges)) return undefined;
+  const nodes: StreetNode[] = [];
+  const ids = new Set<string>();
+  for (const v of r.nodes as unknown[]) {
+    const n = v as Partial<StreetNode> | null;
+    if (!n || typeof n.id !== 'string' || ids.has(n.id) || !point(n)) continue;
+    const out: StreetNode = { id: n.id, x: n.x as number, y: n.y as number };
+    if (finite(n.z, -2, 30) && n.z !== 0) out.z = n.z;
+    if (finite(n.roundabout, 6, 60)) out.roundabout = n.roundabout;
+    if (typeof n.signals === 'boolean') out.signals = n.signals;
+    ids.add(n.id);
+    nodes.push(out);
+  }
+  const edges: StreetEdge[] = [];
+  const eids = new Set<string>();
+  for (const v of r.edges as unknown[]) {
+    const e = v as Partial<StreetEdge> | null;
+    if (!e || typeof e.id !== 'string' || eids.has(e.id) || typeof e.a !== 'string' || typeof e.b !== 'string') continue;
+    if (e.a === e.b || !ids.has(e.a) || !ids.has(e.b) || !ROAD_KINDS.includes(e.kind as RoadKind)) continue;
+    const out: StreetEdge = { id: e.id, a: e.a, b: e.b, kind: e.kind as RoadKind };
+    const c1 = point(e.c1);
+    const c2 = point(e.c2);
+    if (c1) out.c1 = c1;
+    if (c1 && c2) out.c2 = c2;
+    if (typeof e.name === 'string' && e.name.trim()) out.name = e.name.slice(0, 60);
+    eids.add(e.id);
+    edges.push(out);
+  }
+  if (!nodes.length) return undefined;
+  return { nodes, edges };
+}
