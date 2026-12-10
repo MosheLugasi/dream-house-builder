@@ -1017,6 +1017,111 @@ function photoDetail(m: THREE.MeshStandardMaterial, set: string, rx: number, ry:
     .catch(() => undefined);
 }
 
+let leafTex: THREE.DataTexture | null = null;
+/** A cluster of small leaves (grey, tinted by the material colour) on a transparent card. No DOM needed. */
+function leafClusterTexture(): THREE.DataTexture {
+  if (leafTex) return leafTex;
+  const N = 128;
+  const data = new Uint8Array(N * N * 4);
+  const r = rng(4711);
+  for (let l = 0; l < 90; l++) {
+    // leaves crowd towards the middle of the card
+    const rr = Math.sqrt(r()) * 0.42 * N;
+    const ang = r() * Math.PI * 2;
+    const cx = N / 2 + Math.cos(ang) * rr;
+    const cy = N / 2 + Math.sin(ang) * rr;
+    const a = r() * Math.PI;
+    const len = 5 + r() * 6;
+    const wid = 2 + r() * 2;
+    const shade = 150 + r() * 105;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    for (let y = Math.max(0, Math.floor(cy - len)); y < Math.min(N, cy + len); y++) {
+      for (let x = Math.max(0, Math.floor(cx - len)); x < Math.min(N, cx + len); x++) {
+        const dx = x - cx;
+        const dy = y - cy;
+        const u = (dx * ca + dy * sa) / len;
+        const v = (-dx * sa + dy * ca) / wid;
+        if (u * u + v * v > 1) continue;
+        const i = (y * N + x) * 4;
+        // lighter towards the tip, a darker midrib
+        const c = shade * (0.85 + 0.15 * u) * (Math.abs(v) < 0.18 ? 0.85 : 1);
+        data[i] = data[i + 1] = data[i + 2] = Math.max(0, Math.min(255, Math.round(c)));
+        data[i + 3] = 255;
+      }
+    }
+  }
+  leafTex = new THREE.DataTexture(data, N, N);
+  leafTex.colorSpace = THREE.SRGBColorSpace;
+  leafTex.magFilter = THREE.LinearFilter;
+  leafTex.minFilter = THREE.LinearMipmapLinearFilter;
+  leafTex.generateMipmaps = true;
+  leafTex.needsUpdate = true;
+  return leafTex;
+}
+
+/**
+ * Leaf cards over canopy blobs ([x, y, z, radius], y already squashed): pairs of crossed cards just inside
+ * each blob's surface, shaded as if they faced out of the canopy (soft, volumetric light).
+ */
+export function leafCardsGeo(blobs: Array<[number, number, number, number]>, centre: THREE.Vector3, size: number, seed: number, squash = 1): THREE.BufferGeometry {
+  const r = rng(seed);
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const v = new THREE.Vector3();
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  for (const [x, y, z, br] of blobs) {
+    const count = Math.round(6 + br * 9);
+    for (let i = 0; i < count; i++) {
+      // a direction on the blob, rather on its top and sides
+      const yv = r() * 1.5 - 0.5;
+      const ph = r() * Math.PI * 2;
+      const h = Math.sqrt(Math.max(0, 1 - Math.min(1, yv) ** 2));
+      v.set(Math.cos(ph) * h, Math.min(1, yv), Math.sin(ph) * h).normalize();
+      const d = br * (0.78 + r() * 0.2);
+      const cx = x + v.x * d;
+      const cy = y + v.y * d * squash;
+      const cz = z + v.z * d;
+      n.set(cx - centre.x, (cy - centre.y) * 0.7 + 0.3, cz - centre.z).normalize();
+      const s = size * (0.75 + r() * 0.5);
+      for (let k = 0; k < 2; k++) {
+        a.set(r() - 0.5, r() - 0.5, r() - 0.5).normalize();
+        b.crossVectors(v, a).normalize();
+        a.crossVectors(b, v).normalize();
+        if (k === 1) {
+          const t = a.clone();
+          a.copy(b);
+          b.copy(t).negate();
+        }
+        // the card stands roughly across the blob's surface (half in front, half behind)
+        a.addScaledVector(v, 0.4).normalize();
+        const base = pos.length / 3;
+        for (const [su, sv] of [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ]) {
+          pos.push(cx + (a.x * su + b.x * sv) * s, cy + (a.y * su + b.y * sv) * s, cz + (a.z * su + b.z * sv) * s);
+          nrm.push(n.x, n.y, n.z);
+          uv.push((su + 1) / 2, (sv + 1) / 2);
+        }
+        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
 function cached<T extends THREE.Material>(key: string, make: () => T): T {
   let m = matCache.get(key) as T | undefined;
   if (!m) {
@@ -1227,6 +1332,15 @@ export const M = {
         }),
       );
     });
+  },
+  /** Clusters of small leaves on alpha-tested cards (the fringe of a tree's canopy). */
+  leafCards(color: string): THREE.MeshStandardMaterial {
+    return cached(`leafcards|${color}`, () =>
+      addWind(
+        new THREE.MeshStandardMaterial({ color, roughness: 0.75, metalness: 0, map: leafClusterTexture(), alphaTest: 0.5, side: THREE.DoubleSide }),
+        0.8,
+      ),
+    );
   },
   /** Glossy leaf (ficus, monstera). */
   leaf(color: string): THREE.MeshStandardMaterial {

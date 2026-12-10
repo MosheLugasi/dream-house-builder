@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { FurnitureDef, RideRuntime } from '../types';
-import { D, INK_SOFT, Kit, LINE_THIN, M, PAL, blobGeo, darken, latheGeo, lighten, mix, noise3, organicGeo, rng, roundedBoxGeo, roundedRectShape, ellipseShape, sym, tint, type Ctx2D } from '../kit';
+import { D, INK_SOFT, Kit, LINE_THIN, M, PAL, blobGeo, darken, latheGeo, leafCardsGeo, lighten, mix, noise3, organicGeo, rng, roundedBoxGeo, roundedRectShape, ellipseShape, sym, tint, type Ctx2D } from '../kit';
 import { barHandle, slot } from './_parts';
 import { modelPlant, preloadPlants, type PlantSpec } from './_modelPlants';
 import { Pendulum, bakedPart, partKey, push01, seatNode, substeps } from './_ride';
@@ -241,6 +241,9 @@ interface TreeOpts {
   squash: number;
   fruits?: number;
   detail?: number;
+  /** half the footprint and the height: the leaf cards are pulled in to stay inside them */
+  fit?: number;
+  fitH?: number;
 }
 
 function buildTree(c: Colors, o: TreeOpts): THREE.Object3D {
@@ -282,6 +285,20 @@ function buildTree(c: Colors, o: TreeOpts): THREE.Object3D {
     // limbs reaching into the canopy
     if (i > 0 && i <= 4) k.rod([0, o.trunkH * 0.82, 0], [x * 0.75, y - br * 0.25, z * 0.75], tr * 0.5, bark, tr * 0.22, 6);
   });
+  // a fringe of leaf clusters over the blobs: a leafy outline instead of smooth balls
+  const cards = leafCardsGeo(blobs, new THREE.Vector3(0, cy, 0), R * 0.2, o.seed + 77, o.squash);
+  if (o.fit) {
+    cards.computeBoundingBox();
+    const bb = cards.boundingBox!;
+    const f = Math.min(1, (o.fit - 0.02) / Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z));
+    if (f < 1) cards.scale(f, 1, f);
+    if (o.fitH && bb.max.y > o.fitH - 0.01) {
+      cards.translate(0, -cy, 0);
+      cards.scale(1, (o.fitH - 0.01 - cy) / (bb.max.y - cy), 1);
+      cards.translate(0, cy, 0);
+    }
+  }
+  k.geo(cards, M.leafCards(lighten(c.leaves, 0.04)));
   // center the canopy over the trunk so the footprint stays symmetric
   const canopy = k.g.children.slice(1);
   const box = new THREE.Box3();
@@ -318,8 +335,8 @@ function drawTree(ctx: Ctx2D, c: Colors, R: number, trunkR: number, seed: number
   });
 }
 
-const TREE_BIG: TreeOpts = { seed: 3, trunkH: 2.4, trunkR: 0.17, canopyY: 3.4, canopyR: 1.95, squash: 0.84 };
-const TREE_FRUIT: TreeOpts = { seed: 8, trunkH: 1.25, trunkR: 0.085, canopyY: 2.0, canopyR: 1.1, squash: 0.85, fruits: 16, detail: 2 };
+const TREE_BIG: TreeOpts = { seed: 3, trunkH: 2.4, trunkR: 0.17, canopyY: 3.4, canopyR: 1.95, squash: 0.84, fit: 1.75, fitH: 5.0 };
+const TREE_FRUIT: TreeOpts = { seed: 8, trunkH: 1.25, trunkR: 0.085, canopyY: 2.0, canopyR: 1.1, squash: 0.85, fruits: 16, detail: 2, fit: 1.0, fitH: 2.95 };
 
 /** photographic oak (leaf cards + bark textures, see public/assets/CREDITS.md) */
 const OAK: PlantSpec = { file: 'oak', leaves: '#5d8c45', trunk: '#6d5544', overhang: 1.3 };
