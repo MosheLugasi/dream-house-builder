@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Activity, CharacterMotion, Gesture, Pose } from '../characterTypes';
+import type { Activity, CharacterMotion, Gesture, Pose, VehicleRig } from '../characterTypes';
 import type { BodyBuild } from './assemble';
 import { B, clamp01, lerp, smooth } from './builder';
 
@@ -128,6 +128,8 @@ export class Animator {
   onFootstep?: (foot: 'left' | 'right') => void;
   /** crank angle of the bicycle being ridden (radians), when the game knows it; otherwise integrated from speed */
   pedalAngle: number | null = null;
+  /** vehicles: where the hands hold on and the feet rest (root-local, unscaled); null = the pose's own defaults */
+  rig: VehicleRig = {};
 
   private bones: THREE.Bone[];
   private bb: BodyBuild;
@@ -148,6 +150,7 @@ export class Animator {
   private wSit = new Spring(0);
   private wLie = new Spring(0);
   private wRide = new Spring(0);
+  private wMoto = new Spring(0);
   private wReach = new Spring(0);
   private wAir = new Spring(0);
   private wSleep = new Spring(0);
@@ -295,6 +298,7 @@ export class Animator {
     this.wSit.step(pose === 'sit' ? 1 : 0, 8, dt);
     this.wLie.step(pose === 'lie' ? 1 : 0, 6.5, dt);
     this.wRide.step(pose === 'ride' ? 1 : 0, 8, dt);
+    this.wMoto.step(pose === 'moto' ? 1 : 0, 8, dt);
     this.wReach.step(this.reach && standing ? 1 : 0, 8, dt);
     const air = !!motion.airborne && standing;
     this.wAir.step(air ? 1 : 0, air ? 16 : 13, dt);
@@ -308,7 +312,8 @@ export class Animator {
     const wSit = clamp01(this.wSit.x);
     const wLie = clamp01(this.wLie.x);
     const wRide = clamp01(this.wRide.x);
-    const wStand = clamp01(1 - wSit - wLie - wRide);
+    const wMoto = clamp01(this.wMoto.x);
+    const wStand = clamp01(1 - wSit - wLie - wRide - wMoto);
 
     const P = this.P;
     const T = this.T;
@@ -337,6 +342,11 @@ export class Animator {
       T.fill(0);
       this.layerRide(T, dt, speed);
       add(wRide);
+    }
+    if (wMoto > 0.001) {
+      T.fill(0);
+      this.layerMoto(T, speed);
+      add(wMoto);
     }
     this.applyOverlays(P, dt, wStand);
     this.apply(P, dt, v, wStand, motion);
@@ -623,24 +633,25 @@ export class Animator {
       o[f + 2] = az;
       o[(i === 0 ? I.footLr : I.footRr) + 0] = pitch;
       o[(i === 0 ? I.footLr : I.footRr) + 1] = side * 0.1;
-      // hands rest on the thighs
+      // hands rest on the thighs (or hold the steering wheel)
       const sh = i === 0 ? I.shL : I.shR;
-      o[sh] = -0.35;
+      const wheel = this.rig.grip;
+      o[sh] = wheel ? -0.9 : -0.35;
       o[sh + 2] = side * 0.12;
-      o[i === 0 ? I.elL : I.elR] = -1.0;
+      o[i === 0 ? I.elL : I.elR] = wheel ? -0.5 : -1.0;
       const ik = i === 0 ? I.ikL : I.ikR;
       const tz = hz + L1 * 0.56;
       const ty = lerp(hy, kneeY, 0.56) + lerp(s.r.thighTop, s.r.thighMid, 0.6) + 0.03 * k;
-      o[ik] = side * (s.hipX + 0.004 * k);
-      o[ik + 1] = ty;
-      o[ik + 2] = tz;
+      o[ik] = wheel ? side * wheel.x : side * (s.hipX + 0.004 * k);
+      o[ik + 1] = wheel ? wheel.y : ty;
+      o[ik + 2] = wheel ? wheel.z : tz;
       o[ik + 3] = 1;
       const pole = i === 0 ? I.poleL : I.poleR;
       o[pole] = side * 0.75;
-      o[pole + 1] = -0.25;
-      o[pole + 2] = -0.6;
+      o[pole + 1] = wheel ? -0.6 : -0.25;
+      o[pole + 2] = wheel ? -0.3 : -0.6;
       o[(i === 0 ? I.palmL : I.palmR) + 1] = -1;
-      o[i === 0 ? I.gripL : I.gripR] = 0.1;
+      o[i === 0 ? I.gripL : I.gripR] = wheel ? 1.1 : 0.1;
     }
     o[I.kneeOut] = 0.05;
   }
@@ -756,6 +767,90 @@ export class Animator {
       o[i === 0 ? I.gripL : I.gripR] = 1.15;
     }
     o[I.kneeOut] = 0.06;
+  }
+
+  // =====================================================================================================
+  /**
+   * Astride a motorcycle / quad: hips on the seat, feet on the pegs (or the floorboard of a scooter),
+   * hands on the grips; the back leans until the arms reach the bar. No pedalling – a little engine
+   * buzz at speed instead.
+   */
+  private layerMoto(o: Float32Array, speed: number): void {
+    const s = this.bb.spec;
+    const k = this.k;
+    const t = this.time;
+    const sh0 = this.seatHeight;
+    const grip = this.rig.grip ?? { x: 0.32 * k, y: sh0 + 0.36 * k, z: 0.52 * k };
+    const pegs = this.rig.pegs ?? { x: 0.17 * k, y: Math.max(0.12, sh0 - 0.5 * k), z: 0.06 * k };
+    const butt = s.r.thighTop * 0.85;
+    const hy = sh0 + butt;
+    const hz = -0.02 * k;
+    const torso = s.shoulderY - s.hipY;
+    const gy = grip.y + 0.03;
+    const gz = grip.z - 0.04;
+    const gx = Math.max(grip.x, s.shoulderX * 0.6);
+    // lean until the hands reach the grips (bars far forward and low: tucked; high bars: upright)
+    let lo = -0.25;
+    let hi = 1.25;
+    for (let i = 0; i < 12; i++) {
+      const a = (lo + hi) / 2;
+      const d = Math.hypot(hy + torso * Math.cos(a) - gy, hz + torso * Math.sin(a) - gz, s.shoulderX - gx);
+      if (d > this.armLen * 0.93) lo = a;
+      else hi = a;
+    }
+    const lean = Math.max(0, hi);
+    const moving = clamp01(Math.abs(speed) / 3);
+    const buzz = 0.004 * k * moving * Math.sin(t * 61);
+    o[I.hip] = 0;
+    o[I.hip + 1] = hy + buzz;
+    o[I.hip + 2] = hz;
+    o[I.hipR] = lean * 0.45;
+    o[I.spine] = lean * 0.3;
+    o[I.chest] = lean * 0.22;
+    // the head stays up, looking down the road
+    o[I.neck] = -lean * 0.4;
+    o[I.head] = -lean * 0.45 + 0.02 * Math.sin(t * 0.4);
+    const L1 = this.L1;
+    const L2 = this.L2;
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? 1 : -1;
+      // ankle above the peg, the ball of the foot on it; keep the leg reachable
+      const bz = 0.3 * s.footLen;
+      let ay = pegs.y + s.ankleY * 0.9;
+      let az = pegs.z - bz;
+      const ax = side * Math.max(pegs.x, s.hipX + 0.03 * k);
+      const dy = hy - ay;
+      const dz = az - hz;
+      const reach = (L1 + L2) * 0.97;
+      const d = Math.hypot(dy, dz, ax - side * s.hipX);
+      if (d > reach) {
+        const f = reach / d;
+        ay = hy - dy * f;
+        az = hz + dz * f;
+      }
+      const f = i === 0 ? I.footL : I.footR;
+      o[f] = ax;
+      o[f + 1] = ay;
+      o[f + 2] = az;
+      o[(i === 0 ? I.footLr : I.footRr) + 0] = 0.08;
+      o[(i === 0 ? I.footLr : I.footRr) + 1] = side * 0.12;
+      const sh = i === 0 ? I.shL : I.shR;
+      o[sh] = -0.9;
+      o[sh + 2] = side * 0.25;
+      o[i === 0 ? I.elL : I.elR] = -0.35;
+      const ik = i === 0 ? I.ikL : I.ikR;
+      o[ik] = side * gx;
+      o[ik + 1] = gy;
+      o[ik + 2] = gz;
+      o[ik + 3] = 1;
+      const pole = i === 0 ? I.poleL : I.poleR;
+      o[pole] = side * 0.8;
+      o[pole + 1] = -0.55;
+      o[pole + 2] = -0.3;
+      o[(i === 0 ? I.palmL : I.palmR) + 1] = -1;
+      o[i === 0 ? I.gripL : I.gripR] = 1.15;
+    }
+    o[I.kneeOut] = 0.16;
   }
 
   // =====================================================================================================

@@ -37,7 +37,14 @@ export const DEFAULT_LOOK: CharacterLook = {
   accessory: 'none',
 };
 
-export type Pose = 'stand' | 'sit' | 'lie' | 'ride';
+/** 'ride' = pedalling a bicycle; 'moto' = astride a motorcycle / quad (hands on the grips, feet on the pegs) */
+export type Pose = 'stand' | 'sit' | 'lie' | 'ride' | 'moto';
+
+/** Where the hands hold on / the feet rest while seated on a vehicle (root-local, meters; x = half spacing). */
+export interface VehicleRig {
+  grip?: { x: number; y: number; z: number } | null;
+  pegs?: { x: number; y: number; z: number } | null;
+}
 
 /** Body animations layered over the base pose (looping until changed, except the one-shots: kick, shoot, throw, jump, flip, call). */
 export type Activity =

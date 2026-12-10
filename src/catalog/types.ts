@@ -213,7 +213,12 @@ export interface StairSpec {
  * local +Z; wheels roll around their local X axis.
  */
 export interface VehicleSpec {
-  kind: 'bicycle' | 'scooter' | 'car' | 'bus' | 'other';
+  /**
+   * 'motorcycle' = motorised two-wheeler (leans, engine, no pedalling); 'quad' = ATV ridden astride on
+   * four wheels; 'truck' = heavy lorry (fire engine, garbage truck…). Code that switches on the kind
+   * must handle every member (bus-like / car-like defaults are fine).
+   */
+  kind: 'bicycle' | 'scooter' | 'car' | 'bus' | 'other' | 'motorcycle' | 'quad' | 'truck';
   /** top speed, m/s */
   maxSpeed: number;
   /** m/s² */
@@ -229,11 +234,50 @@ export interface VehicleSpec {
    * the rider is posed: 'ride' = on a saddle leaning to the handlebar, pedalling; 'sit' = seated
    * upright and visible (open or glazed cabin); 'stand' = standing on a deck (kick scooter).
    */
-  rider: { x: number; y: number; z: number; pose: 'ride' | 'sit' | 'stand' };
+  rider: {
+    x: number;
+    y: number;
+    z: number;
+    /** … 'moto' = astride a motorcycle / quad: hands on the grips, feet on the pegs, no pedalling */
+    pose: 'ride' | 'sit' | 'stand' | 'moto';
+    /**
+     * Optional: where the hands hold on (handlebar grips / steering wheel at "9 and 3"), local coords:
+     * x = half the distance between the hands, measured from the rider's own x; y = height above the
+     * ground; z = local z.
+     */
+    hands?: { x: number; y: number; z: number };
+    /** Optional: where the feet rest (foot pegs / floorboard), same convention as `hands` (y = top of the peg). */
+    feet?: { x: number; y: number; z: number };
+  };
   /** preferred chase-camera distance, m */
   cameraDistance?: number;
   /** Hebrew verb phrase for the prompt, e.g. "לרכוב על האופניים" / "לנהוג במכונית" */
   prompt: string;
+  /** Optional sound character of the engine (default: from `kind`) */
+  engine?: VehicleEngine;
+  /**
+   * Optional special equipment switched with Q while driving: emergency lights + siren (police,
+   * ambulance, fire engine) or the ice-cream van's tune. The object animates its lamps through
+   * `userData.beacons` (see `BeaconRuntime`).
+   */
+  special?: 'police' | 'ambulance' | 'fire' | 'ice-cream';
+  /** Optional largest lean angle in turns (two-wheelers), radians; default 0.4 */
+  lean?: number;
+  /** Optional: which side the driver gets out, +1 = local +X (default), -1 = local -X */
+  exitSide?: 1 | -1;
+  /** Optional: can hop / jump (Space) like the bicycles (dirt bikes) */
+  hop?: boolean;
+}
+
+/** Engine sound characters (`VehicleSpec.engine`). */
+export type VehicleEngine = 'petrol' | 'diesel' | 'electric' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad' | 'truck';
+
+/**
+ * Emergency / special lamps of a vehicle (`object.userData.beacons`): the game sets `on` while the
+ * special equipment runs; the object animates its own lamps (in an onBeforeRender hook).
+ */
+export interface BeaconRuntime {
+  on: boolean;
 }
 
 /**

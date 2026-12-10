@@ -10,6 +10,7 @@ import {
   type HairStyle,
   type LegacyLook,
   type Pose,
+  type VehicleRig,
   type Prop,
 } from './characterTypes';
 import { Animator } from './character/animator';
@@ -20,7 +21,7 @@ import { type PropParts, buildProp, disposeProp } from './character/props';
 import { specOf } from './character/spec';
 
 export { DEFAULT_LOOK } from './characterTypes';
-export type { Activity, CharacterLook, CharacterMotion, Gesture, HairStyle, LegacyLook, Pose, Prop } from './characterTypes';
+export type { Activity, CharacterLook, CharacterMotion, Gesture, HairStyle, LegacyLook, Pose, Prop, VehicleRig } from './characterTypes';
 
 const HAIR_STYLES: HairStyle[] = ['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald'];
 
@@ -130,9 +131,15 @@ export class Character {
     this.rebuild();
   }
 
-  setPose(pose: Pose, seatHeight = 0.45): void {
+  /**
+   * `rig` (vehicles): where the hands hold on and the feet rest, root-local meters – the steering
+   * wheel of a car ('sit'), the grips and pegs of a motorcycle ('moto'). Every call replaces it.
+   */
+  setPose(pose: Pose, seatHeight = 0.45, rig?: VehicleRig): void {
     this.anim.pose = pose;
     this.anim.seatHeight = seatHeight / this.scale;
+    const sc = (p: { x: number; y: number; z: number } | null | undefined) => (p ? { x: p.x / this.scale, y: p.y / this.scale, z: p.z / this.scale } : null);
+    this.anim.rig = rig ? { grip: sc(rig.grip), pegs: sc(rig.pegs) } : {};
   }
 
   getPose(): Pose {
