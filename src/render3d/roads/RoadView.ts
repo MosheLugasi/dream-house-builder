@@ -507,9 +507,14 @@ export class RoadView {
     for (const g of gantries) this.gantry(g);
 
     // ---- trees (catalog items, drawn through the static batches)
+    // (one build per kind of tree, the rest are clones sharing its geometry and materials)
+    const protos = new Map<string, THREE.Object3D | null>();
     f.trees.forEach((t, i) => {
-      const holder = makeItemHolder({ catalogId: t.catalogId }, { levelHeight: 2.7, rise: 3, lights: false });
-      if (!holder) return;
+      if (!protos.has(t.catalogId)) protos.set(t.catalogId, makeItemHolder({ catalogId: t.catalogId }, { levelHeight: 2.7, rise: 3, lights: false })?.userData.body ?? null);
+      const proto = protos.get(t.catalogId);
+      if (!proto) return;
+      const holder = new THREE.Group();
+      holder.add(proto.clone(true));
       holder.position.set(t.x, t.z, t.y);
       holder.rotation.y = -t.rotation;
       const id = `road-tree:${i}`;

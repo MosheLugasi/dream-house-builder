@@ -1,6 +1,7 @@
 import { getFurniture, itemSize } from '../../../catalog';
 import type { FurnitureDef } from '../../../catalog/types';
 import { ROAD_CELL, ROAD_SIDEWALK, toLocal, toSite, type Building, type FurnitureItem, type Project, type Vec2 } from '../../../model/types';
+import { roadQuery } from '../../../model/roads/query';
 import { MINI_GAME_META } from '../meta';
 import { CLUES, fillName, type LandmarkType } from './clues';
 
@@ -180,6 +181,8 @@ export class SiteMap {
 
   /** on the driving lanes of a street (the sidewalks are fine) */
   onAsphalt(p: Vec2): boolean {
+    // the street network (curved streets, junctions, the highway)
+    if (this.project.site.streets?.edges.length && roadQuery(this.project.site).onAsphalt(p.x, p.y)) return true;
     const i = Math.floor(p.x / ROAD_CELL);
     const j = Math.floor(p.y / ROAD_CELL);
     if (!this.roads.has(`${i},${j}`)) return false;
