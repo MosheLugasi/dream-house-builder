@@ -248,13 +248,17 @@ export function CharacterCreator(props: { look: CharacterLook; onChange(look: Ch
   useEffect(() => {
     previewRef.current?.setCloseUp(closeUp);
   }, [closeUp]);
+  // registered once: the editors also handle Escape (setTool), the re-render that follows runs between
+  // the listeners of the same key press, and a listener re-added then would miss it
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') closeRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 
   const set = (patch: Partial<CharacterLook>) => onChange({ ...look, ...patch });
   const dress = look.topStyle === 'dress';
