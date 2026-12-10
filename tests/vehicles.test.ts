@@ -303,3 +303,15 @@ describe('every vehicle can be entered and left', () => {
     expect(walk.vehicleAction()).toBeNull();
   });
 });
+
+describe('room to drive off', () => {
+  it('a walker facing a wall gets the vehicle turned away from it', () => {
+    const world = emptyWorld();
+    // a long wall 5 m in front of the walker (facing +z)
+    world.walls.push({ a: { x: -20, y: 5 }, b: { x: 20, y: 5 }, half: 0.1, y0: 0, y1: 3 });
+    const s = findSpawnSpot(world, { x: 0, z: 0, y: 0, heading: 0, w: 0.8, d: 2.1 })!;
+    expect(s).toBeTruthy();
+    // not pointing at the wall
+    expect(Math.cos(s.heading)).toBeLessThan(0.5);
+  });
+});

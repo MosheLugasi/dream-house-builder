@@ -89,6 +89,27 @@ const door = k.part('door', -w / 2 + 0.01, 0.1, d / 2 - 0.01, { open: -1.75 }); 
 door.rbox(dw, dh, 0.018, 0.002, front, dw / 2, 0, -0.009); // panel extends to the right of the hinge
 ```
 
+## Vehicles
+A vehicle is a catalog item with `vehicle: VehicleSpec` (`noBake: true`, `resize: false`, origin at the middle of the
+footprint on the ground, front +Z, the driver's side +X). Its object publishes `userData.wheels: WheelPart[]`
+(`spin` turns around local X, an optional `steer` node turns around local Y). Every vehicle is in the walk-mode
+picker ("🚗 כלי רכב", B; groups in `src/game/vehicleMenu.ts`) and can be entered with E.
+- `kind` picks the behaviour: two-wheelers (`bicycle`, `scooter`, `motorcycle`) lean into turns (`lean`, default 0.4 rad),
+  `bus` / `truck` honk with the deep horn, `planar` physics (no tipping) for cars, buses, trucks and quads
+  (`src/physics/profile.ts`, mass per kind or `physics.mass`). Code that switches on the kind must handle every member.
+- `rider`: hips (`y` = seat height), `pose` (`ride` pedals, `sit` seated, `stand` deck, `moto` astride with no pedalling),
+  optional `hands` (grips / steering wheel at 9 and 3: `x` = half spacing, `y` above the ground) and `feet` (pegs).
+- `engine` (sound voice), `cameraDistance`, `exitSide` (+1 = out on +X), `hop` (Space jumps, dirt bikes),
+  `special` (`police` / `ambulance` / `fire` / `ice-cream`: Q switches the siren or the tune; emergency lamps are animated
+  through `userData.beacons: BeaconRuntime` – use `vehicleLamps([a, b])` + `driveLamps` from `_vehicleModels.ts`).
+- Head / tail lamps light up after dark and brake lamps when slowing (`vehicleLamps()` + `driveLamps` / `hookLamps`).
+- `tests/vehicles.test.ts` checks every vehicle: a valid spec, wheels, builds in Node, a picker group.
+
+Walk-mode API (Team G / mini-games): `engine.summonVehicle(catalogId, { at?, heading?, colors?, mount? })` puts a
+vehicle on a free spot (outdoors, never in walls, boxes or water; `src/render3d/vehicleSpots.ts`) and the player in it;
+`engine.dismissVehicle()` removes it. A summoned vehicle is play state: one at a time, never saved, gone when walk
+mode ends. `WalkVehicle.transient / handover / prompt / park / onExit` let other code offer vehicles of its own.
+
 ## Sizes: stretched or parametric
 The player can resize every placed item (Inspector → מידות) and mirror it. `item.size` / `item.mirror` live on the
 placed `FurnitureItem`; `itemSize(def, item)` gives the effective size.

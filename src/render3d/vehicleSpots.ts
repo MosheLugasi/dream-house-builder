@@ -236,24 +236,43 @@ export function findSpawnSpot(world: SpotWorld, q: SpawnQuery, maxRadius = 60): 
     if (!footprintFree(world, x, z, heading, q.w + 0.3, q.d + 0.3, ground)) return null;
     return { x, z, y: ground, heading };
   };
+  // room to drive off: a few meters ahead are free (not nose to nose with a wall)
+  const RUN = 4;
+  const runway = (s: Spot): boolean => {
+    const fx = Math.sin(s.heading);
+    const fz = Math.cos(s.heading);
+    const tip = { x: s.x + fx * (hd + RUN), y: s.z + fz * (hd + RUN) };
+    if (underBuilding(world, tip.x, tip.y) || wallBetween(world, { x: s.x, y: s.z }, tip, s.y)) return false;
+    return footprintFree(world, s.x + fx * (hd + RUN / 2 + 0.2), s.z + fz * (hd + RUN / 2 + 0.2), s.heading, q.w, RUN, s.y);
+  };
+  /** at a place: the first heading with room ahead, else (unless `need`) the first one that fits */
+  const best = (x: number, z: number, hs: number[], need: boolean): Spot | null => {
+    let first: Spot | null = null;
+    for (const h of hs) {
+      const s = fits(x, z, h);
+      if (!s) continue;
+      if (runway(s)) return s;
+      first = first ?? s;
+    }
+    return need ? null : first;
+  };
   const outside = !insideBuilding(world, q.x, q.z, q.y) && q.y - world.groundAt(q.x, q.z) < 0.6;
   const headings = [q.heading, q.heading + Math.PI / 2, q.heading - Math.PI / 2, q.heading + Math.PI];
   if (q.exact) {
-    for (const h of headings) {
-      const s = fits(q.x, q.z, h);
-      if (s) return s;
-    }
+    const s = best(q.x, q.z, headings, false);
+    if (s) return s;
   }
   if (outside && !q.exact) {
-    // in front of the walker, then beside / behind, facing the walker's way first
-    for (const dist of [hd + 0.9, hd + 1.8]) {
-      for (const turn of [0, 0.5, -0.5, Math.PI / 2, -Math.PI / 2, Math.PI]) {
-        const a = q.heading + turn;
-        const x = q.x + Math.sin(a) * dist;
-        const z = q.z + Math.cos(a) * dist;
-        for (const h of turn === 0 ? headings : [q.heading, a, ...headings]) {
-          const s = fits(x, z, h);
-          if (s && !wallBetween(world, { x: q.x, y: q.z }, { x, y: z }, s.y)) return s;
+    // in front of the walker, then beside / behind, facing the walker's way first (with room to drive off)
+    for (const need of [true, false]) {
+      for (const dist of [hd + 0.9, hd + 1.8]) {
+        for (const turn of [0, 0.5, -0.5, Math.PI / 2, -Math.PI / 2, Math.PI]) {
+          const a = q.heading + turn;
+          const x = q.x + Math.sin(a) * dist;
+          const z = q.z + Math.cos(a) * dist;
+          if (wallBetween(world, { x: q.x, y: q.z }, { x, y: z }, q.y)) continue;
+          const s = best(x, z, turn === 0 ? headings : [q.heading, a, ...headings], need);
+          if (s) return s;
         }
       }
     }
@@ -265,12 +284,8 @@ export function findSpawnSpot(world: SpotWorld, q: SpawnQuery, maxRadius = 60): 
       // start in front of the walker and alternate left / right
       const k = (i % 2 ? 1 : -1) * Math.ceil(i / 2);
       const a = q.heading + (k / n) * Math.PI * 2;
-      const x = q.x + Math.sin(a) * r;
-      const z = q.z + Math.cos(a) * r;
-      for (const h of headings) {
-        const s = fits(x, z, h);
-        if (s) return s;
-      }
+      const s = best(q.x + Math.sin(a) * r, q.z + Math.cos(a) * r, headings, false);
+      if (s) return s;
     }
   }
   return null;
