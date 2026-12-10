@@ -11,9 +11,10 @@
         "cls": "seat"
       }
     ],
-    "hiRatio": 0.5,
+    "hiRatio": 0.32,
     "loRatio": 0.1,
-    "loInterior": true
+    "loInterior": true,
+    "hiError": 0.0015
   },
   "pickup": {
     "src": "bk-crew-cab-pickup.glb",
@@ -31,8 +32,9 @@
         "part": "trim"
       }
     ],
-    "hiRatio": 0.4,
-    "loRatio": 0.08
+    "hiRatio": 0.3,
+    "loRatio": 0.08,
+    "hiError": 0.0015
   },
   "ambulance": {
     "src": "gn-ambulance.glb",
@@ -61,7 +63,8 @@
       }
     ],
     "hiRatio": 0.6,
-    "loRatio": 0.12
+    "loRatio": 0.12,
+    "hiError": 0.0015
   },
   "firetruck": {
     "src": "gn-fire-engine.glb",
@@ -93,8 +96,9 @@
         "cls": "seat"
       }
     ],
-    "hiRatio": 0.55,
-    "loRatio": 0.1
+    "hiRatio": 0.42,
+    "loRatio": 0.1,
+    "hiError": 0.0015
   },
   "citybus": {
     "src": "gn-city-bus.glb",
@@ -108,10 +112,11 @@
         "cls": "seat"
       }
     ],
-    "hiRatio": 0.35,
+    "hiRatio": 0.28,
     "loRatio": 0.06,
     "rearWheel": true,
-    "scale": 0.88
+    "scale": 0.88,
+    "hiError": 0.0015
   },
   "panelvan": {
     "src": "gn-delivery-van.glb",
@@ -124,7 +129,8 @@
         "cls": "seat"
       }
     ],
-    "hiRatio": 0.45,
-    "loRatio": 0.08
+    "hiRatio": 0.32,
+    "loRatio": 0.08,
+    "hiError": 0.0015
   }
 }

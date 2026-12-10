@@ -336,6 +336,27 @@ function primitiveOf(doc, list, origin = [0, 0, 0]) {
   return doc.createPrimitive().setAttribute('POSITION', pos).setAttribute('NORMAL', nor).setIndices(idx);
 }
 
+/** wheels (they are drawn four times): simplified harder, to about `ratio` of their triangles */
+function wheelPass(ratio, error) {
+  return (doc) => {
+    for (const node of doc.getRoot().listNodes()) {
+      if (!/^wheel/.test(node.getName()) || !node.getMesh()) continue;
+      for (const prim of node.getMesh().listPrimitives()) {
+        const idx = prim.getIndices();
+        const pos = prim.getAttribute('POSITION');
+        if (!idx || !pos || idx.getCount() <= 3 * 24) continue;
+        const indices = new Uint32Array(idx.getArray());
+        const target = Math.max(3 * 24, Math.floor((indices.length * ratio) / 3) * 3);
+        const [out] = MeshoptSimplifier.simplify(indices, new Float32Array(pos.getArray()), 3, target, error, ['Prune']);
+        if (out.length >= 3) {
+          idx.setArray(out);
+          compactPrimitive(prim);
+        }
+      }
+    }
+  };
+}
+
 /** far LOD pass: permissive simplification with pruning of small disconnected components */
 function farPass(L) {
   return (doc) => {
@@ -411,6 +432,7 @@ async function build(level) {
   await doc.transform(
     weld(),
     simplify({ simplifier: MeshoptSimplifier, ratio: L.ratio, error: L.error, lockBorder: false }),
+    ...(level === 'hi' ? [wheelPass(cfg.wheelRatio ?? 0.3, 0.004)] : []),
     // far level: also collapse across normal seams and drop tiny loose bits (grilles, slats, bolts)
     ...(level === 'lo' ? [farPass(L)] : []),
     prune(),

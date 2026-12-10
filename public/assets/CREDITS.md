@@ -42,8 +42,8 @@ scaled up there – scaled back to its real 4.1 m here).
 
 Changes: front turned to +Z, origin at the footprint centre on the floor, the bus scaled to 0.88 and mirrored
 (left-hand drive), split into tagged parts (body, bumpers, lamps, glass, interior), one wheel re-pivoted on its axle
-(the bus also has its twin rear wheel), screws / sensors / bulbs dropped, simplified (full ≈35–60 % of the
-triangles, `-lo` ≈5–10 % without the cabin), textures dropped (the game assigns its own materials), quantized and
+(the bus also has its twin rear wheel), screws / sensors / bulbs dropped, simplified (full ≈30–45 % of the
+triangles, wheels ≈30 %, `-lo` ≈5–10 % without the cabin), textures dropped (the game assigns its own materials), quantized and
 meshopt-compressed.
 
 ## Plants – `plants/` (CC BY 4.0 – attribution required)
