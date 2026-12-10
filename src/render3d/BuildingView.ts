@@ -118,6 +118,8 @@ export class BuildingView {
           exteriorExtra: key[11] as number,
           floorHoles,
           ceilingHoles,
+          ground: i === 0,
+          parapet: flatRoof,
         });
         lv.group.add(lv.arch.group);
         // walls, floors, windows and doors are drawn through the shared batches too
@@ -144,7 +146,8 @@ export class BuildingView {
 
     // pitched roof
     const top = b.levels[n - 1];
-    const wantRoof = complete && pitched;
+    // (a flat roof gets what stands on it: buildRoof.ts#buildRoofTop)
+    const wantRoof = complete && (pitched || b.roof.type === 'flat');
     const roofKey: unknown[] = wantRoof
       ? [top.walls, top.height, n, b.roof.type, b.roof.finish, b.roof.pitch, b.roof.overhang, b.exterior, ...b.levels.map((l) => l.height)]
       : [];

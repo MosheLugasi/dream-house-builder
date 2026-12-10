@@ -15,13 +15,15 @@ describe('render quality presets', () => {
   it('only ultra turns on the expensive effects', () => {
     for (const q of ['low', 'high'] as const) {
       const p = PRESETS[q];
-      expect(p.grass).toBe(false);
       expect(p.lampShadows).toBe(0);
       expect(p.accumulate).toBe(0);
     }
     expect(PRESETS.low.post).toBe(false);
     expect(PRESETS.low.windowLights).toBe(0);
-    expect(PRESETS.ultra.grass).toBe(true);
+    // blades of grass: none on low, a small patch around the camera on high, a wide dense one on ultra
+    expect(PRESETS.low.grass).toBe(0);
+    expect(PRESETS.high.grass).toBeLessThan(PRESETS.ultra.grass);
+    expect(PRESETS.ultra.grass).toBe(2);
   });
 });
 

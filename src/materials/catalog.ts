@@ -65,6 +65,13 @@ const PHOTOS: Record<string, PhotoSet> = {
   'marble-white': { set: 'marble', tile: [1.6, 1.6], color: '#fbfaf8', roughness: 0.5 },
   'porcelain-grey': { set: 'floor-tiles-large', tile: [1.8, 1.8] },
   'terracotta-tiles': { set: 'floor-tiles-terracotta', tile: [1.5, 1.5] },
+  'oak-planks': { set: 'parquet', tile: [2.4, 2.4], roughness: 1.6, normalScale: 0.7 },
+  'walnut-planks': { set: 'parquet', tile: [2.4, 2.4], color: '#8e7a6e', roughness: 1.5, normalScale: 0.7 },
+  'carpet-beige': { set: 'carpet', tile: [1.2, 1.2], color: '#fdeacb' },
+  'carpet-grey': { set: 'carpet', tile: [1.2, 1.2], color: '#b9bbbf' },
+  'carpet-blue': { set: 'carpet', tile: [1.2, 1.2], color: '#9bb3cd' },
+  'concrete-smooth': { set: 'concrete', tile: [2.5, 2.5], color: '#e2e0da' },
+  'concrete-polished': { set: 'concrete', tile: [2.5, 2.5], color: '#dbd9d3', roughness: 0.55 },
 };
 
 export const CATALOG: FinishSpec[] = [
@@ -471,7 +478,8 @@ export const CATALOG: FinishSpec[] = [
     swatchMeters: 1.0,
     swatchShade: 0.15,
     normalStrength: 0.5,
-    macro: { strength: 0.2, tint: '#cfc86a', tintAmount: 0.4 },
+    // (patches of greener and drier lawn: a uniform green reads as a game from above)
+    macro: { strength: 0.3, tint: '#cfc86a', tintAmount: 0.6 },
     gen: (n, w, h) => ground.grass(n, w, h, ground.LAWN),
   },
   {
@@ -495,7 +503,8 @@ export const CATALOG: FinishSpec[] = [
     tile: [2.5, 2.5],
     res: 1024,
     swatchMeters: 0.6,
-    macro: { strength: 0.1 },
+    // (darker repaired patches and lighter worn stretches: a road is never one even grey)
+    macro: { strength: 0.2, tint: '#8f8a82', tintAmount: 0.45 },
     gen: ground.asphalt,
   },
   {

@@ -51,7 +51,9 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
 - Shaders are compiled ahead of the frame by `render3d/render/ShaderWarmup.ts` (new objects wait on layer 31 until ready: never
   use layer 31 elsewhere). Keep the light count / types constant at runtime (every change recompiles every program); a light
   that joins the scene by itself needs a `warm.variants` entry (see `WindowLights.flipVisibility`).
-- Quality: "auto" (default) steps down via `render3d/render/AdaptiveQuality.ts`; the idle editor draws every other frame.
+- Quality: "auto" (default) starts by the device tier (`render3d/render/deviceTier.ts`) and steps down / carefully back up via
+  `render3d/render/AdaptiveQuality.ts`; the idle editor draws every other frame. Downloads follow the network tier
+  (`src/assets/tiers.ts`): every new texture needs a `*-lo.webp` half-size copy (`loader.ts#tieredPath`).
 - Neighborhood mini-games: `src/game/minigames/` (contract `types.ts`, one folder per game, venues installed into plots by
   `plots.ts#installVenue`, runtime `render3d/MiniGames.ts`). Game modules are imported by `sampleProject()`: never import
   `store/store.ts` from them at module level (circular import) – use the `MiniGameContext`. Vehicle games list their

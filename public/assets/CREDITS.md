@@ -39,7 +39,8 @@ to glTF, textures resized to 1024 px WebP, meshopt-compressed. Obtained through 
 ## Texture sets – `textures/` (CC0)
 
 Each set is `color.webp` (1024, ambient occlusion lightly baked in), `normal.webp` (1024, OpenGL convention) and
-`rough.webp` (512). Sources marked (M) came through the npm package `com.mavrodiev.asset-library` 1.4.0 (which
+`rough.webp` (512), each with a half-resolution `*-lo.webp` copy (made here with Pillow, same licence) for slow
+connections. Sources marked (M) came through the npm package `com.mavrodiev.asset-library` 1.4.0 (which
 lists their origin and licence), (P) through https://github.com/mohammedemara48-code/police-command
 (`public/textures/`, CC0).
 
@@ -57,6 +58,9 @@ lists their origin and licence), (P) through https://github.com/mohammedemara48-
 | `marble` | marble-white | ambientCG Marble012 – https://ambientcg.com/view?id=Marble012 (M) | CC0 1.0 |
 | `floor-tiles-large` | porcelain-grey | Poly Haven "Large Floor Tiles 02" – https://polyhaven.com/a/large_floor_tiles_02 (M) | CC0 1.0 |
 | `floor-tiles-terracotta` | terracotta-tiles | Poly Haven "Floor Tiles 08" – https://polyhaven.com/a/floor_tiles_08 (M) | CC0 1.0 |
+| `parquet` | oak-planks, walnut-planks (brightened to light oak; walnut tinted) | Poly Haven "Rectangular Parquet" – https://polyhaven.com/a/rectangular_parquet (M) | CC0 1.0 |
+| `carpet` | carpet-beige, carpet-grey, carpet-blue (neutral grey, tinted per finish) | ambientCG Carpet011 – https://ambientcg.com/view?id=Carpet011 (M) | CC0 1.0 |
+| `concrete` | concrete-smooth, concrete-polished (neutral grey, tinted per finish) | ambientCG Concrete034 – https://ambientcg.com/view?id=Concrete034 (M) | CC0 1.0 |
 | `kit/wood` | `M.wood` (neutral grey detail, tinted by the material colour) | ambientCG Wood048 – https://ambientcg.com/view?id=Wood048 (M) | CC0 1.0 |
 | `kit/fabric` | `M.fabric` (the same) | ambientCG Fabric019 – https://ambientcg.com/view?id=Fabric019 (M) | CC0 1.0 |
 | `kit/marble` | `M.marble` (the same) | ambientCG Marble012 – https://ambientcg.com/view?id=Marble012 (M) | CC0 1.0 |

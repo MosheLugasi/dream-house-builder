@@ -14,7 +14,7 @@ import {
   trackTexture,
 } from './textureGen';
 import { CATALOG, type FinishSpec } from './catalog';
-import { hasDom, loadTexture } from '../assets/loader';
+import { hasDom, loadTexture, onAssetTier } from '../assets/loader';
 import { applyShaderPatches } from './shaderPatches';
 
 export { setMaxAnisotropy } from './textureGen';
@@ -295,6 +295,16 @@ function loadPhoto(spec: FinishSpec, mat: THREE.MeshStandardMaterial): void {
       if (progressive && spec.res > PREVIEW_RES && !mat.userData.photo) queueUpgrade(spec, mat);
     });
 }
+
+// the connection turned out faster than first thought (light tier → standard): swap the photographic
+// sets to their sharp pictures in place, one after the other as they arrive
+onAssetTier((t) => {
+  if (t === 'lite') return;
+  for (const [id, mat] of materialCache) {
+    const spec = specById.get(id);
+    if (spec?.photo && mat.userData.photo) loadPhoto(spec, mat);
+  }
+});
 
 function queueUpgrade(spec: FinishSpec, mat: THREE.MeshStandardMaterial): void {
   upgradeQueue.push({ spec, mat });

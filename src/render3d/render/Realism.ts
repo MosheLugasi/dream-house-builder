@@ -8,7 +8,7 @@ import { Grass } from './Grass';
 import { IndoorAmbient } from './IndoorAmbient';
 import { BLOOM_KNEE, RenderPipeline } from './Pipeline';
 import { PRESETS, type RenderPreset } from './presets';
-import { QUALITY_STEPS, type QualityStep } from './AdaptiveQuality';
+import { NEUTRAL_STEP, type QualityStep } from './AdaptiveQuality';
 import { WindowLights } from './WindowLights';
 
 /** What the renderer needs to know about the frame being drawn. */
@@ -40,19 +40,19 @@ export class Realism {
   /** look parameters (tuned against screenshots; exposed for experiments from the console) */
   readonly tune = {
     /** sky light left inside rooms: diffuse and reflections */
-    indoorDiffuse: 0.45,
+    indoorDiffuse: 0.42,
     indoorSpecular: 0.2,
     /** brightness of the view out of a window, × daylight × environment intensity */
-    windowRadiance: 8,
+    windowRadiance: 10,
     /** exposure multiplier inside by day (the eye adapts to the darker room) */
-    indoorExposure: 2,
+    indoorExposure: 2.5,
     /** … and by night (a lamp-lit room) */
     indoorExposureNight: 2.3,
     /** the ceilings' fake bounce light in walk mode by day / by night (1 = as in the editor) */
     ceilingDay: 0.35,
     ceilingNight: 0.8,
-    contrast: 0.22,
-    saturation: 1.06,
+    contrast: 0.3,
+    saturation: 1.05,
     vignette: 0.15,
   };
   /** eye adaptation: exposure multiplier, follows the walker in and out of buildings */
@@ -84,7 +84,7 @@ export class Realism {
   private onInput = (): void => this.pipeline.invalidate();
 
   /** automatic quality step on top of the preset (see AdaptiveQuality.ts) */
-  step: QualityStep = QUALITY_STEPS[0];
+  step: QualityStep = NEUTRAL_STEP;
   /** multiplier of the sun's shadow map sizes (automatic quality) */
   get shadowScale(): number {
     return this.step.shadow;
@@ -96,7 +96,7 @@ export class Realism {
     return Math.min(window.devicePixelRatio || 1, this.preset.pixelRatioCap) * this.step.scale;
   }
 
-  setQuality(q: Quality, width: number, height: number, step: QualityStep = QUALITY_STEPS[0]): void {
+  setQuality(q: Quality, width: number, height: number, step: QualityStep = NEUTRAL_STEP): void {
     const preset = PRESETS[q] ?? PRESETS.high;
     this.preset = preset;
     this.step = step;
@@ -107,6 +107,7 @@ export class Realism {
     sun.shadow.map?.dispose();
     sun.shadow.map = null;
     this.windows.setPoolSize(preset.windowLights);
+    if (preset.grass) this.grass.setLevel(preset.grass);
     this.lamps.setShadowCasters(preset.lampShadows);
     sun.shadow.radius = preset.sharpShadows ? 1.4 : 2.5;
     this.pipeline.configure(preset, width, height, ratio);
@@ -166,9 +167,10 @@ export class Realism {
 
     setCeilingGlow(f.walking && this.preset.indoorAmbient ? t.ceilingDay + (t.ceilingNight - t.ceilingDay) * atm.night : 1);
 
-    // lawns grow real blades around the camera on ultra
-    if (this.preset.grass) this.grass.setProject(f.project);
-    this.grass.update(this.camera, this.preset.grass);
+    // lawns grow real blades around the camera (high: a lighter patch; automatic quality may drop them)
+    const grass = this.preset.grass > 0 && this.step.grass !== false;
+    if (grass) this.grass.setProject(f.project);
+    this.grass.update(this.camera, grass);
 
     // eye adaptation: a room by day is darker than the street, the eye (camera) opens up
     let wantAdapt = f.walking && f.indoors && this.preset.indoorAmbient ? t.indoorExposure + (t.indoorExposureNight - t.indoorExposure) * atm.night : 1;

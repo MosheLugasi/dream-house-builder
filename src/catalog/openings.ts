@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Opening, OpeningType } from '../model/types';
+import { applyShaderPatches } from '../materials/shaderPatches';
 
 /**
  * Doors & windows catalog.
@@ -38,12 +39,30 @@ const mats = {
     metalness: 0,
     transparent: true,
     opacity: 0.2,
-    envMapIntensity: 0.45,
+    envMapIntensity: 1,
     depthWrite: false,
     side: THREE.DoubleSide,
   }),
   stone: new THREE.MeshStandardMaterial({ color: '#d9d5cc', roughness: 0.6 }),
 };
+
+// Glass reflects the sky like glass: its reflection is not faded by the opacity (premultiplied alpha), and
+// it turns into a mirror at grazing angles (Fresnel), so windows read as glass from the street.
+mats.glass.premultipliedAlpha = true;
+mats.glass.onBeforeCompile = (s) => {
+  applyShaderPatches(s);
+  s.fragmentShader = s.fragmentShader
+    .replace(
+      '#include <opaque_fragment>',
+      `float glassF = pow(1.0 - saturate(abs(dot(normal, normalize(vViewPosition)))), 5.0);
+      float glassA = mix(diffuseColor.a, 1.0, glassF * 0.8);
+      gl_FragColor = vec4((totalDiffuse + totalEmissiveRadiance) * glassA + totalSpecular, glassA);`,
+    )
+    // (the haze fades the pane's own light only: what lies behind it is hazed already)
+    .replace('#include <fog_fragment>', 'vec3 glassPre = gl_FragColor.rgb;\n#include <fog_fragment>\ngl_FragColor.rgb = mix(glassPre, gl_FragColor.rgb, gl_FragColor.a);')
+    .replace('#include <premultiplied_alpha_fragment>', '');
+};
+mats.glass.customProgramCacheKey = () => 'glass-fresnel';
 
 function box(w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0, z = 0, shadow = true): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);

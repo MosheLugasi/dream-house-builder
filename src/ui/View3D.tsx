@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Engine } from '../render3d/Engine';
 import { useStore } from '../store/store';
-import { saveQuality, type QualityChoice } from '../store/quality';
+import { saveQuality, useQualityInfo, type QualityChoice } from '../store/quality';
+import { ASSET_TIER_LABEL } from '../assets/tiers';
 import { Icon } from './icons';
 import { TimeOfDayChips, WalkHUD } from './WalkHUD';
 import { VehiclesButton } from './VehiclePicker';
@@ -35,7 +36,7 @@ function TimeControl() {
 }
 
 const QUALITY_CHOICES: { id: QualityChoice; label: string; title: string }[] = [
-  { id: 'auto', label: 'אוטומטי', title: 'המחשב בוחר: יפה כמה שאפשר, ומוריד איכות לבד אם התצוגה איטית' },
+  { id: 'auto', label: 'אוטומטי', title: 'המחשב בוחר לפי המכשיר והחיבור: יפה כמה שאפשר, ומתאים את האיכות לבד לפי מהירות התצוגה' },
   { id: 'low', label: 'רגיל', title: 'מהיר: בלי אפקטים (למחשבים חלשים)' },
   { id: 'high', label: 'גבוה', title: 'צללים, הצללת סביבה, אור מהחלונות' },
   { id: 'ultra', label: 'אולטרה', title: 'הכי מציאותי: צללים חדים, דשא, החלקת קצוות כשהמצלמה עומדת (דורש כרטיס מסך חזק)' },
@@ -47,13 +48,21 @@ function QualityChips() {
   const auto = useStore((s) => s.view.autoQuality);
   const setView = useStore((s) => s.setView);
   const current: QualityChoice = auto ? 'auto' : quality;
+  const info = useQualityInfo();
+  // automatic: what it chose now and which downloads the connection gets
+  const autoNote = [
+    info.preset ? `כרגע: ${QUALITY_CHOICES.find((c) => c.id === info.preset)?.label}` : '',
+    info.assets ? ASSET_TIER_LABEL[info.assets] : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <div className="chip-group" role="group" aria-label="איכות תצוגה">
       {QUALITY_CHOICES.map((q) => (
         <button
           key={q.id}
           className={`chip ${current === q.id ? 'on' : ''}`}
-          title={q.title}
+          title={q.id === 'auto' && auto && autoNote ? `${q.title}\n${autoNote}` : q.title}
           aria-pressed={current === q.id}
           onClick={() => {
             saveQuality(q.id);

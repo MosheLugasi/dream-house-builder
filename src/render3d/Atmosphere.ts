@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { HdriEnvironment } from './render/HdriEnvironment';
+import { SkyEnvironment } from './render/SkyEnvironment';
+import { installAtmosphericFog } from './render/AtmosphericFog';
+
+// (before any program is compiled: the fog chunks gain aerial perspective)
+installAtmosphericFog();
 
 const smooth = (a: number, b: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -12,18 +17,18 @@ interface Palette {
   zenith: THREE.Color;
   horizon: THREE.Color;
   ground: THREE.Color;
+  /** colour of the haze (≈ the sky at the horizon) */
   fog: THREE.Color;
+  /** haze distance at ground level, m (see render/AtmosphericFog.ts) */
+  haze: number;
 }
-const pal = (zenith: string, horizon: string, ground: string, fog: string): Palette => ({
+const pal = (zenith: string, horizon: string, ground: string, fog: string, haze: number): Palette => ({
   zenith: new THREE.Color(zenith),
   horizon: new THREE.Color(horizon),
   ground: new THREE.Color(ground),
   fog: new THREE.Color(fog),
+  haze,
 });
-// linear-ish working colors of the image-based light for three moments of the day
-const DAY = pal('#bcc8e2', '#f8f5ef', '#b5ac9a', '#cfdde8');
-const DUSK = pal('#7f86b8', '#ffb07a', '#7a6455', '#e2b79a');
-const NIGHT = pal('#0b0f1f', '#1a2036', '#0a0a0e', '#0a0f1c');
 
 /**
  * Sky, sun / moon and ambient light for a time of day.
@@ -47,8 +52,6 @@ export class Atmosphere {
   private stars: THREE.Points;
   private moon: THREE.Sprite;
   private sunDir = new THREE.Vector3();
-  private pmrem: THREE.PMREMGenerator;
-  private envScene = new THREE.Scene();
   private envUniforms = {
     sunDir: { value: new THREE.Vector3() },
     zenith: { value: new THREE.Color() },
@@ -56,11 +59,8 @@ export class Atmosphere {
     ground: { value: new THREE.Color() },
     glow: { value: 1 },
   };
-  private envTarget: THREE.WebGLRenderTarget | null = null;
-  /** the gradient dome rendered into a cube, filtered into `envTarget` (both reused: with the clock
-   * running, a new pre-filtered target was allocated – and the old one freed – every second or so) */
-  private domeCube = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
-  private domeCamera = new THREE.CubeCamera(0.1, 200, this.domeCube);
+  /** the image-based light (pre-filtered sky, written directly: see render/SkyEnvironment.ts) */
+  private env: SkyEnvironment;
   private envHours = -99;
   private envCooldown = 0;
   private fog: THREE.Fog;
@@ -71,12 +71,22 @@ export class Atmosphere {
    * gradient dome. Off: see render/HdriEnvironment.ts.
    */
   useHdri = false;
-  private envFromHdri = false;
   /** how much of the photographed skies' own colour is kept (the rest follows the procedural palette) */
   hdriOwnColor = 0.35;
   private skyIrr = new THREE.Color();
   /** day / dusk / night shares of the current time */
   private moment: [number, number, number] = [1, 0, 0];
+  /** linear working colours of the image-based light and the haze for three moments of the day
+   * (instance fields so that they can be tuned from the console: then call `retune()`) */
+  readonly palette = {
+    day: pal('#9db7e6', '#eef1f2', '#a99f8b', '#c8d6e3', 700),
+    dusk: pal('#6f78b0', '#ffae78', '#6e5a4c', '#e0b090', 450),
+    night: pal('#0b1022', '#1c2238', '#0a0a0e', '#0c1220', 900),
+  };
+  /** light levels (tunable from the console like the palette) */
+  readonly look = { sun: 3.7, moon: 0.34, hemiDay: 0.24, hemiDusk: 0.18, hemiNight: 0.07, env: 0.72, sunColor: new THREE.Color('#fff1dc'), lowSunColor: new THREE.Color('#ff8f4d') };
+  /** the night sky behind the stars: deep blue overhead, the town's glow at the horizon */
+  readonly nightSky = { zenith: new THREE.Color('#050a1c'), horizon: new THREE.Color('#1a2038') };
 
   constructor(
     private renderer: THREE.WebGLRenderer,
@@ -90,6 +100,17 @@ export class Atmosphere {
     u.mieDirectionalG.value = 0.85;
     u.cloudCoverage.value = 0.38;
     u.cloudDensity.value = 0.45;
+    // the Preetham sky is black once the sun has set: a night gradient joins it (behind the stars)
+    u.nightZenith = { value: new THREE.Color() };
+    u.nightHorizon = { value: new THREE.Color() };
+    u.nightAmount = { value: 0 };
+    this.sky.material.fragmentShader = this.sky.material.fragmentShader
+      .replace('uniform float time;', 'uniform float time;\nuniform vec3 nightZenith;\nuniform vec3 nightHorizon;\nuniform float nightAmount;')
+      .replace(
+        'gl_FragColor = vec4( texColor, 1.0 );',
+        `texColor += mix( nightHorizon, nightZenith, pow( clamp( direction.y + 0.02, 0.0, 1.0 ), 0.45 ) ) * nightAmount;
+			gl_FragColor = vec4( texColor, 1.0 );`,
+      );
     scene.add(this.sky);
 
     // stars
@@ -150,35 +171,17 @@ export class Atmosphere {
     this.sun.shadow.radius = 2.5;
     scene.add(this.sun, this.sun.target, this.hemi);
 
-    // image based lighting: a soft gradient dome, re-rendered when the time changes
-    this.pmrem = new THREE.PMREMGenerator(renderer);
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(50, 48, 24),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        uniforms: this.envUniforms,
-        vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-        fragmentShader: `
-          varying vec3 vDir; uniform vec3 sunDir; uniform vec3 zenith; uniform vec3 horizon; uniform vec3 ground; uniform float glow;
-          void main(){
-            vec3 d = normalize(vDir);
-            vec3 col = d.y > 0.0 ? mix(horizon, zenith, pow(d.y, 0.55)) : mix(horizon * 0.75, ground, pow(-d.y, 0.35));
-            float s = max(dot(d, sunDir), 0.0);
-            col += vec3(1.0, 0.9, 0.74) * (pow(s, 90.0) * 5.0 + pow(s, 6.0) * 0.3) * glow;
-            gl_FragColor = vec4(col, 1.0);
-          }`,
-      }),
-    );
-    this.envScene.add(dome);
+    // image based lighting: the gradient sky (or the photographed skies) pre-filtered when the time changes
+    this.env = new SkyEnvironment(renderer);
     this.hdri = new HdriEnvironment(renderer);
     this.hdri.onReady = () => {
       this.envHours = -99;
       this.envCooldown = 0;
     };
-    this.fog = new THREE.Fog('#cfdde8', 160, 620);
+    // (near / far mean haze distance / the world's edge: see render/AtmosphericFog.ts)
+    this.fog = new THREE.Fog('#cfdde8', 700, 620);
     scene.fog = this.fog;
-    scene.environmentIntensity = 0.75;
+    scene.environmentIntensity = this.look.env;
   }
 
   /** Sun direction for an hour of the day (0…24). */
@@ -208,11 +211,12 @@ export class Atmosphere {
     this.moon.visible = night > 0.01;
 
     // main light: the sun, handing over to the moon after dusk
-    const sunI = 3.1 * smooth(-1.5, 10, elev);
-    const moonI = 0.34 * night;
+    const L = this.look;
+    const sunI = L.sun * smooth(-1.5, 10, elev);
+    const moonI = L.moon * night;
     if (sunI >= moonI) {
       this.lightDir.copy(this.sunDir);
-      this.sun.color.set('#ff8f4d').lerp(new THREE.Color('#fff1dc'), smooth(0, 22, elev));
+      this.sun.color.copy(L.lowSunColor).lerp(L.sunColor, smooth(0, 22, elev));
       this.sun.intensity = sunI;
     } else {
       this.lightDir.set(-this.sunDir.x * 0.6, Math.max(0.45, -this.sunDir.y), -this.sunDir.z * 0.6 - 0.35).normalize();
@@ -221,11 +225,13 @@ export class Atmosphere {
     }
     this.moon.position.copy(this.lightDir).multiplyScalar(850);
 
-    this.hemi.intensity = 0.35 * day + 0.2 * dusk + 0.07 * night;
+    this.hemi.intensity = L.hemiDay * day + L.hemiDusk * dusk + L.hemiNight * night;
+    this.scene.environmentIntensity = L.env;
     this.hemi.color.set('#fff9f0').lerp(new THREE.Color('#7f8fc8'), night);
     this.hemi.groundColor.set('#b3a78f').lerp(new THREE.Color('#1c1d28'), night);
 
-    const mix = (k: keyof Palette, target: THREE.Color) =>
+    const { day: DAY, dusk: DUSK, night: NIGHT } = this.palette;
+    const mix = (k: 'zenith' | 'horizon' | 'ground' | 'fog', target: THREE.Color) =>
       target.setRGB(
         DAY[k].r * day + DUSK[k].r * dusk + NIGHT[k].r * night,
         DAY[k].g * day + DUSK[k].g * dusk + NIGHT[k].g * night,
@@ -235,6 +241,11 @@ export class Atmosphere {
     mix('horizon', this.envUniforms.horizon.value);
     mix('ground', this.envUniforms.ground.value);
     mix('fog', this.fog.color);
+    this.fog.near = DAY.haze * day + DUSK.haze * dusk + NIGHT.haze * night;
+    const su = this.sky.material.uniforms;
+    su.nightZenith.value.copy(this.nightSky.zenith);
+    su.nightHorizon.value.copy(this.nightSky.horizon);
+    su.nightAmount.value = night;
     this.envUniforms.sunDir.value.copy(this.lightDir);
     this.envUniforms.glow.value = day + dusk * 0.8 + night * 0.05;
     // (tuned for the Neutral tone curve, which keeps the darks of the night brighter than ACES did)
@@ -250,44 +261,46 @@ export class Atmosphere {
     this.sky.material.uniforms.cloudDensity.value = 0.45 - 0.2 * night;
   }
 
+  /**
+   * Mix the photographed skies into the image-based light (fast connection on a capable device: see
+   * assets/tiers.ts). They download and pre-filter in idle slots; until then the gradient sky lights.
+   */
+  setHdri(on: boolean): void {
+    if (on === this.useHdri) return;
+    this.useHdri = on;
+    if (on) this.hdri.load();
+    this.envHours = -99;
+    this.envCooldown = 0;
+  }
+
   /** Call every frame. */
   update(dt: number, camera: THREE.Camera): void {
     this.sky.material.uniforms.time.value += dt;
     this.sky.position.copy(camera.position);
     this.stars.position.copy(camera.position);
     this.moon.position.copy(camera.position).addScaledVector(this.lightDir, 850);
-    // the environment map is costly to re-render: follow the clock in steps
+    // the environment follows the clock in small steps (cheap: render/SkyEnvironment.ts)
     this.envCooldown -= dt;
-    // (small steps: with the clock running, a big step was a visible jump of the ambient light)
-    if (Math.abs(this.hours - this.envHours) > 0.04 && this.envCooldown <= 0) {
+    if (Math.abs(this.hours - this.envHours) > 0.01 && this.envCooldown <= 0) {
       this.envHours = this.hours;
-      this.envCooldown = 0.6;
+      this.envCooldown = 0.12;
       if (this.useHdri) this.hdri.load();
-      const eq = this.useHdri ? this.hdriTexture() : null;
-      if (eq) {
-        // (the same pre-filtered target is refilled each time)
-        const reuse = this.envFromHdri ? this.envTarget : null;
-        const next = this.pmrem.fromEquirectangular(eq, reuse as THREE.WebGLCubeRenderTarget | null);
-        if (next !== this.envTarget) this.envTarget?.dispose();
-        this.envTarget = next;
-        this.envFromHdri = true;
-      } else {
-        this.domeCamera.update(this.renderer, this.envScene);
-        const reuse = this.envFromHdri ? null : this.envTarget;
-        const next = this.pmrem.fromCubemap(this.domeCube.texture, reuse as THREE.WebGLCubeRenderTarget | null);
-        if (next !== this.envTarget) this.envTarget?.dispose();
-        this.envTarget = next;
-        this.envFromHdri = false;
-      }
-      this.scene.environment = this.envTarget.texture;
+      const u = this.envUniforms;
+      this.env.update({
+        gradient: { zenith: u.zenith.value, horizon: u.horizon.value, ground: u.ground.value },
+        sunDir: u.sunDir.value,
+        glow: u.glow.value,
+        photos: this.useHdri ? this.hdriPhotos() : undefined,
+      });
+      if (this.scene.environment !== this.env.texture) this.scene.environment = this.env.texture;
     }
   }
 
-  /** The blended photographed sky for now (null while not loaded). */
-  private hdriTexture(): THREE.Texture | null {
+  /** The photographed skies for now (none while they are not ready). */
+  private hdriPhotos() {
     const z = this.envUniforms.zenith.value;
     const h = this.envUniforms.horizon.value;
-    // cosine-weighted mean of the procedural dome's upper half (see its shader)
+    // cosine-weighted mean of the procedural dome's upper half (see SkyEnvironment.gradientAt)
     const irr = this.skyIrr.setRGB(0, 0, 0);
     let wsum = 0;
     for (let k = 0; k < 16; k++) {
@@ -299,14 +312,15 @@ export class Atmosphere {
       wsum += y;
     }
     irr.multiplyScalar(1 / wsum);
-    return this.hdri.render({
-      weights: this.moment,
-      skyIrradiance: irr,
-      ownColor: this.hdriOwnColor,
-      sunDir: this.envUniforms.sunDir.value,
-      glow: this.envUniforms.glow.value,
-      ground: this.envUniforms.ground.value,
-    });
+    return this.hdri.photos({ weights: this.moment, skyIrradiance: irr, ownColor: this.hdriOwnColor, sunDir: this.envUniforms.sunDir.value });
+  }
+
+  /** Apply changed palette / look values (console tuning). */
+  retune(): void {
+    const h = this.hours;
+    this.hours = -1;
+    this.setTime(h);
+    this.refreshEnvironment();
   }
 
   /** Re-render the environment now (e.g. after switching between photographed and procedural). */
@@ -317,8 +331,6 @@ export class Atmosphere {
 
   dispose(): void {
     this.hdri.dispose();
-    this.envTarget?.dispose();
-    this.domeCube.dispose();
-    this.pmrem.dispose();
+    this.env.dispose();
   }
 }
