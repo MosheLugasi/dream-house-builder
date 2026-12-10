@@ -44,7 +44,7 @@ src/
                          פריימים מרועדים כשהמצלמה עומדת; צילום מוגדל ב־photo()), WindowLights.ts (אור יום דרך החלונות:
                          RectAreaLight), IndoorAmbient.ts (פחות "שמיים" בתוך חדרים: מסכת חדרים + תיקון שיידר משותף,
                          materials/shaderPatches.ts; ערוץ כחול = אור יום שדועך הרחק מהחלונות, גוון חם לאור המוחזר),
-                         ContactShadows.ts (צללי מגע רכים מתחת לרהיטים: מפה קטנה מלמעלה סביב המצלמה), Grass.ts (דשא תלת־ממדי סביב המצלמה); צללי מנורות בלילה ב־LightManager;
+                         ContactShadows.ts (צללי מגע רכים מתחת לרהיטים: מפה קטנה מלמעלה סביב המצלמה; לא באיכות נמוכה), Grass.ts (דשא תלת־ממדי סביב המצלמה); צללי מנורות בלילה ב־LightManager;
                          ShaderWarmup.ts (הידור שיידרים מראש, ראו "ביצועים"), AdaptiveQuality.ts (איכות "אוטומטית"),
                          deviceTier.ts (דרגת המכשיר: כרטיס המסך לפי מחרוזת ה־renderer, זיכרון, ליבות, טלפון),
                          SkyEnvironment.ts (תאורת השמיים IBL מחושבת ישירות לכל שעה, בלי PMREM), HdriEnvironment.ts (שמיים
