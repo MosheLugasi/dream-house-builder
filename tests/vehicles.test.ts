@@ -315,3 +315,56 @@ describe('room to drive off', () => {
     expect(Math.cos(s.heading)).toBeLessThan(0.5);
   });
 });
+
+describe('asking a traffic driver for a ride', () => {
+  const road = (): [number, number][] => Array.from({ length: 20 }, (_, i) => [i - 10, 0] as [number, number]);
+  const setup = async () => {
+    const { Traffic } = await import('../src/render3d/Traffic');
+    const { DEFAULT_LOOK } = await import('../src/render3d/characterTypes');
+    const t = new Traffic();
+    const said: string[] = [];
+    t.onSay = (s) => said.push(s);
+    t.setRoads(road(), () => 0, () => DEFAULT_LOOK);
+    // (one car on a straight east-west road; internal state is read for the checks)
+    const car = (t as unknown as { cars: { pos: { x: number; y: number }; heading: number; speed: number; driver: unknown; borrowed: boolean; vehicle: WalkVehicle }[] }).cars[0];
+    const me = { pos: { x: 0, y: 0 }, y: 0, driving: false, currentVehicle: null as WalkVehicle | null };
+    const step = (s: number) => {
+      for (let i = 0; i < Math.round(s * 30); i++) t.update(1 / 30, me as unknown as WalkController, () => {});
+    };
+    return { t, car, me, said, step };
+  };
+
+  it('a car stops for a child in front of it and waits while they walk up to the door', async () => {
+    const { car, me, step } = await setup();
+    step(2);
+    expect(car.speed).toBeGreaterThan(1);
+    const fx = Math.sin(car.heading);
+    const fz = Math.cos(car.heading);
+    // stand on the road ahead of it
+    me.pos = { x: car.pos.x + fx * 4.5, y: car.pos.y + fz * 4.5 };
+    step(2.5);
+    expect(Math.abs(car.speed)).toBeLessThan(0.05);
+    // walk to the driver's door (+X side of the car): it keeps waiting
+    me.pos = { x: car.pos.x + fz * 2.2, y: car.pos.y - fx * 2.2 };
+    step(4);
+    expect(Math.abs(car.speed)).toBeLessThan(0.05);
+    // ... but not for ever
+    step(8);
+    expect(car.speed).toBeGreaterThan(0.5);
+  });
+
+  it('the driver stops, steps out, says something kind, and the car is lent to the player', async () => {
+    const { car, me, said, step } = await setup();
+    step(2);
+    me.pos = { x: car.pos.x + Math.cos(car.heading) * 2.2, y: car.pos.y - Math.sin(car.heading) * 2.2 };
+    const wait = car.vehicle.handover!();
+    expect(wait).toBeGreaterThan(1);
+    expect(car.driver).toBeTruthy();
+    step(wait + 0.5);
+    expect(car.driver).toBeNull();
+    expect(said.length).toBe(1);
+    expect(said[0]).toMatch(HEBREW);
+    expect(car.borrowed).toBe(true);
+    expect(car.vehicle.handover!()).toBe(0);
+  });
+});

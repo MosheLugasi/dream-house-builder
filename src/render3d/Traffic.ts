@@ -35,6 +35,8 @@ interface Car {
   target: Vec2;
   box: WalkBox;
   honked: number;
+  /** seconds it has waited for a child standing next to it (who may ask for a ride) */
+  waited: number;
   /** physics: seconds left standing still after being hit (hazard lights blink) */
   crashed: number;
   hazard: THREE.Group | null;
@@ -201,6 +203,7 @@ export class Traffic {
         target: this.lanePoint(cell, dir, 1),
         box: { id: `traffic-${n}`, x: start.x, y: start.y, hw: def.size.w / 2, hd: def.size.d / 2, rotation: -heading, y0: 0, y1: def.size.h },
         honked: 0,
+        waited: 0,
         crashed: 0,
         hazard,
         intent: { speed: 0, yawRate: 0, ...TRAFFIC_TYRES },
@@ -538,9 +541,17 @@ export class Traffic {
         return along > 0 && along < 5 + car.speed * 0.9 + margin && across < 1.5 + margin * 0.3;
       };
       if (walker.y < 1 && ahead(me, walker.driving ? 1.5 : 0)) blocked = true;
+      // stopped for a child who walks up to it: the driver waits a little (they may ask for a ride)
+      const askReach = Math.max(car.def.size.w, car.def.size.d) / 2 + 1.6;
+      const waiting = !walker.driving && walker.y < 1 && toMe < askReach && car.speed < 1.5 && car.waited < 10;
+      if (waiting) car.waited += dt;
+      else if (toMe > askReach + 2) car.waited = 0;
       if (obstacle && ahead({ x: obstacle.x, y: obstacle.z }, 2)) blocked = true;
       for (const other of this.cars) if (other !== car && ahead(other.pos, 2)) blocked = true;
       car.honked -= dt;
+      // (no honking at the child it waits for)
+      if (waiting) car.honked = Math.max(car.honked, 2);
+      blocked ||= waiting;
       if (blocked && car.speed < 0.3 && car.honked <= 0 && Math.hypot(me.x - car.pos.x, me.y - car.pos.y) < 7) {
         car.honked = 6;
         onHonk();
