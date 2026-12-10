@@ -52,28 +52,22 @@ export function siteObstacleSurfaces(props: FurnitureItem[], groundAt: (x: numbe
   return out;
 }
 
-// The store is loaded lazily: the store builds the starter project, which imports the mini-game registry,
-// which imports this module – a static import would be a cycle. (Function declarations only, for the same reason.)
-const holder: { store?: typeof import('../../../store/store') } = {};
+// The site's props come from the store, which builds the starter project, which imports the mini-game
+// registry, which imports this module – importing the store here would be a cycle. So the module that
+// already imports both (minigames/install.ts, loaded by the engine that builds walk worlds) hands them in.
+// (Function declarations only, for the same reason.)
+const holder: { siteProps?: () => FurnitureItem[] } = {};
 function decorate(world: WalkWorld): void {
-  const props = holder.store?.useStore.getState().project.site.props;
+  const props = holder.siteProps?.();
   if (props) addSurfaces(world, siteObstacleSurfaces(props, world.groundAt));
 }
 
 /** Register the decorator (idempotent; safe in Node – it only runs when a walk world is built). */
 export function installObstacleSurfaces(): void {
   addWalkWorldDecorator(decorate);
-  // only the app builds walk worlds (tests call siteObstacleSurfaces directly)
-  if (!holder.store && typeof window !== 'undefined') loadStore(0);
 }
 
-function loadStore(attempt: number): void {
-  import('../../../store/store').then(
-    (m) => {
-      holder.store = m;
-    },
-    () => {
-      if (attempt < 5) setTimeout(() => loadStore(attempt + 1), 50);
-    },
-  );
+/** Where the decorator reads the placed props of the site from (the current project). */
+export function bindObstacleSiteProps(siteProps: () => FurnitureItem[]): void {
+  holder.siteProps = siteProps;
 }

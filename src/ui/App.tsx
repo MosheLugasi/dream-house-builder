@@ -26,6 +26,8 @@ const TOOL_HINTS: Record<Tool['type'], string> = {
   building: 'לחצו על המפה כדי למקם את המבנה · R לסיבוב',
   balcony: 'קרבו את העכבר לקיר חיצוני ולחצו · או גררו לאורך הקיר כדי לקבוע את הרוחב',
 };
+/** the neighborhood has no walls or rooms to pick */
+const SITE_SELECT_HINT = 'לחצו על מבנה, פריט או שטח כדי לבחור · גררו כדי להזיז · לחיצה כפולה נכנסת למבנה';
 
 export function App() {
   const mode = useStore((s) => s.mode);
@@ -85,7 +87,7 @@ export function App() {
           <Plan2D active={mode === 'plan'} />
           {(seen3d || mode === 'view3d' || mode === 'walk') && <View3D active={mode === 'view3d' || mode === 'walk'} onAvatar={() => setDialog('avatar')} />}
           {scope === 'building' && (mode === 'plan' || mode === 'view3d') && <LevelBar />}
-          {mode !== 'walk' && <div className="statusbar">{TOOL_HINTS[tool.type]}</div>}
+          {mode !== 'walk' && <div className="statusbar">{scope === 'site' && tool.type === 'select' ? SITE_SELECT_HINT : TOOL_HINTS[tool.type]}</div>}
         </main>
         {mode !== 'walk' && <Inspector />}
       </div>

@@ -81,9 +81,9 @@ export function TopBar({
             👤
           </button>
         )}
-        <button className="text-btn" onClick={onProjects}>
+        <button className="text-btn" onClick={onProjects} title="הפרויקטים שלי">
           <Icon name="folder" size={18} />
-          הפרויקטים שלי
+          <span className="btn-label">הפרויקטים שלי</span>
         </button>
         <button
           className="text-btn"
@@ -94,11 +94,11 @@ export function TopBar({
           }}
         >
           <Icon name="download" size={18} />
-          גיבוי לקובץ
+          <span className="btn-label">גיבוי לקובץ</span>
         </button>
         <button className="text-btn" title="פתיחת קובץ גיבוי" onClick={() => fileRef.current?.click()}>
           <Icon name="upload" size={18} />
-          פתיחת קובץ
+          <span className="btn-label">פתיחת קובץ</span>
         </button>
         <input
           ref={fileRef}

@@ -377,4 +377,19 @@ describe('rigid-body world (Rapier)', () => {
     expect(Number.isFinite(bin.position.y)).toBe(true);
     physics.dispose();
   });
+
+  it('a prop rebuilt while it was still settling (its holder replaced) does not crash the solver', async () => {
+    const { physics, scene, world, place } = await makeWorld();
+    place('bin', 'trash-bin', 0, 0);
+    physics.setWorld(world);
+    // the walk world is rebuilt with a new holder for the same item (a building furnished as you come near)
+    const holder = new THREE.Group();
+    holder.position.set(0, 0, 0);
+    scene.add(holder);
+    world.items = world.items!.map((it) => (it.id === 'bin' ? { ...it, holder } : it));
+    physics.setWorld(world);
+    for (let i = 0; i < 40; i++) physics.step(1 / 60, { x: 30, y: 0, z: 30, active: false });
+    expect(physics.isDisplaced('bin')).toBe(false);
+    physics.dispose();
+  });
 });

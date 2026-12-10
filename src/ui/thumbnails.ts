@@ -5,6 +5,10 @@ import { getFurniture, resolveColors } from '../catalog';
 /**
  * Lazily renders small 3D previews of catalog items with one shared offscreen renderer.
  * Results are cached as data URLs; listeners are notified when a thumbnail becomes ready.
+ *
+ * Nothing here may block the page: the renderer is set up in idle time, one step per task, shaders are
+ * compiled in parallel where the browser can (`compileAsync`) and the image is read back only once the
+ * GPU has finished drawing it (a fence) – the first preview used to stall the page for over a second.
  */
 const SIZE = 160;
 const cache = new Map<string, string>();
@@ -15,18 +19,49 @@ let busy = false;
 const custom = new Map<string, { build: () => THREE.Object3D; dir?: [number, number, number] }>();
 let ctx: { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; slot: THREE.Group } | null | undefined;
 
-function init(): typeof ctx {
+/** resolves in a later task, when the page is idle (or after `timeout` ms at the latest) */
+function idle(timeout = 400): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout });
+    else setTimeout(resolve, 0);
+  });
+}
+
+/** resolves once the GPU has executed every command issued so far (polled, never blocking the page) */
+function gpuFinished(renderer: THREE.WebGLRenderer): Promise<void> {
+  const gl = renderer.getContext();
+  const sync = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+  if (!sync) return Promise.resolve();
+  const gl2 = gl as WebGL2RenderingContext;
+  gl2.flush();
+  return new Promise((resolve) => {
+    let tries = 0;
+    const poll = () => {
+      if (gl2.isContextLost() || gl2.getSyncParameter(sync, gl2.SYNC_STATUS) === gl2.SIGNALED || ++tries > 300) {
+        gl2.deleteSync(sync);
+        resolve();
+      } else setTimeout(poll, 16);
+    };
+    setTimeout(poll, 16);
+  });
+}
+
+async function init(): Promise<typeof ctx> {
   if (ctx !== undefined) return ctx;
   try {
+    await idle();
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setSize(SIZE, SIZE);
     renderer.setPixelRatio(1);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     const scene = new THREE.Scene();
+    await idle();
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
     scene.environmentIntensity = 0.8;
+    await gpuFinished(renderer);
     const key = new THREE.DirectionalLight('#ffffff', 2.2);
     key.position.set(3, 6, 4);
     scene.add(key);
@@ -44,8 +79,8 @@ export function registerThumbnail(id: string, build: () => THREE.Object3D, dir?:
   if (!custom.has(id)) custom.set(id, { build, dir });
 }
 
-function renderOne(id: string): string | null {
-  const c = init();
+async function renderOne(id: string): Promise<string | null> {
+  const c = await init();
   const extra = custom.get(id);
   const def = extra ? undefined : getFurniture(id);
   if (!c || (!def && !extra)) return null;
@@ -64,11 +99,17 @@ function renderOne(id: string): string | null {
   const dir = new THREE.Vector3(...(extra?.dir ?? [0.62, 0.52, 0.78])).normalize();
   c.camera.position.copy(center).addScaledVector(dir, dist);
   c.camera.lookAt(center);
-  c.renderer.render(c.scene, c.camera);
-  const url = c.renderer.domElement.toDataURL('image/png');
-  c.slot.clear();
-  if (extra) obj.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-  return url;
+  try {
+    await c.renderer.compileAsync(c.scene, c.camera);
+    c.renderer.render(c.scene, c.camera);
+    await gpuFinished(c.renderer);
+    return c.renderer.domElement.toDataURL('image/png');
+  } catch {
+    return null;
+  } finally {
+    c.slot.clear();
+    if (extra) obj.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+  }
 }
 
 function pump(): void {
@@ -77,14 +118,15 @@ function pump(): void {
   if (!id) return;
   busy = true;
   setTimeout(() => {
-    const url = renderOne(id);
-    busy = false;
-    if (url) {
-      cache.set(id, url);
-      waiting.get(id)?.forEach((fn) => fn(url));
-    }
-    waiting.delete(id);
-    pump();
+    void renderOne(id).then((url) => {
+      busy = false;
+      if (url) {
+        cache.set(id, url);
+        waiting.get(id)?.forEach((fn) => fn(url));
+      }
+      waiting.delete(id);
+      pump();
+    });
   }, 0);
 }
 

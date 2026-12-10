@@ -172,6 +172,10 @@ function createPreview(canvas: HTMLCanvasElement, look: CharacterLook): PreviewA
       env.dispose();
       pmrem.dispose();
       renderer.dispose();
+      // release the WebGL context now: the browser keeps only ~16, and when the dialog has been opened
+      // that often the oldest one – the main 3D view's – would be lost. Not while the canvas stays in
+      // the page (React StrictMode mounts the effect twice on the same canvas and context)
+      if (!canvas.isConnected) renderer.forceContextLoss();
     },
   };
 }
@@ -248,13 +252,17 @@ export function CharacterCreator(props: { look: CharacterLook; onChange(look: Ch
   useEffect(() => {
     previewRef.current?.setCloseUp(closeUp);
   }, [closeUp]);
+  // registered once: the editors also handle Escape (setTool), the re-render that follows runs between
+  // the listeners of the same key press, and a listener re-added then would miss it
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') closeRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
 
   const set = (patch: Partial<CharacterLook>) => onChange({ ...look, ...patch });
   const dress = look.topStyle === 'dress';

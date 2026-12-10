@@ -46,7 +46,7 @@ import type { MiniGameId } from '../game/minigames/meta';
 import { installMiniGameVenue, needsVenue } from '../game/minigames/install';
 import { randomLook } from './characterTypes';
 import { LightManager, type LampSource } from './LightManager';
-import { emptyWorld, seatsOf, WalkController, type WalkVehicle, type WalkWorld } from './WalkController';
+import { collideCircle, emptyWorld, seatsOf, WalkController, type WalkVehicle, type WalkWorld } from './WalkController';
 import { VehicleSummoner } from './VehicleSummoner';
 import { findSpawnSpot } from './vehicleSpots';
 import { useVehicles, type VehicleRequest } from '../store/vehicles';
@@ -579,10 +579,9 @@ export class Engine {
         const p = { x: sign.x + fx * 2.2, y: sign.y + fy * 2.2 };
         this.walk.teleport(p, Math.atan2(fx, fy), groundHeight(this.roads, p.x, p.y));
       }
-      this.games.start(id);
     };
-    // let the walk world (and a freshly built venue) appear first
-    setTimeout(go, 250);
+    // let the walk world (and a freshly built venue) appear first: built, spawned and its shaders ready
+    this.games.startWhenReady(id, () => this.mode === 'walk' && !this.dirty && !this.pendingSpawn && !this.preparing, go);
   }
 
   /**
@@ -1196,7 +1195,11 @@ export class Engine {
       const def = getFurniture(f.catalogId);
       if (def?.vehicle && entry) world.vehicles.push({ id: f.id, def, holder: entry.holder });
     }
-    this.stars.build(project, world.groundAt);
+    this.stars.build(project, world.groundAt, (x, y, h) => {
+      const at = { x, y };
+      collideCircle(world, at, 0.35, h);
+      return Math.hypot(at.x - x, at.y - y) < 0.3;
+    });
     this.traffic.setRoads(project.site.roads, world.groundAt, randomLook);
     world.boxes.push(...this.traffic.boxes);
     // every car on the street can be borrowed (its driver gets out), and the summoned vehicle joins in

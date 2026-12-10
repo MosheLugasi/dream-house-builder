@@ -25,6 +25,12 @@ body,
   overflow: hidden;
   background: var(--bg);
 }
+/* overlays that animate past the window edge (the big 3‑2‑1‑צא!, banners) must never make the page
+   scrollable: positioned against #root and clipped there (clip, unlike hidden, cannot be scrolled at all) */
+#root {
+  position: relative;
+  overflow: clip;
+}
 button {
   font: inherit;
   color: inherit;
@@ -746,10 +752,15 @@ kbd {
   .inspector {
     display: none;
   }
-  .text-btn {
-    font-size: 0;
-    gap: 0;
+}
+/* the top bar is ~1430 px wide with its text labels: below that the file buttons keep only their icons (the
+   emoji buttons ⭐ 🎮 👤 have no label to drop and stay visible); the project name needs ~1220 px */
+@media (max-width: 1480px) {
+  .btn-label {
+    display: none;
   }
+}
+@media (max-width: 1240px) {
   .project-name {
     display: none;
   }
@@ -1195,6 +1206,15 @@ kbd {
 }
 .mode-walk .time-control {
   top: 56px;
+}
+/* 3D view: the time control sits at the left (its own direction is ltr, so inset-inline-end put it on
+   the right, hidden under the chips), and the chips wrap before they reach it */
+.mode-view3d .time-control {
+  right: auto;
+  left: 12px;
+}
+.mode-view3d .view-controls {
+  inset-inline-end: 292px;
 }
 
 /* ---- play: HUD, toasts, stickers ---- */
@@ -1714,6 +1734,11 @@ kbd {
   font: 800 30px/1.2 system-ui, sans-serif;
   animation: mg-pop 0.35s ease-out;
   pointer-events: none;
+  /* one line where it fits (left: 50% alone would wrap it at half the width), above the game panel */
+  width: max-content;
+  max-width: 90%;
+  text-align: center;
+  z-index: 31;
 }
 .mg-countdown {
   position: absolute;
