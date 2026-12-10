@@ -40,7 +40,8 @@ to glTF, textures resized to 1024 px WebP, meshopt-compressed. Obtained through 
 
 Each set is `color.webp` (1024, ambient occlusion lightly baked in), `normal.webp` (1024, OpenGL convention) and
 `rough.webp` (512), each with a half-resolution `*-lo.webp` copy (made here with Pillow, same licence) for slow
-connections. Sources marked (M) came through the npm package `com.mavrodiev.asset-library` 1.4.0 (which
+connections. Sources marked (D) were downloaded directly from Poly Haven (2k maps; normal maps of the
+fine-grained ground sets are 512 px). Sources marked (M) came through the npm package `com.mavrodiev.asset-library` 1.4.0 (which
 lists their origin and licence), (P) through https://github.com/mohammedemara48-code/police-command
 (`public/textures/`, CC0).
 
@@ -48,10 +49,15 @@ lists their origin and licence), (P) through https://github.com/mohammedemara48-
 |---|---|---|---|
 | `asphalt` | asphalt | Poly Haven "Clean Asphalt" – https://polyhaven.com/a/clean_asphalt (M) | CC0 1.0 |
 | `grass` | grass (re-graded greener) | Poly Haven "Leafy Grass", Charlotte Baglioni – https://polyhaven.com/a/leafy_grass (M) | CC0 1.0 |
-| `sand` | sand | Poly Haven "Coast Sand 01", Rob Tuytel – https://polyhaven.com/a/coast_sand_01 (M) | CC0 1.0 |
-| `gravel` | gravel | Poly Haven "Rocky Trail", Amal Kumar – https://polyhaven.com/a/rocky_trail (M) | CC0 1.0 |
+| `sand` | sand (colour matched) | Poly Haven "Playground Sand", eye-candy.xyz – https://polyhaven.com/a/playground_sand (D) | CC0 1.0 |
+| `gravel` | gravel | Poly Haven "Gravel Floor 02", Dimitrios Savva, Jenelle van Heerden – https://polyhaven.com/a/gravel_floor_02 (D) | CC0 1.0 |
 | `sandstone-blocks` | jerusalem-stone (colour matched) | Poly Haven "Sandstone Blocks 05" – https://polyhaven.com/a/sandstone_blocks_05 (P) | CC0 1.0 |
-| `paving-stones` | pavers | ambientCG PavingStones038 – https://ambientcg.com/view?id=PavingStones038 (M) | CC0 1.0 |
+| `paving-stones` | pavers (sidewalks; graded to a light grey) | Poly Haven "Concrete Pavers 02", Amal Kumar – https://polyhaven.com/a/concrete_pavers_02 (D) | CC0 1.0 |
+| `cobblestone` | cobblestone | Poly Haven "Cobblestone Square", Rob Tuytel – https://polyhaven.com/a/cobblestone_square (D) | CC0 1.0 |
+| `soil` | soil | Poly Haven "Brown Mud Dry", Rob Tuytel – https://polyhaven.com/a/brown_mud_dry (D) | CC0 1.0 |
+| `grass-dry` | grass-dry (colour matched) | Poly Haven "Withered Grass", Charlotte Baglioni – https://polyhaven.com/a/withered_grass (D) | CC0 1.0 |
+| `park-path` | park-path (colour matched) | Poly Haven "Stony Dirt Path", eye-candy.xyz – https://polyhaven.com/a/stony_dirt_path (D) | CC0 1.0 |
+| `pebbles` | pebbles | Poly Haven "River Small Rocks", Rob Tuytel, Rico Cilliers – https://polyhaven.com/a/river_small_rocks (D) | CC0 1.0 |
 | `brick-red` | brick-red | ambientCG Bricks051 – https://ambientcg.com/view?id=Bricks051 (M) | CC0 1.0 |
 | `brick-white` | brick-white | ambientCG Bricks060 – https://ambientcg.com/view?id=Bricks060 (M) | CC0 1.0 |
 | `plaster` | stucco-white, stucco-sand (neutral grey, tinted per finish) | Poly Haven "Plaster Grey 04" – https://polyhaven.com/a/plaster_grey_04 (M) | CC0 1.0 |
@@ -64,6 +70,20 @@ lists their origin and licence), (P) through https://github.com/mohammedemara48-
 | `kit/wood` | `M.wood` (neutral grey detail, tinted by the material colour) | ambientCG Wood048 – https://ambientcg.com/view?id=Wood048 (M) | CC0 1.0 |
 | `kit/fabric` | `M.fabric` (the same) | ambientCG Fabric019 – https://ambientcg.com/view?id=Fabric019 (M) | CC0 1.0 |
 | `kit/marble` | `M.marble` (the same) | ambientCG Marble012 – https://ambientcg.com/view?id=Marble012 (M) | CC0 1.0 |
+
+## Visible sky – `sky/` (CC0)
+
+Panoramas of the visible sky (`render3d/render/PhotoSky.ts`), made from the 4k HDRIs below: the upper
+hemisphere down to 6° below the horizon, the photographed sun and its glare taken out (a radial glare profile
+divided out, the disc filled by diffusion – the game draws its own sun), lightly sharpened, scaled into 8-bit
+sRGB WebP at 4096 × 1024 (`*-lo.webp`: 2048 × 512). The night sky keeps its moon.
+
+| File | Source | Author | Licence |
+|---|---|---|---|
+| `day.webp` | "Kloofendal 48d Partly Cloudy (Pure Sky)" – https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | Greg Zaal (photo), Jarod Guest (sky edits), Poly Haven | CC0 1.0 |
+| `dusk.webp` | "Kloppenheim 06 (Pure Sky)" – https://polyhaven.com/a/kloppenheim_06_puresky | Greg Zaal (photo), Jarod Guest (sky edits), Poly Haven | CC0 1.0 |
+| `night.webp` | "Kloppenheim 02 (Pure Sky)" – https://polyhaven.com/a/kloppenheim_02_puresky | Greg Zaal (photo), Jarod Guest (sky edits), Poly Haven | CC0 1.0 |
+| `overcast.webp` | "Kloofendal Overcast (Pure Sky)" – https://polyhaven.com/a/kloofendal_overcast_puresky | Greg Zaal, Poly Haven | CC0 1.0 |
 
 ## HDRIs – `hdri/` (CC0)
 
