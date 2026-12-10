@@ -28,8 +28,8 @@ export function buildDesignStudio(v: VenueBuilder): void {
   v.prop('studio-wall', o.x + ROOM.w / 2, o.y - t / 2, FACE.S, { size: { w: ROOM.w + 2 * t, d: t, h: ROOM.wallH } });
   v.prop('studio-wall', o.x - t / 2, o.y + ROOM.d / 2, FACE.E, { size: { w: ROOM.d, d: t, h: ROOM.wallH } });
   v.prop('studio-wall', o.x + ROOM.w + t / 2, o.y + ROOM.d / 2, FACE.W, { size: { w: ROOM.d, d: t, h: ROOM.wallH } });
-  // lights over the set
-  v.prop('amuse-light-string', o.x + ROOM.w / 2, o.y + ROOM.d + 1.3, FACE.N, { size: { w: 10, d: 0.4, h: 4.8 } });
+  // flags at the corners of the set (nothing to switch on: E belongs to the game here)
+  for (const x of [o.x - 1.2, o.x + ROOM.w + 1.2]) v.prop('flagpole', x, o.y - 0.6, FACE.S, { colors: { flag: '#9b5de5' } });
   // the judges' table and chairs, facing the set
   v.prop('reading-table', 34.5, 21.2, FACE.N, { colors: { wood: '#f4efe6', shade: '#9b5de5' } });
   for (const [x, y] of JUDGE_SEATS) v.prop('dining-chair', x, y, FACE.N, { colors: { seat: '#9b5de5' } });

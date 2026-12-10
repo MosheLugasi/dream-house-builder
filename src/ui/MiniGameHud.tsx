@@ -4,6 +4,7 @@ import { miniGame } from '../game/minigames/registry';
 import { formatScore, useMiniGame } from '../game/minigames/store';
 import type { Engine } from '../render3d/Engine';
 import { Modal } from './Dialogs';
+import './contests.css';
 
 const engine = (): Engine | undefined => (window as unknown as { __engine?: Engine }).__engine;
 const MEDALS = ['', '🥉', '🥈', '🥇'];
@@ -12,6 +13,14 @@ const MEDAL_NAMES = ['', 'ארד', 'כסף', 'זהב'];
 function play(id: MiniGameId): void {
   const e = engine();
   if (e) e.playMiniGame(id);
+}
+
+/** an on-screen game button: the same as pressing (and releasing) the keyboard key */
+function pressKey(code: string): void {
+  const g = engine()?.games;
+  if (!g) return;
+  g.key(code, true);
+  g.key(code, false);
 }
 
 /** The "🎮 משחקים" menu: every neighborhood game with its record. */
@@ -23,9 +32,13 @@ export function MiniGamesMenu() {
   return (
     <Modal title="🎮 משחקי השכונה" onClose={close} className="mg-menu-modal">
       <p className="note">בחרו משחק – אם עוד אין לו מקום בשכונה, נבנה אותו בשבילכם (ואפשר לבטל עם Ctrl+Z).</p>
+      {[MINI_GAME_META.filter((m) => !m.contest), MINI_GAME_META.filter((m) => m.contest)].map((list, section) => (
+      <section key={section} className="mg-section">
+      {section === 1 && list.length > 0 && <h3 className="mg-section-title">🏆 תחרויות חדשות</h3>}
       <div className="mg-grid">
-        {MINI_GAME_META.map((m) => {
+        {list.map((m) => {
           const def = miniGame(m.id);
+          if (!def) return null;
           const r = records[m.id];
           const build = needsVenue(m.id);
           return (
@@ -44,6 +57,8 @@ export function MiniGamesMenu() {
           );
         })}
       </div>
+      </section>
+      ))}
     </Modal>
   );
 }
@@ -204,6 +219,34 @@ export function MiniGameHud() {
             {nav.label ? `${nav.label} · ` : ''}
             {nav.meters} מ'
           </span>
+        </div>
+      )}
+      {m && hud.card && (
+        <div className="mg-info-card" style={hud.card.color ? { ['--mg' as string]: hud.card.color } : undefined}>
+          <div className="mg-info-title">
+            {hud.card.icon && <span>{hud.card.icon}</span>} {hud.card.title}
+          </div>
+          {hud.card.lines?.map((l, i) => (
+            <div key={i} className="mg-info-line">
+              {l}
+            </div>
+          ))}
+        </div>
+      )}
+      {m && hud.choices && hud.choices.length > 0 && (
+        <div className="mg-choices">
+          {hud.choices.map((c) => (
+            <button
+              key={c.code + c.label}
+              className={`mg-choice${c.on ? ' on' : ''}`}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => pressKey(c.code)}
+            >
+              {c.key && <kbd>{c.key}</kbd>}
+              {c.icon && <span>{c.icon}</span>}
+              {c.label}
+            </button>
+          ))}
         </div>
       )}
       {m && hud.hint && <div className="mg-hint">{hud.hint}</div>}

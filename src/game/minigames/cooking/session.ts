@@ -108,8 +108,12 @@ export function startCooking(ctx: MiniGameContext): MiniGameSession {
   let sizzleT = 0;
 
   ctx.root.userData.cooking = {
-    stations: [...fx.values()].map((f) => ({ id: f.st.id, at: f.at })),
+    stations: [...fx.values()].map((f) => ({ id: f.st.id, at: f.at, pos: f.pos })),
     state: () => ({ phase, timeLeft, points, dishes, order: order?.id ?? null, step: order ? nextStep(order, stepDone) : null, work: work ? { id: work.st.id, f: work.t / work.dur } : null }),
+    /** tests: ring the bell now (the round ends as if the time were up) */
+    timeUp: () => {
+      timeLeft = Math.min(timeLeft, 0.01);
+    },
   };
 
   const newOrder = () => {
@@ -335,7 +339,6 @@ export function startCooking(ctx: MiniGameContext): MiniGameSession {
         const isNext = f.st.id === need && phase === 'cook';
         m.color.set(isNext ? '#ffd23a' : '#ffffff');
         m.opacity = isNext ? 0.6 + 0.3 * Math.sin(t * 6) : 0.18;
-        f.tag.scale.setScalar(1);
       }
       const nextFx = need ? fx.get(need)! : null;
       let choices: Array<{ code: string; label: string; key?: string }> | null = null;

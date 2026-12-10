@@ -30,8 +30,8 @@ export function buildCookingShow(v: VenueBuilder): void {
   for (const x of [5.0, 5.6]) v.prop('kitchen-base', x, 10, FACE.S, { colors: { fronts: '#e2456b', top: '#f4efe6' } });
   v.prop('kitchen-sink', 13.3, 10, FACE.S, { colors: { fronts: '#e2456b', top: '#f4efe6' } });
   for (const x of [14.8, 16.2, 17.7]) v.prop('kitchen-base', x, 10, FACE.S, { colors: { fronts: '#e2456b', top: '#f4efe6' } });
-  // lights over the kitchen
-  v.prop('amuse-light-string', 12.5, 8.2, FACE.S, { size: { w: 20, d: 0.4, h: 4.8 } });
+  // flags behind the kitchen (nothing to switch on: E belongs to the game here)
+  for (const x of [1.5, 23.5]) v.prop('flagpole', x, 8.6, FACE.S, { colors: { flag: '#e2456b' } });
   // the judges' table, facing the serving counter
   v.prop('reading-table', 12, 23.2, FACE.N, { colors: { wood: '#f4efe6', shade: '#e2456b' } });
   for (const [x, y] of JUDGE_SEATS) v.prop('dining-chair', x, y, FACE.N, { colors: { seat: '#e2456b' } });
