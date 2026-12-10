@@ -41,10 +41,12 @@ export function resolvePlace(project: Project, ref: PlaceRef): Place | null {
       const nth = ref.nth ?? 0;
       const direct = tryKinds(ref.of, nth);
       if (direct || nth > 0) return direct;
-      for (const k of ref.of) {
-        const alt = SIMILAR[k] ? tryKinds(SIMILAR[k], 0) : null;
-        if (alt) return alt;
-      }
+      // in the order of preference
+      for (const k of ref.of)
+        for (const s of SIMILAR[k] ?? []) {
+          const alt = tryKinds([s], 0);
+          if (alt) return alt;
+        }
       return null;
     }
     case 'sign': {
