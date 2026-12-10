@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Realism, snapToShadowTexels } from './render/Realism';
 import { needsUpload, ShaderWarmup } from './render/ShaderWarmup';
-import { FrameGovernor, QUALITY_STEPS } from './render/AdaptiveQuality';
-import type { Quality } from '../store/quality';
+import { FrameGovernor, NEUTRAL_STEP, startLevelFor } from './render/AdaptiveQuality';
+import { benchmarkGpu, collectDeviceInfo, deviceTier, type DeviceTier } from './render/deviceTier';
+import { loadAutoLevel, saveAutoLevel, useQualityInfo, type Quality } from '../store/quality';
+import { setAssetTier } from '../assets/loader';
+import { estimateThroughput, pickAssetTier, readDownloads, readNetInfo } from '../assets/tiers';
 import { getFurniture, itemSize, type ItemAnchors } from '../catalog';
 import { placedBoxes, placedLight, placedSeats } from '../catalog/placed';
 import { setWindowGlow } from '../catalog/openings';
@@ -143,8 +146,11 @@ export class Engine {
   private preparing = false;
   /** the 3D view is preparing (compiling shaders) and shows the previous image: the UI shows a note */
   onPreparing: ((on: boolean) => void) | null = null;
-  /** automatic quality (see render/AdaptiveQuality.ts) */
-  readonly governor = new FrameGovernor();
+  /** automatic quality (see render/AdaptiveQuality.ts); starts by the device's tier (render/deviceTier.ts) */
+  readonly governor: FrameGovernor;
+  private readonly gpu: string;
+  readonly deviceTier: DeviceTier;
+  private assetTimers: number[] = [];
   private autoQuality = false;
   private qualityDirty = false;
   private lastDrawAt = 0;
@@ -166,6 +172,14 @@ export class Engine {
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.touchAction = 'none';
     setMaxAnisotropy(renderer.capabilities.getMaxAnisotropy());
+    // automatic quality starts where the device's tier says (or where the last session on this GPU ended)
+    const gl = renderer.getContext();
+    const device = collectDeviceInfo(gl, () => benchmarkGpu(gl));
+    renderer.resetState();
+    this.gpu = device.gpu;
+    this.deviceTier = deviceTier(device).tier;
+    this.governor = new FrameGovernor(startLevelFor(this.deviceTier, loadAutoLevel(this.gpu)));
+    useQualityInfo.setState({ device: this.deviceTier });
     this.warm = new ShaderWarmup(renderer);
     // a finish got its full-resolution or photographic textures (in an idle slot / when the pictures
     // arrived): upload them now rather than in the middle of the next frame
@@ -304,9 +318,22 @@ export class Engine {
     });
     this.autoQuality = useStore.getState().view.autoQuality;
     this.applyQuality(useStore.getState().view.quality);
+    // downloads by the connection: what the browser says now, then what the first downloads measured
+    this.refreshAssetTier();
+    for (const ms of [5000, 20000]) this.assetTimers.push(window.setTimeout(() => this.refreshAssetTier(), ms));
+  }
+
+  /** Light textures on slow connections, photographed skies on fast ones (assets/tiers.ts). */
+  private refreshAssetTier(): void {
+    const tier = pickAssetTier(readNetInfo(), estimateThroughput(readDownloads()), this.deviceTier);
+    setAssetTier(tier);
+    // (the tier only reaches `full` on capable devices)
+    this.atmosphere.setHdri(tier === 'full');
+    useQualityInfo.setState({ assets: tier });
   }
 
   dispose(): void {
+    for (const t of this.assetTimers) clearTimeout(t);
     this.warm.clear();
     this.unsubFinishes();
     this.games.dispose();
@@ -349,12 +376,14 @@ export class Engine {
 
   private applyQuality(q: Quality): void {
     this.quality = q;
-    this.realism.setQuality(q, this.width, this.height, this.autoQuality ? this.governor.step : QUALITY_STEPS[0]);
+    this.realism.setQuality(q, this.width, this.height, this.autoQuality ? this.governor.step : NEUTRAL_STEP);
+    useQualityInfo.setState({ preset: q });
   }
 
   /** The automatic quality stepped down: a lower resolution / fewer effects, or another preset. */
   private applyStep(): void {
     const step = this.governor.step;
+    saveAutoLevel(this.gpu, this.governor.level);
     if ((step.preset ?? useStore.getState().view.quality) !== this.quality) this.dirty = true;
     else this.realism.setStep(step);
   }
@@ -825,6 +854,10 @@ export class Engine {
       this.autoQuality = view.autoQuality;
       this.governor.reset(performance.now());
       this.qualityDirty = true;
+    }
+    // a better preset earned by automatic quality is taken when the view is prepared anyway
+    if (this.autoQuality && this.governor.promotion && (st.mode !== this.mode || !this.viewKey.startsWith(`${st.scope}|`))) {
+      if (this.governor.takePromotion(performance.now())) saveAutoLevel(this.gpu, this.governor.level);
     }
     const quality = this.autoQuality ? (this.governor.step.preset ?? view.quality) : view.quality;
     if (quality !== this.quality || this.qualityDirty) {

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Engine } from '../render3d/Engine';
 import { useStore } from '../store/store';
-import { saveQuality, type QualityChoice } from '../store/quality';
+import { saveQuality, useQualityInfo, type QualityChoice } from '../store/quality';
+import { ASSET_TIER_LABEL } from '../assets/tiers';
 import { Icon } from './icons';
 import { TimeOfDayChips, WalkHUD } from './WalkHUD';
 
@@ -46,13 +47,21 @@ function QualityChips() {
   const auto = useStore((s) => s.view.autoQuality);
   const setView = useStore((s) => s.setView);
   const current: QualityChoice = auto ? 'auto' : quality;
+  const info = useQualityInfo();
+  // automatic: what it chose now and which downloads the connection gets
+  const autoNote = [
+    info.preset ? `כרגע: ${QUALITY_CHOICES.find((c) => c.id === info.preset)?.label}` : '',
+    info.assets ? ASSET_TIER_LABEL[info.assets] : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <div className="chip-group" role="group" aria-label="איכות תצוגה">
       {QUALITY_CHOICES.map((q) => (
         <button
           key={q.id}
           className={`chip ${current === q.id ? 'on' : ''}`}
-          title={q.title}
+          title={q.id === 'auto' && auto && autoNote ? `${q.title}\n${autoNote}` : q.title}
           aria-pressed={current === q.id}
           onClick={() => {
             saveQuality(q.id);

@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import type { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { pickAssetTier, readNetInfo, type AssetTier } from './tiers';
 
 /** true in a browser page (false in the Node test runner and in workers). */
 export const hasDom = typeof window !== 'undefined' && typeof document !== 'undefined';
@@ -20,6 +21,40 @@ export const hasDom = typeof window !== 'undefined' && typeof document !== 'unde
 export function assetUrl(path: string): string {
   const base = hasDom ? document.baseURI : 'http://localhost/';
   return import.meta.env?.DEV ? new URL(`/assets/${path}`, base).href : new URL(`assets/${path}`, base).href;
+}
+
+// ---- asset tier (see tiers.ts) -------------------------------------------------------------------
+
+/** until the engine knows the device and has measured the first downloads: what the browser says */
+let tier: AssetTier = hasDom ? pickAssetTier(readNetInfo(), null, 'high') : 'standard';
+const tierListeners = new Set<(t: AssetTier) => void>();
+
+/** Which downloads to use (light textures on slow connections, photographed skies on fast ones). */
+export function assetTier(): AssetTier {
+  return tier;
+}
+
+/** Change the asset tier (the engine, once it knows the device and the measured throughput). */
+export function setAssetTier(t: AssetTier): void {
+  if (t === tier) return;
+  tier = t;
+  for (const l of tierListeners) l(t);
+}
+
+export function onAssetTier(fn: (t: AssetTier) => void): () => void {
+  tierListeners.add(fn);
+  return () => tierListeners.delete(fn);
+}
+
+/**
+ * The file actually fetched for `path` at a tier: the light tier takes the half-resolution textures
+ * (`*-lo.webp`, every set has them) and the light car models (`vehicles/*-lo.glb`).
+ */
+export function tieredPath(path: string, t: AssetTier = tier): string {
+  if (t !== 'lite') return path;
+  if (/^textures\/.+\/(color|normal|rough)\.webp$/.test(path)) return path.replace(/\.webp$/, '-lo.webp');
+  if (/^vehicles\/[a-z0-9_]+\.glb$/.test(path) && !path.endsWith('-lo.glb')) return path.replace(/\.glb$/, '-lo.glb');
+  return path;
 }
 
 let gltfLoader: Promise<GLTFLoader> | null = null;
@@ -37,6 +72,7 @@ function getLoader(): Promise<GLTFLoader> {
 const glbs = new Map<string, Promise<GLTF>>();
 /** Load (once) a GLB under `public/assets/`. Rejects in Node. */
 export function loadGLB(path: string): Promise<GLTF> {
+  path = tieredPath(path);
   let p = glbs.get(path);
   if (!p) {
     p = hasDom ? getLoader().then((l) => l.loadAsync(assetUrl(path))) : Promise.reject(new Error('no DOM'));
@@ -63,6 +99,7 @@ export interface TextureOpts {
  * Rejects in Node or when the file is missing.
  */
 export function loadTexture(path: string, opts: TextureOpts = {}): Promise<THREE.Texture> {
+  path = tieredPath(path);
   const key = `${path}|${opts.srgb ? 's' : 'l'}`;
   let p = pending.get(key);
   if (!p) {
@@ -87,7 +124,7 @@ export function loadTexture(path: string, opts: TextureOpts = {}): Promise<THREE
 
 /** The texture if it has already loaded (synchronous), else null. */
 export function loadedTexture(path: string, srgb = false): THREE.Texture | null {
-  return textures.get(`${path}|${srgb ? 's' : 'l'}`) ?? null;
+  return textures.get(`${tieredPath(path)}|${srgb ? 's' : 'l'}`) ?? null;
 }
 
 /** Run `fn` when the browser is idle (or soon), never in Node. Used to preload assets after start-up. */
