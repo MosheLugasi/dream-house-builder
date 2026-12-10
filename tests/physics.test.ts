@@ -363,4 +363,18 @@ describe('rigid-body world (Rapier)', () => {
     expect(physics.isDisplaced('bin3')).toBe(false);
     physics.dispose();
   });
+
+  it('a record replaced before it settled (a parked car lent to traffic) does not touch the freed body', async () => {
+    const { physics, world, place } = await makeWorld();
+    const car = place('car', 'car-compact', 0, 0, 0, 0.3);
+    const bin = place('bin', 'trash-bin', 4, 0, 0, 0.2);
+    physics.setWorld(world);
+    // the same id gets a new record (a traffic car) while the old one still waits to settle (before its first step)
+    physics.addTraffic('car', def('car-compact'), car);
+    expect(() => {
+      for (let i = 0; i < 40; i++) physics.step(1 / 60, { x: 30, y: 0, z: 30, active: false });
+    }).not.toThrow();
+    expect(Number.isFinite(bin.position.y)).toBe(true);
+    physics.dispose();
+  });
 });

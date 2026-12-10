@@ -798,7 +798,8 @@ export class PhysicsWorld implements WalkPhysics {
     const last = ++this.settleFrames > 30;
     let keep = 0;
     for (const r of this.settle) {
-      if (r.driven || !this.recs.has(r.id) || !r.holder) continue;
+      // (a record removed – or replaced by a new one with the same id – has no body any more)
+      if (r.driven || this.recs.get(r.id) !== r || !r.holder) continue;
       const v = r.body.linvel(this.sv);
       const w = r.body.angvel(this.sw);
       const resting = Math.abs(v.x) + Math.abs(v.y) + Math.abs(v.z) + Math.abs(w.x) + Math.abs(w.y) + Math.abs(w.z) < 0.04;
