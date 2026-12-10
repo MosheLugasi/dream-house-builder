@@ -608,7 +608,7 @@ export class WalkController {
     const spec = this.vehicle?.def.vehicle;
     if (!spec?.special) return null;
     const tune = spec.special === 'ice-cream';
-    const label = tune ? (this.specialOn ? 'לכבות את המנגינה' : 'מנגינת גלידה') : this.specialOn ? 'לכבות את הצופר' : 'אורות וצופר';
+    const label = tune ? (this.specialOn ? 'לכבות את המנגינה' : 'מנגינת גלידה') : this.specialOn ? 'לכבות את הסירנה' : 'אורות וסירנה';
     return { label, icon: tune ? '🍦' : '🚨', run: () => this.toggleSpecial() };
   }
 
