@@ -109,6 +109,10 @@ Walk-mode API (Team G / mini-games): `engine.summonVehicle(catalogId, { at?, hea
 vehicle on a free spot (outdoors, never in walls, boxes or water; `src/render3d/vehicleSpots.ts`) and the player in it;
 `engine.dismissVehicle()` removes it. A summoned vehicle is play state: one at a time, never saved, gone when walk
 mode ends. `WalkVehicle.transient / handover / prompt / park / onExit` let other code offer vehicles of its own.
+Outside walk mode the picker (2D map / 3D site view) waits for a click on the map; walk mode then starts there,
+already driving. Traffic cars (`render3d/Traffic.ts`) are vehicles too: a car that stopped for the child waits a
+little; E asks the driver, who stops, steps out, waves and says something kind; the car stays where the player
+leaves it and rejoins the traffic once the player is far away.
 
 ## Sizes: stretched or parametric
 The player can resize every placed item (Inspector → מידות) and mirror it. `item.size` / `item.mirror` live on the
