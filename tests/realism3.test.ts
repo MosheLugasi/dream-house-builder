@@ -9,6 +9,7 @@ import { buildArchitecture } from '../src/render3d/buildArchitecture';
 import { buildRoof } from '../src/render3d/buildRoof';
 import { contactShadowOf } from '../src/render3d/render/ContactShadows';
 import { indoorUniforms, patchIndoorShader } from '../src/render3d/render/IndoorAmbient';
+import { PRESETS } from '../src/render3d/render/presets';
 
 const meshes = (g: THREE.Object3D) => {
   const out: THREE.Mesh[] = [];
@@ -38,6 +39,11 @@ describe('contact shadows', () => {
     expect(s.fragmentShader).toContain('dhbContactMap');
     expect(s.fragmentShader).toContain('dhbIndoorFalloff');
     expect(indoorUniforms.dhbContactAmount.value.x).toBe(0);
+  });
+
+  it('are left out on the low preset', () => {
+    expect(PRESETS.low.contactShadows).toBe(false);
+    expect(PRESETS.high.contactShadows).toBe(true);
   });
 });
 

@@ -38,6 +38,8 @@ export interface RenderPreset {
   /** interior surfaces see less of the sky (ambient + reflections) than outdoor ones, the camera adapts
    * its exposure indoors (needs the window lights to look right) */
   indoorAmbient: boolean;
+  /** soft dark patches on the floor under furniture and props (render/ContactShadows.ts) */
+  contactShadows: boolean;
   /** nearest lit lamps that cast (soft) shadows at night */
   lampShadows: number;
   /** blades of grass around the camera: 0 none, 1 a lighter patch, 2 the full patch */
@@ -61,6 +63,7 @@ export const PRESETS: Record<Quality, RenderPreset> = {
     sharpShadows: false,
     windowLights: 0,
     indoorAmbient: false,
+    contactShadows: false,
     lampShadows: 0,
     grass: 0,
     photoScale: 1,
@@ -79,6 +82,7 @@ export const PRESETS: Record<Quality, RenderPreset> = {
     sharpShadows: false,
     windowLights: 3,
     indoorAmbient: true,
+    contactShadows: true,
     lampShadows: 0,
     grass: 1,
     photoScale: 2,
@@ -97,6 +101,7 @@ export const PRESETS: Record<Quality, RenderPreset> = {
     sharpShadows: true,
     windowLights: 6,
     indoorAmbient: true,
+    contactShadows: true,
     lampShadows: 1,
     grass: 2,
     photoScale: 2,

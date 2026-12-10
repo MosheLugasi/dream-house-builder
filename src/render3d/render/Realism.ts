@@ -178,8 +178,8 @@ export class Realism {
     if (Math.abs(this.indoorSpecular - wantS) < 1e-3) this.indoorSpecular = wantS;
     this.indoor.setAmount(this.indoorDiffuse, this.indoorSpecular);
     this.indoor.setLight(t.indoorDeep, t.indoorNear, _tint.setRGB(...t.indoorTint));
-    // (from far above, as over the neighborhood, they would be a few pixels: off)
-    const near = f.walking || this.camera.position.distanceTo(f.focus) < 45;
+    // (from far above, as over the neighborhood, they would be a few pixels: off; not on the low preset)
+    const near = this.preset.contactShadows && (f.walking || this.camera.position.distanceTo(f.focus) < 45);
     this.contact.update(dt, f.project, f.focus, near ? (f.walking ? 10 : 14) : 0, t.contact);
 
     // daylight through the windows (only matters where ceilings are drawn)
