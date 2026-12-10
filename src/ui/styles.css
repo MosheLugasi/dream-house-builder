@@ -1734,6 +1734,11 @@ kbd {
   font: 800 30px/1.2 system-ui, sans-serif;
   animation: mg-pop 0.35s ease-out;
   pointer-events: none;
+  /* one line where it fits (left: 50% alone would wrap it at half the width), above the game panel */
+  width: max-content;
+  max-width: 90%;
+  text-align: center;
+  z-index: 31;
 }
 .mg-countdown {
   position: absolute;
