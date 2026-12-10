@@ -1,3 +1,5 @@
+import type { StreetNetwork } from './roads/types';
+
 /**
  * Project data model. All lengths are meters, angles radians.
  * Plan coordinates: (x, y) where plan-y maps to 3D +Z. 3D +Y is up.
@@ -156,6 +158,8 @@ export interface Site {
   size: number;
   /** road cells on a ROAD_CELL grid: [i, j] covers [i*C, (i+1)*C] x [j*C, (j+1)*C] */
   roads: [number, number][];
+  /** free-form streets: curves, junctions, roundabouts, bridges (optional, see model/roads/types.ts) */
+  streets?: StreetNetwork;
   areas: SiteArea[];
   /** street furniture, trees, playground equipment and vehicles, in site coordinates */
   props: FurnitureItem[];
