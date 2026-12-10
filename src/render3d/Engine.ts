@@ -45,7 +45,7 @@ import type { MiniGameId } from '../game/minigames/meta';
 import { installMiniGameVenue, needsVenue } from '../game/minigames/install';
 import { randomLook } from './characterTypes';
 import { LightManager, type LampSource } from './LightManager';
-import { emptyWorld, seatsOf, WalkController, type WalkWorld } from './WalkController';
+import { collideCircle, emptyWorld, seatsOf, WalkController, type WalkWorld } from './WalkController';
 import { Interactions } from './Interactions';
 import { itemEvents } from './ItemLayer';
 import { sound } from '../audio/sound';
@@ -1061,7 +1061,11 @@ export class Engine {
       const def = getFurniture(f.catalogId);
       if (def?.vehicle && entry) world.vehicles.push({ id: f.id, def, holder: entry.holder });
     }
-    this.stars.build(project, world.groundAt);
+    this.stars.build(project, world.groundAt, (x, y, h) => {
+      const at = { x, y };
+      collideCircle(world, at, 0.35, h);
+      return Math.hypot(at.x - x, at.y - y) < 0.3;
+    });
     this.traffic.setRoads(project.site.roads, world.groundAt, randomLook);
     world.boxes.push(...this.traffic.boxes);
     return world;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { audio } from '../audio';
 import { report, useProgress } from '../game/progress';
+import { pointInPolygon } from '../model/geom';
 import { getGraph } from '../model/graph';
 import { levelElevation, ROAD_CELL, toLocal, toSite, type Building, type Project, type Vec2 } from '../model/types';
 import type { WalkController } from './WalkController';
@@ -146,8 +147,11 @@ export class Stars {
     return { found: Math.min(found, this.total), total: this.total };
   }
 
-  /** (Re)place the stars for a project. Cheap to call: it only rebuilds when the layout changed. */
-  build(project: Project, groundAt: (x: number, y: number) => number): void {
+  /**
+   * (Re)place the stars for a project. Cheap to call: it only rebuilds when the layout changed.
+   * `free` tells whether the walker could stand at a place (at floor height h).
+   */
+  build(project: Project, groundAt: (x: number, y: number) => number, free?: (x: number, y: number, h: number) => boolean): void {
     const collected = useProgress.getState().stars[project.id] ?? [];
     const key = [project.id, project.site.roads, project.site.areas, project.buildings.length, collected.length === 0];
     if (key.length === this.key.length && key.every((v, i) => v === this.key[i])) return;
@@ -156,6 +160,21 @@ export class Stars {
     for (const s of this.stars) this.group.remove(s.mesh);
     this.stars = [];
     const spots: { id: string; x: number; y: number; h: number }[] = [];
+    // a star in the middle of a fountain, a parked bus or a bed could never be picked up: it moves to
+    // the nearest free place that is still inside its area / room
+    const freeNear = (p: Vec2, h: number, inside: (q: Vec2) => boolean, toWorld: (q: Vec2) => Vec2 = (q) => q): Vec2 => {
+      const at = toWorld(p);
+      if (!free || free(at.x, at.y, h)) return at;
+      for (const r of [0.8, 1.6, 2.4, 3.2, 4]) {
+        for (let k = 0; k < 8; k++) {
+          const q = { x: p.x + Math.cos((k * Math.PI) / 4) * r, y: p.y + Math.sin((k * Math.PI) / 4) * r };
+          if (!inside(q)) continue;
+          const w = toWorld(q);
+          if (free(w.x, w.y, h)) return w;
+        }
+      }
+      return at;
+    };
     // along the streets: every third road cell, on a sidewalk corner
     project.site.roads.forEach(([i, j], n) => {
       if (n % 3) return;
@@ -168,7 +187,8 @@ export class Stars {
       const x = (a.x0 + a.x1) / 2;
       const y = (a.y0 + a.y1) / 2;
       if (a.finish === 'water') continue;
-      spots.push({ id: `a${a.id}`, x, y, h: 0 });
+      const p = freeNear({ x, y }, 0, (q) => q.x > a.x0 && q.x < a.x1 && q.y > a.y0 && q.y < a.y1);
+      spots.push({ id: `a${a.id}`, x: p.x, y: p.y, h: 0 });
     }
     // inside buildings: the biggest room of every level
     for (const b of project.buildings) {
@@ -177,8 +197,9 @@ export class Stars {
           .rooms.slice()
           .sort((p, q) => q.area - p.area)[li === 0 ? 1 : 0];
         if (!room) return;
-        const p = toSite(b, room.labelPoint);
-        spots.push({ id: `b${b.id}:${li}`, x: p.x, y: p.y, h: levelElevation(b, li) });
+        const h = levelElevation(b, li);
+        const p = freeNear(room.labelPoint, h, (q) => pointInPolygon(q, room.polygon) && !room.holes.some((hole) => pointInPolygon(q, hole)), (q) => toSite(b, q));
+        spots.push({ id: `b${b.id}:${li}`, x: p.x, y: p.y, h });
       });
     }
     this.total = spots.length;
