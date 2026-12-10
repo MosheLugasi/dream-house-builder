@@ -6,7 +6,7 @@ import { pointInPolygon } from '../../model/geom';
 import { levelElevation, toSite, type Building, type Vec2 } from '../../model/types';
 
 /** A window (or glass door / open passage) in an outside wall, in site coordinates. */
-interface WindowSource {
+export interface WindowSource {
   id: string;
   /** centre of the opening on the inner face of the wall */
   center: THREE.Vector3;
@@ -28,6 +28,52 @@ interface Slot {
 
 const GLASS_DOORS = /glass|passage/;
 const RANGE = 13;
+
+/** The windows (and glass doors / open passages) in the outside walls of the buildings, site coordinates. */
+export function windowSources(buildings: readonly Building[]): WindowSource[] {
+  const out: WindowSource[] = [];
+  for (const b of buildings) {
+    const rot = b.rotation;
+    const c = Math.cos(rot);
+    const s = Math.sin(rot);
+    b.levels.forEach((lvl, li) => {
+      if (!lvl.openings.length) return;
+      const graph = getGraph(lvl.walls);
+      const floorY = levelElevation(b, li);
+      for (const o of lvl.openings) {
+        if (o.type !== 'window' && !GLASS_DOORS.test(o.style)) continue;
+        for (const e of graph.edges) {
+          if (e.wallId !== o.wallId) continue;
+          const u = o.offset - e.u0;
+          if (u < 0 || u > e.length) continue;
+          // only outside walls let daylight in
+          let side = 0;
+          if (e.posRoom >= 0 && e.negRoom < 0) side = 1;
+          else if (e.negRoom >= 0 && e.posRoom < 0) side = -1;
+          if (!side) break;
+          const room = graph.rooms[side > 0 ? e.posRoom : e.negRoom];
+          const inset = e.thickness / 2 + 0.03;
+          const local = { x: e.pa.x + e.dir.x * u + e.n.x * side * inset, y: e.pa.y + e.dir.y * u + e.n.y * side * inset };
+          const p = toSite(b, local);
+          const nx = e.n.x * side;
+          const ny = e.n.y * side;
+          out.push({
+            id: `${b.id}/${o.id}`,
+            center: new THREE.Vector3(p.x, floorY + o.sill + o.height / 2, p.y),
+            normal: new THREE.Vector3(nx * c - ny * s, 0, nx * s + ny * c),
+            width: Math.max(0.2, o.width - 0.1),
+            height: Math.max(0.2, o.height - 0.08),
+            room: room.polygon.map((q) => toSite(b, q)),
+            floorY,
+            ceilY: floorY + lvl.height,
+          });
+          break;
+        }
+      }
+    });
+  }
+  return out;
+}
 
 let ltcReady = false;
 
@@ -77,47 +123,7 @@ export class WindowLights {
     const key = roomsKey(buildings, true);
     if (sameKey(this.key, key)) return;
     this.key = key;
-    const out: WindowSource[] = [];
-    for (const b of buildings) {
-      const rot = b.rotation;
-      const c = Math.cos(rot);
-      const s = Math.sin(rot);
-      b.levels.forEach((lvl, li) => {
-        if (!lvl.openings.length) return;
-        const graph = getGraph(lvl.walls);
-        const floorY = levelElevation(b, li);
-        for (const o of lvl.openings) {
-          if (o.type !== 'window' && !GLASS_DOORS.test(o.style)) continue;
-          for (const e of graph.edges) {
-            if (e.wallId !== o.wallId) continue;
-            const u = o.offset - e.u0;
-            if (u < 0 || u > e.length) continue;
-            // only outside walls let daylight in
-            let side = 0;
-            if (e.posRoom >= 0 && e.negRoom < 0) side = 1;
-            else if (e.negRoom >= 0 && e.posRoom < 0) side = -1;
-            if (!side) break;
-            const room = graph.rooms[side > 0 ? e.posRoom : e.negRoom];
-            const inset = e.thickness / 2 + 0.03;
-            const local = { x: e.pa.x + e.dir.x * u + e.n.x * side * inset, y: e.pa.y + e.dir.y * u + e.n.y * side * inset };
-            const p = toSite(b, local);
-            const nx = e.n.x * side;
-            const ny = e.n.y * side;
-            out.push({
-              id: `${b.id}/${o.id}`,
-              center: new THREE.Vector3(p.x, floorY + o.sill + o.height / 2, p.y),
-              normal: new THREE.Vector3(nx * c - ny * s, 0, nx * s + ny * c),
-              width: Math.max(0.2, o.width - 0.1),
-              height: Math.max(0.2, o.height - 0.08),
-              room: room.polygon.map((q) => toSite(b, q)),
-              floorY,
-              ceilY: floorY + lvl.height,
-            });
-            break;
-          }
-        }
-      });
-    }
+    const out = windowSources(buildings);
     this.sources = out;
     for (const slot of this.slots) slot.target = 0;
     this.timer = 0;

@@ -5,6 +5,7 @@ import type { Atmosphere } from '../Atmosphere';
 import { setCeilingGlow } from '../buildArchitecture';
 import type { LightManager } from '../LightManager';
 import { Grass } from './Grass';
+import { ContactShadows } from './ContactShadows';
 import { IndoorAmbient } from './IndoorAmbient';
 import { BLOOM_KNEE, RenderPipeline } from './Pipeline';
 import { PRESETS, type RenderPreset } from './presets';
@@ -25,6 +26,9 @@ export interface RealismFrame {
 }
 
 const _dir = new THREE.Vector3();
+const _tint = new THREE.Color();
+const _winColor = new THREE.Color();
+const WARM_DAYLIGHT = new THREE.Color(1, 0.9, 0.78);
 
 /**
  * Everything that makes the image look photographic, per quality preset: the post-processing pipeline,
@@ -35,6 +39,7 @@ export class Realism {
   readonly pipeline: RenderPipeline;
   readonly windows = new WindowLights();
   readonly indoor = new IndoorAmbient();
+  readonly contact = new ContactShadows();
   readonly grass = new Grass();
   preset: RenderPreset = PRESETS.high;
   /** look parameters (tuned against screenshots; exposed for experiments from the console) */
@@ -42,16 +47,29 @@ export class Realism {
     /** sky light left inside rooms: diffuse and reflections */
     indoorDiffuse: 0.42,
     indoorSpecular: 0.2,
+    /** … of which deep in a room / right by a window (daylight falls off away from the windows) */
+    indoorDeep: 0.55,
+    indoorNear: 1.7,
+    /** colour of the light left inside: it has bounced off warm floors, walls and furniture (linear) */
+    indoorTint: [1.06, 1, 0.86] as [number, number, number],
+    /** white balance of the eye inside by day (0 = as outside, 1 = like a warm indoor photo) */
+    indoorWarmth: 1,
+    /** the daylight through windows is the sky's colour mixed with the sunlit ground and walls */
+    windowWarmth: 0.45,
+    /** contact shadows under furniture (0 = off) */
+    contact: 0.95,
     /** brightness of the view out of a window, × daylight × environment intensity */
     windowRadiance: 10,
     /** exposure multiplier inside by day (the eye adapts to the darker room) */
-    indoorExposure: 2.5,
+    indoorExposure: 2.3,
     /** … and by night (a lamp-lit room) */
     indoorExposureNight: 2.3,
     /** the ceilings' fake bounce light in walk mode by day / by night (1 = as in the editor) */
     ceilingDay: 0.35,
     ceilingNight: 0.8,
     contrast: 0.3,
+    /** … plus this much inside by day (the room's light falls off: deeper shadows) */
+    indoorContrast: 0.12,
     saturation: 1.05,
     vignette: 0.15,
   };
@@ -159,11 +177,16 @@ export class Realism {
     if (Math.abs(this.indoorDiffuse - wantD) < 1e-3) this.indoorDiffuse = wantD;
     if (Math.abs(this.indoorSpecular - wantS) < 1e-3) this.indoorSpecular = wantS;
     this.indoor.setAmount(this.indoorDiffuse, this.indoorSpecular);
+    this.indoor.setLight(t.indoorDeep, t.indoorNear, _tint.setRGB(...t.indoorTint));
+    // (from far above, as over the neighborhood, they would be a few pixels: off; not on the low preset)
+    const near = this.preset.contactShadows && (f.walking || this.camera.position.distanceTo(f.focus) < 45);
+    this.contact.update(dt, f.project, f.focus, near ? (f.walking ? 10 : 14) : 0, t.contact);
 
     // daylight through the windows (only matters where ceilings are drawn)
     this.windows.setBuildings(f.project.buildings);
     const radiance = f.walking ? t.windowRadiance * atm.daylight * this.scene.environmentIntensity : 0;
-    this.windows.update(dt, this.camera.position, radiance, atm.skyColor, f.walking && atm.daylight > 0.01);
+    _winColor.copy(atm.skyColor).lerp(WARM_DAYLIGHT, t.windowWarmth);
+    this.windows.update(dt, this.camera.position, radiance, _winColor, f.walking && atm.daylight > 0.01);
 
     setCeilingGlow(f.walking && this.preset.indoorAmbient ? t.ceilingDay + (t.ceilingNight - t.ceilingDay) * atm.night : 1);
 
@@ -189,10 +212,13 @@ export class Realism {
       const night = atm.night;
       const dusk = Math.max(0, 1 - atm.daylight - night);
       const g = out.grade;
-      g.contrast = t.contrast;
+      // inside by day the eye takes the warm room as white: a warmer balance than the street's
+      const inside = Math.max(0, Math.min(1, (this.adapt - 1) / Math.max(0.1, t.indoorExposure - 1))) * (1 - night);
+      g.contrast = t.contrast + t.indoorContrast * inside;
       g.saturation = t.saturation - 0.1 * night;
       g.vignette = t.vignette;
-      g.white.setRGB(1 + 0.03 * dusk - 0.04 * night, 1, 1 - 0.04 * dusk + 0.05 * night);
+      const warm = inside * t.indoorWarmth;
+      g.white.setRGB(1 + 0.03 * dusk - 0.04 * night + 0.035 * warm, 1, 1 - 0.04 * dusk + 0.05 * night - 0.06 * warm);
     }
 
     // accumulation: only in the editor. Walking, people, pets, cars and foliage move all the time: a short
@@ -241,6 +267,7 @@ export class Realism {
     this.pipeline.dispose();
     this.windows.dispose();
     this.indoor.dispose();
+    this.contact.dispose();
     this.grass.dispose();
   }
 }

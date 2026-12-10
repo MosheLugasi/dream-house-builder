@@ -23,6 +23,8 @@ export const CURB_RED = '__curbred';
 export const CURB_WHITE = '__curbwhite';
 export const MANHOLE = '__manhole';
 export const DRAIN = '__drain';
+/** weathering: a darker band at the foot of the walls and streaks under the windows (multiplied over the wall) */
+export const DIRT = '__dirt';
 
 let stripes: THREE.DataTexture | null = null;
 /** roller shutter slats: a dark groove every slat (one texture row = one slat) */
@@ -46,6 +48,72 @@ function slatTexture(): THREE.DataTexture {
   stripes.colorSpace = THREE.SRGBColorSpace;
   stripes.needsUpdate = true;
   return stripes;
+}
+
+let dirtTex: THREE.DataTexture | null = null;
+/**
+ * Weathering as a multiply texture (white = no change). Bottom half (v 0…0.5): the splash band at the
+ * foot of a wall, repeating along u; top half (v 0.5…1): the streak under a window sill, one across u.
+ */
+function dirtTexture(): THREE.DataTexture {
+  if (dirtTex) return dirtTex;
+  const N = 128;
+  const data = new Uint8Array(N * N * 4);
+  let seed = 1234567;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return seed / 4294967296;
+  };
+  // 1D value noise per column (streaks) and a 2D one for blotches
+  const cols = Array.from({ length: N }, () => rnd());
+  const grid = Array.from({ length: 17 * 17 }, () => rnd());
+  const noise2 = (x: number, y: number) => {
+    const gx = x * 16;
+    const gy = y * 16;
+    const ix = Math.floor(gx) % 16;
+    const iy = Math.min(15, Math.floor(gy));
+    const fx = gx - Math.floor(gx);
+    const fy = gy - Math.floor(gy);
+    const g = (i: number, j: number) => grid[(j % 17) * 17 + (i % 16)];
+    const a = g(ix, iy) + (g(ix + 1, iy) - g(ix, iy)) * fx;
+    const b = g(ix, iy + 1) + (g(ix + 1, iy + 1) - g(ix, iy + 1)) * fx;
+    return a + (b - a) * fy;
+  };
+  const smooth = (x: number) => x * x * (3 - 2 * x);
+  const colSmooth = (x: number) => {
+    const i = Math.floor(x) % N;
+    const f = smooth(x - Math.floor(x));
+    return cols[i] + (cols[(i + 1) % N] - cols[i]) * f;
+  };
+  const dirt = [0.6, 0.53, 0.45];
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const u = x / N;
+      let k: number;
+      if (y < N / 2) {
+        const v = y / (N / 2 - 1);
+        const streak = 0.65 + 0.35 * colSmooth(u * 24);
+        k = Math.pow(1 - smooth(Math.min(1, v)), 1.7) * streak * (0.75 + 0.5 * noise2(u, v * 0.5)) * 0.5;
+      } else {
+        const v = (y - N / 2) / (N / 2 - 1);
+        const side = Math.pow(Math.sin(Math.PI * u), 0.7);
+        const streak = Math.pow(colSmooth(u * 9 + 3), 1.5);
+        k = Math.pow(smooth(Math.min(1, v)), 1.8) * side * (0.35 + 0.65 * streak) * 0.42;
+      }
+      const i = (y * N + x) * 4;
+      for (let c = 0; c < 3; c++) data[i + c] = Math.round(255 * (1 - k * (1 - dirt[c])) - k * 40);
+      data[i + 3] = 255;
+    }
+  }
+  dirtTex = new THREE.DataTexture(data, N, N);
+  dirtTex.colorSpace = THREE.SRGBColorSpace;
+  dirtTex.wrapS = THREE.RepeatWrapping;
+  dirtTex.wrapT = THREE.ClampToEdgeWrapping;
+  dirtTex.magFilter = THREE.LinearFilter;
+  dirtTex.minFilter = THREE.LinearMipmapLinearFilter;
+  dirtTex.generateMipmaps = true;
+  dirtTex.needsUpdate = true;
+  return dirtTex;
 }
 
 const materials = new Map<string, THREE.Material>();
@@ -79,6 +147,20 @@ export function detailMaterial(key: string): THREE.Material | null {
       break;
     case MANHOLE:
       m = new THREE.MeshStandardMaterial({ color: '#4a4844', roughness: 0.55, metalness: 0.55 });
+      break;
+    case DIRT:
+      // multiplied over what is behind it: darker by day and by night alike, no lighting of its own
+      m = new THREE.MeshBasicMaterial({
+        map: dirtTexture(),
+        blending: THREE.MultiplyBlending,
+        premultipliedAlpha: true,
+        transparent: true,
+        depthWrite: false,
+        fog: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
       break;
     case DRAIN: {
       const t = slatTexture().clone();
@@ -204,4 +286,70 @@ export function openingDetails(mb: MeshBuilder, f: Frame, o: Opening, u0: number
 export function plinth(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: number, half: number, foot: number, h = 0.42, out = 0.025): void {
   if (u1 - u0 < 0.05) return;
   frameBox(mb, key, f, u0, u1, foot, h, half - 0.01, half + out);
+}
+
+/** height of the ceiling cornice */
+export const CORNICE_H = 0.1;
+
+/**
+ * A plaster cornice along a wall face where it meets the ceiling at `ceil`: a fascia and a chamfered
+ * cove. The face is at offset `half`; `inA` / `inB` say whether the ends meet an inner corner
+ * (1: the cove's ceiling edge is shortened by its depth), an outer one (-1: lengthened) or nothing (0).
+ */
+export function cornice(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: number, inA: number, inB: number, half: number, ceil: number): void {
+  if (u1 - u0 < 0.05) return;
+  const lip = 0.012;
+  const depth = 0.075;
+  const y0 = ceil - CORNICE_H;
+  const y1 = ceil - 0.07;
+  const n: V3 = [f.n.x, 0, f.n.y];
+  const a = (o: number) => u0 + inA * (o - half);
+  const b = (o: number) => u1 - inB * (o - half);
+  const L = u1 - u0;
+  // the fascia (its 12 mm underside is left out: seen edge-on it was a dotted line of lit pixels)
+  mb.quad(key, at(f, a(half + lip), y0, half + lip), at(f, b(half + lip), y0, half + lip), at(f, b(half + lip), y1, half + lip), at(f, a(half + lip), y1, half + lip), n, [[0, 0], [L, 0], [L, y1 - y0], [0, y1 - y0]]);
+  // the cove, facing down into the room
+  const cove = new THREE.Vector3(f.n.x * 0.07, -(depth - lip), f.n.y * 0.07).normalize();
+  mb.quad(key, at(f, a(half + lip), y1, half + lip), at(f, b(half + lip), y1, half + lip), at(f, b(half + depth), ceil, half + depth), at(f, a(half + depth), ceil, half + depth), [cove.x, cove.y, cove.z], [[0, 0], [L, 0], [L, 0.1], [0, 0.1]]);
+}
+
+/** Flat architraves around a door on a wall face: two jambs and a head, 7 cm wide. */
+export function architrave(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: number, top: number, half: number, wallH: number): void {
+  const w = 0.07;
+  const o0 = half - 0.005;
+  const o1 = half + 0.016;
+  const head = Math.min(wallH - 0.01, top + w);
+  frameBox(mb, key, f, u0 - w, u0, 0, head, o0, o1);
+  frameBox(mb, key, f, u1, u1 + w, 0, head, o0, o1);
+  if (head > top + 0.01) frameBox(mb, key, f, u0, u1, top, head, o0, o1, true);
+}
+
+/**
+ * Weathering on an outside wall face: the splash band at its foot (over the plinth, then the wall) along
+ * u0…u1. The face is at offset `half`; `plinthOut` is how far the plinth stands out of it.
+ */
+export function footDirt(mb: MeshBuilder, f: Frame, u0: number, u1: number, half: number, plinthH: number, plinthOut: number, top = 1.05): void {
+  if (u1 - u0 < 0.05) return;
+  const n: V3 = [f.n.x, 0, f.n.y];
+  const band = (o: number, y0: number, y1: number) => {
+    // (the texture's band spans 1.05 m: a lower top just cuts it off)
+    const v0 = (y0 / 1.05) * 0.48 + 0.01;
+    const v1 = (y1 / 1.05) * 0.48 + 0.01;
+    mb.quad(DIRT, at(f, u0, y0, o), at(f, u1, y0, o), at(f, u1, y1, o), at(f, u0, y1, o), n, [[u0 / 2.5, v0], [u1 / 2.5, v0], [u1 / 2.5, v1], [u0 / 2.5, v1]]);
+  };
+  if (plinthH > 0) band(half + plinthOut + 0.002, 0, plinthH);
+  if (top > plinthH + 0.02) band(half + 0.002, plinthH, top);
+}
+
+/** Weathering: a streak washed down the wall under a window sill (u0…u1 is the opening). */
+export function sillStreak(mb: MeshBuilder, f: Frame, u0: number, u1: number, half: number, sill: number, floor: number): void {
+  const len = Math.min(1.1, sill - floor - 0.05);
+  if (len < 0.25 || u1 - u0 < 0.3) return;
+  const n: V3 = [f.n.x, 0, f.n.y];
+  const o = half + 0.002;
+  const a = u0 - 0.04;
+  const b = u1 + 0.04;
+  const y1 = sill - 0.02;
+  const y0 = y1 - len;
+  mb.quad(DIRT, at(f, a, y0, o), at(f, b, y0, o), at(f, b, y1, o), at(f, a, y1, o), n, [[0, 0.51], [1, 0.51], [1, 0.99], [0, 0.99]]);
 }

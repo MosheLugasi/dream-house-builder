@@ -1060,6 +1060,57 @@ function leafClusterTexture(): THREE.DataTexture {
   return leafTex;
 }
 
+let frondTex: THREE.DataTexture | null = null;
+/**
+ * A palm frond seen from above on a transparent card (grey, tinted by the material colour): a midrib along
+ * the middle (u = 0.5) and narrow leaflets slanting towards the tip (v = 1), longest mid-frond. Leaflets
+ * cover about 60% of the card so that the mipmaps keep enough alpha far away. No DOM needed.
+ */
+export function frondTexture(): THREE.DataTexture {
+  if (frondTex) return frondTex;
+  const W = 64;
+  const H = 256;
+  const data = new Uint8Array(W * H * 4);
+  const r = rng(913);
+  const put = (x: number, y: number, c: number) => {
+    if (x < 0 || x >= W || y < 0 || y >= H) return;
+    const i = (y * W + x) * 4;
+    data[i] = data[i + 1] = data[i + 2] = Math.max(0, Math.min(255, Math.round(c)));
+    data[i + 3] = 255;
+  };
+  const n = 72;
+  for (const side of [-1, 1]) {
+    for (let k = 0; k < n; k++) {
+      const v0 = 0.07 + (k + r() * 0.4) / n * 0.92;
+      const env = Math.pow(Math.sin(Math.PI * Math.min(1, 0.06 + v0 * 0.96)), 0.55);
+      const len = (0.47 * env + 0.03) * W;
+      const slant = (0.05 + 0.03 * r()) * H;
+      const shade = 165 + r() * 70;
+      // a leaflet: from the rib out to its tip, a little thinner towards the tip
+      const steps = Math.ceil(len * 1.5);
+      for (let j = 0; j <= steps; j++) {
+        const t = j / steps;
+        const x = W / 2 + side * t * len;
+        const y = v0 * H + t * slant;
+        const w = 1.6 * (1 - 0.55 * t);
+        for (let dy = -Math.ceil(w); dy <= Math.ceil(w); dy++) {
+          if (Math.abs(dy) > w) continue;
+          put(Math.round(x), Math.round(y + dy), shade * (0.9 + 0.12 * t));
+        }
+      }
+    }
+  }
+  // the midrib
+  for (let y = 0; y < H; y++) for (let x = W / 2 - 1; x <= W / 2; x++) put(x, y, 225);
+  frondTex = new THREE.DataTexture(data, W, H);
+  frondTex.colorSpace = THREE.SRGBColorSpace;
+  frondTex.magFilter = THREE.LinearFilter;
+  frondTex.minFilter = THREE.LinearMipmapLinearFilter;
+  frondTex.generateMipmaps = true;
+  frondTex.needsUpdate = true;
+  return frondTex;
+}
+
 /**
  * Leaf cards over canopy blobs ([x, y, z, radius], y already squashed): pairs of crossed cards just inside
  * each blob's surface, shaded as if they faced out of the canopy (soft, volumetric light).
@@ -1338,6 +1389,15 @@ export const M = {
     return cached(`leafcards|${color}`, () =>
       addWind(
         new THREE.MeshStandardMaterial({ color, roughness: 0.75, metalness: 0, map: leafClusterTexture(), alphaTest: 0.5, side: THREE.DoubleSide }),
+        0.8,
+      ),
+    );
+  },
+  /** Palm fronds: pinnate leaflets on alpha-tested ribbons. */
+  frond(color: string): THREE.MeshStandardMaterial {
+    return cached(`frond|${color}`, () =>
+      addWind(
+        new THREE.MeshStandardMaterial({ color, roughness: 0.7, metalness: 0, map: frondTexture(), alphaTest: 0.45, side: THREE.DoubleSide }),
         0.8,
       ),
     );

@@ -4,7 +4,7 @@ import { finishes } from '../materials/finishes';
 import { getGraph, styleOfRoom } from '../model/graph';
 import { SLAB, type Building, type Level, type Opening, type Vec2 } from '../model/types';
 import { MeshBuilder, type V3 } from './MeshBuilder';
-import { detailMaterial, frameBox, openingDetails, plinth, TRIM, type Frame } from './facadeDetails';
+import { architrave, cornice, CORNICE_H, detailMaterial, footDirt, frameBox, openingDetails, plinth, sillStreak, TRIM, type Frame } from './facadeDetails';
 
 /** A rectangle on the plan with a rotation (stair footprints that pierce floors and ceilings). */
 export interface OrientedRect {
@@ -165,6 +165,7 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
   }
 
   const extra = opts.wallsLow ? 0 : opts.exteriorExtra;
+  const drawCeiling = opts.ceilings && !opts.wallsLow;
   // the plinth: rough stone under stone and plaster, concrete under the rest
   const plinthKey = /stone|stucco|plaster/.test(building.exterior) && building.exterior !== 'jerusalem-stone-rough' ? 'jerusalem-stone-rough' : 'concrete-smooth';
 
@@ -272,6 +273,29 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
       rect(cursor, uB, foot, wallH);
       baseboard(cursor, uB);
 
+      // inside: a cornice where the wall meets the ceiling, architraves around the doors
+      if (room >= 0 && !opts.wallsLow) {
+        const f: Frame = { p: e.pa, d: e.dir, n: { x: e.n.x * side, y: e.n.y * side } };
+        if (drawCeiling) {
+          // (an inner corner shortens the strip's ceiling edge, an outer one lengthens it: mitred)
+          const inA = uA > 1e-3 ? 1 : uA < -1e-3 ? -1 : 0;
+          const inB = uB < e.length - 1e-3 ? 1 : uB > e.length + 1e-3 ? -1 : 0;
+          let from = uA;
+          let mA = inA;
+          for (const c of cuts) {
+            if (c.y1 < H - CORNICE_H - 0.02) continue;
+            cornice(mb, BASEBOARD_KEY, f, from, c.u0, mA, 0, half, H);
+            from = c.u1;
+            mA = 0;
+          }
+          cornice(mb, BASEBOARD_KEY, f, from, uB, mA, inB, half, H);
+        }
+        for (const c of cuts) {
+          if (c.opening.type !== 'door' || /glass|sliding/.test(c.opening.style)) continue;
+          architrave(mb, BASEBOARD_KEY, f, c.u0, c.u1, c.y1, half, wallH);
+        }
+      }
+
       // outside: details on the face (see facadeDetails.ts)
       if (room < 0 && !opts.wallsLow) {
         const f: Frame = { p: e.pa, d: e.dir, n: { x: e.n.x * side, y: e.n.y * side } };
@@ -280,7 +304,10 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
         // (ends reaching a corner stick out by the plinth's depth: closed outside corners)
         const endA = e.aJoined ? 0.025 : 0;
         const endB = e.bJoined ? 0.025 : 0;
-        for (const c of cuts) openingDetails(mb, f, c.opening, c.u0, c.u1, half, wallH);
+        for (const c of cuts) {
+          openingDetails(mb, f, c.opening, c.u0, c.u1, half, wallH);
+          if (c.opening.type === 'window') sillStreak(mb, f, c.u0, c.u1, half, c.y0, opts.ground ? 0.42 : 0);
+        }
         if (opts.ground) {
           let from = lo - endA;
           for (const c of cuts) {
@@ -289,6 +316,14 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
             from = c.u1;
           }
           plinth(mb, plinthKey, f, from, hi + endB, half, foot);
+          // weathering at the foot of the wall: stops at doors, stays under the low windows' sills
+          let at = lo;
+          for (const c of cuts) {
+            footDirt(mb, f, at, c.u0, half, 0.42, 0.025);
+            if (c.y0 > 0.47) footDirt(mb, f, c.u0, c.u1, half, 0.42, 0.025, Math.min(1.05, c.y0 - 0.03));
+            at = Math.max(at, c.u1);
+          }
+          footDirt(mb, f, at, hi, half, 0.42, 0.025);
         }
         if (extra > 0 && isExterior && !opts.parapet) {
           // a stone band where the next floor's slab meets the wall
@@ -370,7 +405,6 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
   }
 
   // floors, ceilings, top slab – with the stair openings cut out
-  const drawCeiling = opts.ceilings && !opts.wallsLow;
   const drawTop = opts.topSlab && !opts.wallsLow;
   for (const room of graph.rooms) {
     const contour = room.polygon.map((p) => new THREE.Vector2(p.x, p.y));

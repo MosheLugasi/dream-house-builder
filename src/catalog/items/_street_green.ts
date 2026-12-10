@@ -294,52 +294,67 @@ const palmTree: FurnitureDef = {
       const y0 = trunkH - 0.1 + r() * 0.35;
       k.rod([cx + Math.cos(a) * 0.17, y0, Math.sin(a) * 0.17], [cx + Math.cos(a) * 0.36, y0 + 0.2 + r() * 0.1, Math.sin(a) * 0.36], 0.035, stub, 0.022, 5);
     }
-    // fronds: midrib tube + feathered leaflets, two tones
-    const leafMats = [M.foliage(c.leaves, true), M.foliage(darken(c.leaves, 0.16), true), M.foliage(lighten(c.leaves, 0.1), true)];
+    // fronds: midrib tube + a ribbon of leaflets (alpha-tested texture) folded into a V, three tones
+    const leafMats = [M.frond(c.leaves), M.frond(darken(c.leaves, 0.16)), M.frond(lighten(c.leaves, 0.1))];
     const rib = M.foliage(mix(c.leaves, '#b9b25a', 0.45));
-    const soup: number[][] = [[], [], []];
+    const soup: { pos: number[]; uv: number[] }[] = [0, 1, 2].map(() => ({ pos: [], uv: [] }));
+    const ribs: THREE.BufferGeometry[] = [];
     const SEG = 9;
     const up = new THREE.Vector3(0, 1, 0);
     palmFronds().forEach((f, fi) => {
       const spine = frondSpine(f, SEG).map((p) => p.add(new THREE.Vector3(cx, cy, 0)));
       const curve = new THREE.CatmullRomCurve3(spine);
-      k.geo(new THREE.TubeGeometry(curve, SEG, 0.02, 3, false), rib);
+      ribs.push(new THREE.TubeGeometry(curve, SEG, 0.02, 3, false));
       const lat = new THREE.Vector3(-Math.sin(f.az), 0, Math.cos(f.az));
-      const N = 17;
+      const hw = 0.6 * (0.85 + (f.len - 2) * 0.12);
       const out = soup[fi % 3];
-      for (let j = 0; j < N; j++) {
-        const s0 = 0.1 + (j / N) * 0.9;
-        const s1 = 0.1 + ((j + 0.92) / N) * 0.9;
-        const sm = (s0 + s1) / 2;
-        const p0 = curve.getPoint(s0);
-        const p1 = curve.getPoint(Math.min(1, s1));
-        const pm = curve.getPoint(Math.min(1, sm));
-        const tan = curve.getTangent(Math.min(1, sm));
+      const N = 12;
+      const ring: THREE.Vector3[][] = [];
+      for (let j = 0; j <= N; j++) {
+        const s = 0.06 + (j / N) * 0.94;
+        const p = curve.getPoint(s);
+        const tan = curve.getTangent(s);
         const nrm = new THREE.Vector3().crossVectors(lat, tan).normalize(); // "up" of the frond
         if (nrm.dot(up) < 0 && Math.abs(tan.y) < 0.95) nrm.negate();
-        const ll = 0.62 * Math.pow(Math.sin(Math.PI * (0.1 + 0.86 * sm)), 0.55) * (0.85 + (f.len - 2) * 0.12);
-        for (const side of [-1, 1]) {
-          const tip = pm
-            .clone()
-            .addScaledVector(lat, side * ll * 0.86)
-            .addScaledVector(tan, ll * 0.42)
-            .addScaledVector(nrm, ll * 0.12)
-            .add(new THREE.Vector3(0, -ll * 0.3, 0));
-          out.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, tip.x, tip.y, tip.z);
+        // leaflets rise from the rib in a V and droop a little at their tips on the old fronds
+        const rise = hw * (0.42 - 0.25 * Math.max(0, -f.elev));
+        ring.push([p.clone().addScaledVector(lat, -hw).addScaledVector(nrm, rise), p, p.clone().addScaledVector(lat, hw).addScaledVector(nrm, rise)]);
+      }
+      for (let j = 0; j < N; j++) {
+        const v0 = j / N;
+        const v1 = (j + 1) / N;
+        for (let h = 0; h < 2; h++) {
+          const a = ring[j][h];
+          const b = ring[j][h + 1];
+          const c2 = ring[j + 1][h + 1];
+          const d = ring[j + 1][h];
+          const u0 = h * 0.5;
+          const u1 = u0 + 0.5;
+          out.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c2.x, c2.y, c2.z, a.x, a.y, a.z, c2.x, c2.y, c2.z, d.x, d.y, d.z);
+          out.uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
         }
       }
     });
-    soup.forEach((arr, i) => {
-      if (!arr.length) return;
+    const blades = soup.map((arr) => {
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3));
-      const uv = new Float32Array((arr.length / 3) * 2);
-      for (let q = 0; q < uv.length; q += 6) {
-        uv[q + 2] = 0.2;
-        uv[q + 4] = 0.1;
-        uv[q + 5] = 1;
-      }
-      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      g.setAttribute('position', new THREE.Float32BufferAttribute(arr.pos, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(arr.uv, 2));
+      return g;
+    });
+    // the leaflets reach a little wider than the bare ribs: shrink the crown into the footprint
+    const box = new THREE.Box3();
+    for (const g of [...ribs, ...blades]) {
+      g.computeBoundingBox();
+      box.union(g.boundingBox!);
+    }
+    const half = PALM.w / 2 - 0.02;
+    const kx = Math.min(1, (half - cx) / (box.max.x - cx), (half + cx) / (cx - box.min.x), half / Math.max(-box.min.z, box.max.z));
+    const ky = Math.min(1, (PALM.h - 0.01 - cy) / (box.max.y - cy));
+    const fit = new THREE.Matrix4().makeTranslation(cx, cy, 0).multiply(new THREE.Matrix4().makeScale(kx, ky, kx)).multiply(new THREE.Matrix4().makeTranslation(-cx, -cy, 0));
+    for (const g of ribs) k.geo(g.applyMatrix4(fit), rib);
+    blades.forEach((g, i) => {
+      if (!soup[i].pos.length) return;
+      g.applyMatrix4(fit);
       g.computeVertexNormals();
       k.geo(g, leafMats[i]);
     });

@@ -7,8 +7,47 @@ import { getGraph } from '../model/graph';
 import { ALU, detailMaterial, frameBox, frameCylinderU, GUTTER, hash01, PANEL, TANK, type Frame } from './facadeDetails';
 
 const SOFFIT = '__soffit';
+const RIDGE = '__ridge';
 const THICK = 0.14;
 const soffitMaterial = new THREE.MeshStandardMaterial({ color: '#f1eee8', roughness: 0.7 });
+
+/**
+ * Tiled finishes: length of one course along the slope (the texture's rows, see materials/gen/roof.ts),
+ * the step at its lower edge and the colour of the ridge / hip tiles. Their courses are built as
+ * separate strips, each lifted at its lower edge, so the roof has real relief: a lit lip and a shadow
+ * line on every course and a saw-tooth silhouette at the eaves and verges.
+ */
+const TILED: Record<string, { course: number; step: number; ridge: string }> = {
+  'roof-terracotta': { course: 2.1 / 6, step: 0.03, ridge: '#a9533a' },
+  'roof-slate': { course: 2.0 / 10, step: 0.014, ridge: '#464b51' },
+};
+const ridgeMaterials = new Map<string, THREE.Material>();
+function ridgeMaterial(color: string): THREE.Material {
+  let m = ridgeMaterials.get(color);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness: 0.78 });
+    ridgeMaterials.set(color, m);
+  }
+  return m;
+}
+
+type UV2 = { u: number; v: number };
+/** Clip a convex polygon (u, v) to v >= lo (sign 1) or v <= lo (sign -1). */
+function clipV(poly: UV2[], lo: number, sign: number): UV2[] {
+  const out: UV2[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const p = poly[i];
+    const q = poly[(i + 1) % poly.length];
+    const dp = (p.v - lo) * sign;
+    const dq = (q.v - lo) * sign;
+    if (dp >= 0) out.push(p);
+    if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) {
+      const t = dp / (dp - dq);
+      out.push({ u: p.u + (q.u - p.u) * t, v: lo });
+    }
+  }
+  return out;
+}
 
 type P3 = { x: number; y: number; h: number }; // roof-frame x,y + height
 
@@ -33,6 +72,7 @@ export function buildRoof(building: Building): THREE.Group | null {
   const cos = Math.cos(plan.angle);
   const sin = Math.sin(plan.angle);
   const world = (p: P3, dy = 0): V3 => [p.x * cos - p.y * sin, p.h + dy, p.x * sin + p.y * cos];
+  const tiles = TILED[roof.finish];
 
   /** A sloped slab: top in the roof finish, soffit underneath and closed edges. */
   const plane = (pts: P3[], eaveDir: { x: number; y: number }) => {
@@ -47,10 +87,12 @@ export function buildRoof(building: Building): THREE.Group | null {
     if (n.y < 0) n.negate();
     const normal: V3 = [n.x, n.y, n.z];
     const down: V3 = [-n.x, -n.y, -n.z];
+    const tiled = TILED[roof.finish];
     for (let i = 1; i + 1 < pts.length; i++) {
-      mb.tri(roof.finish, world(pts[0]), world(pts[i]), world(pts[i + 1]), normal, [uv(pts[0]), uv(pts[i]), uv(pts[i + 1])]);
+      if (!tiled) mb.tri(roof.finish, world(pts[0]), world(pts[i]), world(pts[i + 1]), normal, [uv(pts[0]), uv(pts[i]), uv(pts[i + 1])]);
       mb.tri(SOFFIT, world(pts[0], -THICK), world(pts[i], -THICK), world(pts[i + 1], -THICK), down, [uv(pts[0]), uv(pts[i]), uv(pts[i + 1])]);
     }
+    if (tiled) courses(pts, eaveDir, n, tiled);
     const cx = pts.reduce((s, p) => s + p.x, 0) / pts.length;
     const cy = pts.reduce((s, p) => s + p.y, 0) / pts.length;
     // a gutter under the eave (the lowest edge), and a downpipe from it down the wall
@@ -94,6 +136,96 @@ export function buildRoof(building: Building): THREE.Group | null {
         [L, THICK],
         [0, THICK],
       ]);
+    }
+  };
+
+  /**
+   * The tiled top of a sloped slab as courses: strips between v = k·course and (k+1)·course (v = distance
+   * up the slope from the eave), each lifted by `step` at its lower edge, with the lip (riser) below it
+   * and the saw-tooth closed at the verges.
+   */
+  const courses = (pts: P3[], eaveDir: { x: number; y: number }, n: THREE.Vector3, t: { course: number; step: number }) => {
+    const o = pts[0];
+    const slopeLen = Math.sqrt(1 + tan * tan) / tan;
+    // uphill direction in plan: from the eave towards the highest point, perpendicular to the eave
+    const hi = pts.reduce((m, p) => (p.h > m.h ? p : m), pts[0]);
+    const along = (hi.x - o.x) * eaveDir.x + (hi.y - o.y) * eaveDir.y;
+    const wx = hi.x - o.x - eaveDir.x * along;
+    const wy = hi.y - o.y - eaveDir.y * along;
+    const wl = Math.hypot(wx, wy) || 1;
+    const up = { x: wx / wl, y: wy / wl };
+    const toUV = (p: P3): UV2 => ({ u: (p.x - o.x) * eaveDir.x + (p.y - o.y) * eaveDir.y, v: (p.h - o.h) * slopeLen });
+    const run = 1 / (slopeLen * tan);
+    const at = (q: UV2, lift: number): V3 => {
+      const w = world({ x: o.x + eaveDir.x * q.u + up.x * q.v * run, y: o.y + eaveDir.y * q.u + up.y * q.v * run, h: o.h + q.v / slopeLen });
+      return [w[0] + n.x * lift, w[1] + n.y * lift, w[2] + n.z * lift];
+    };
+    const e3 = world({ x: o.x + eaveDir.x, y: o.y + eaveDir.y, h: o.h });
+    const o3 = world(o);
+    const ed = new THREE.Vector3(e3[0] - o3[0], e3[1] - o3[1], e3[2] - o3[2]).normalize();
+    const up3 = new THREE.Vector3().crossVectors(n, ed);
+    if (up3.y < 0) up3.negate();
+    const poly = pts.map(toUV);
+    const top = Math.max(...poly.map((q) => q.v));
+    const count = Math.ceil(top / t.course - 1e-3);
+    // each strip faces a little uphill: it rises less steeply than the roof
+    const tilt = new THREE.Vector3().copy(n).multiplyScalar(t.course).addScaledVector(up3, t.step).normalize();
+    const face: V3 = [tilt.x, tilt.y, tilt.z];
+    const lipN = new THREE.Vector3().copy(up3).negate().addScaledVector(n, 0.35).normalize();
+    const lip: V3 = [lipN.x, lipN.y, lipN.z];
+    const cu = poly.reduce((s, q) => s + q.u, 0) / poly.length;
+    for (let k = 0; k < count; k++) {
+      const v0 = k * t.course;
+      const v1 = Math.min(top, (k + 1) * t.course);
+      const strip = clipV(clipV(poly, v0, 1), v1, -1);
+      if (strip.length < 3) continue;
+      const lift = (q: UV2) => (t.step * (v1 - q.v)) / (v1 - v0 || 1);
+      const tuv = (q: UV2): [number, number] => [q.u, q.v];
+      for (let i = 1; i + 1 < strip.length; i++) {
+        const a = strip[0];
+        const b = strip[i];
+        const c = strip[i + 1];
+        mb.tri(roof.finish, at(a, lift(a)), at(b, lift(b)), at(c, lift(c)), face, [tuv(a), tuv(b), tuv(c)]);
+      }
+      for (let i = 0; i < strip.length; i++) {
+        const a = strip[i];
+        const b = strip[(i + 1) % strip.length];
+        if (Math.abs(a.v - v0) < 1e-6 && Math.abs(b.v - v0) < 1e-6) {
+          // the lip under the strip's lower edge
+          mb.quad(roof.finish, at(a, 0), at(b, 0), at(b, t.step), at(a, t.step), lip, [[a.u, v0 + 0.004], [b.u, v0 + 0.004], [b.u, v0 + 0.012], [a.u, v0 + 0.012]]);
+        } else if (!(Math.abs(a.v - v1) < 1e-6 && Math.abs(b.v - v1) < 1e-6)) {
+          // a verge: close the wedge between the lifted strip and the slab
+          const out = (a.u + b.u) / 2 > cu ? 1 : -1;
+          const side: V3 = [ed.x * out, ed.y * out, ed.z * out];
+          if (lift(a) + lift(b) > 1e-4) mb.quad(roof.finish, at(a, 0), at(b, 0), at(b, lift(b)), at(a, lift(a)), side, [[a.v, 0], [b.v, 0], [b.v, 0.02], [a.v, 0.02]]);
+        }
+      }
+    }
+  };
+
+  /** Half-round ridge / hip tiles over a line of the roof. */
+  const cap = (p: P3, q: P3, color: string, r: number) => {
+    const a = new THREE.Vector3(...world(p));
+    const b = new THREE.Vector3(...world(q));
+    const d = new THREE.Vector3().subVectors(b, a);
+    const L = d.length();
+    if (L < 0.05) return;
+    d.normalize();
+    const upv = new THREE.Vector3(0, 1, 0).addScaledVector(d, -d.y).normalize();
+    const side = new THREE.Vector3().crossVectors(d, upv);
+    const key = `${RIDGE}:${color}`;
+    const SEG = 7;
+    const lift = r * 0.25;
+    for (let i = 0; i < SEG; i++) {
+      const a0 = (i / SEG) * Math.PI;
+      const a1 = ((i + 1) / SEG) * Math.PI;
+      const pt = (base: THREE.Vector3, ang: number): V3 => {
+        const v = base.clone().addScaledVector(side, Math.cos(ang) * r).addScaledVector(upv, Math.sin(ang) * r * 0.8 + lift);
+        return [v.x, v.y, v.z];
+      };
+      const am = (a0 + a1) / 2;
+      const nn = side.clone().multiplyScalar(Math.cos(am)).addScaledVector(upv, Math.sin(am));
+      mb.quad(key, pt(a, a0), pt(b, a0), pt(b, a1), pt(a, a1), [nn.x, nn.y, nn.z], [[0, a0 * r], [L, a0 * r], [L, a1 * r], [0, a1 * r]]);
     }
   };
 
@@ -145,6 +277,7 @@ export function buildRoof(building: Building): THREE.Group | null {
       const b = l1 + over;
       plane([P(a, s0 - over, lowH), P(b, s0 - over, lowH), P(b, sc, ridgeH), P(a, sc, ridgeH)], lDir);
       plane([P(b, s1 + over, lowH), P(a, s1 + over, lowH), P(a, sc, ridgeH), P(b, sc, ridgeH)], neg(lDir));
+      if (tiles) cap(P(a, sc, ridgeH), P(b, sc, ridgeH), tiles.ridge, 0.12);
       wall([P(l0, s0, eave), P(l0, s1, eave), P(l0, sc, ridgeH)]);
       wall([P(l1, s0, eave), P(l1, s1, eave), P(l1, sc, ridgeH)]);
       return;
@@ -162,10 +295,14 @@ export function buildRoof(building: Building): THREE.Group | null {
     plane(rb - ra > 1e-3 ? [C, E, R0, R1] : [C, E, R0], neg(lDir));
     plane([E, A, R0], neg(sDir));
     plane([B, C, R1], sDir);
+    if (tiles) {
+      if (rb - ra > 1e-3) cap(R0, R1, tiles.ridge, 0.12);
+      for (const [p, q] of [[A, R0], [E, R0], [B, R1], [C, R1]] as const) cap(p, q, tiles.ridge, 0.1);
+    }
   };
 
   plan.rects.forEach(one);
-  return mb.build((key) => (key === SOFFIT ? soffitMaterial : (detailMaterial(key) ?? finishes.material(key))));
+  return mb.build((key) => (key === SOFFIT ? soffitMaterial : key.startsWith(RIDGE) ? ridgeMaterial(key.slice(RIDGE.length + 1)) : (detailMaterial(key) ?? finishes.material(key))));
 }
 
 /**
