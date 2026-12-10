@@ -434,7 +434,11 @@ function golfStatic(c: Colors): THREE.Object3D {
   const paint = VM.paint(c.body);
   const white = M.plastic('#f3f3ef');
   const r = GOLF_WHEEL.r;
-  side(k, 'golf-cowl', [[1.2, 0.3], [1.22, 0.6], [1.06, 0.78], [0.55, 0.86], [0.42, 0.62], [0.46, 0.3]], 1.12, paint, 0.06);
+  // front cowl in two tiers (a wide lower body, a narrower rounded hood on top), black bumper and grille
+  side(k, 'golf-cowl', [[1.2, 0.3], [1.23, 0.5], [1.21, 0.68], [1.1, 0.72], [0.5, 0.72], [0.42, 0.5], [0.46, 0.3]], 1.12, paint, 0.05);
+  side(k, 'golf-hood', [[1.13, 0.66], [1.02, 0.8], [0.72, 0.88], [0.52, 0.88], [0.46, 0.66]], 0.92, paint, 0.06);
+  k.rbox(1.16, 0.1, 0.08, 0.035, VM.plastic(), 0, 0.27, 1.26);
+  k.rbox(0.34, 0.1, 0.03, 0.02, VM.plastic(), 0, 0.42, 1.27);
   for (const z of [GOLF.zf, GOLF.zr]) for (const s of [-1, 1]) k.geo(arcBandGeo(r + 0.03, r + 0.06, 0.1, Math.PI - 0.1, 0.22, 12), paint, s * GOLF.x, r, z);
   k.rbox(1.1, 0.07, 1.04, 0.02, M.rubber('#2e3034'), 0, 0.26, -0.02);
   side(k, 'golf-rear', [[-0.48, 0.28], [-0.48, 0.6], [-1.12, 0.62], [-1.18, 0.5], [-1.14, 0.28]], 1.14, white, 0.05, 0, false);
@@ -491,7 +495,7 @@ export const golfCart: FurnitureDef = {
       wheels: wheels4(GOLF.x, GOLF.zf, GOLF.zr, GOLF_WHEEL, M.paint('#d9dadb', 0.4)),
       lamps: (k, l) => {
         for (const s of [-1, 1]) {
-          lens(k, l.head, s * 0.32, 0.62, 1.205, 0.14, 0.09, 0.02, 'front');
+          lens(k, l.head, s * 0.33, 0.57, 1.272, 0.15, 0.08, 0.02, 'front');
           lens(k, l.tail, s * 0.4, 0.52, -1.17, 0.1, 0.06, 0.015, 'rear');
         }
       },
