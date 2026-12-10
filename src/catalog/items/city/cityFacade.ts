@@ -29,10 +29,12 @@ export interface Opening {
   y1: number;
   /** `winStyle(...)` */
   style: number;
-  /** depth of the recess (default 0.14) */
+  /** depth of the recess (default 0.18) */
   reveal?: number;
   /** a stone sill under it */
   sill?: boolean;
+  /** and a stone lintel over it (Jerusalem stone facades) */
+  lintel?: boolean;
   /** the glass stands for this many panels side by side / floors one above the other */
   panels?: number;
   rows?: number;
@@ -88,10 +90,12 @@ export class CB {
   // ---- buckets ----
 
   wall(set: FacadeSet, color: string, cast = true, lod: LodLevel = 'near'): Bucket {
-    return this.m.bucket(facadeMat(set), { attrs: { color: 3 }, fill: { color: rgb(color) }, tag: color, cast, lod });
+    // (cityDirt: the height of the window sill above a wall piece – streaks run down from it; 0 = none)
+    return this.m.bucket(facadeMat(set), { attrs: { color: 3, cityDirt: 1 }, fill: { color: rgb(color), cityDirt: [0] }, tag: color, cast, lod });
   }
   win(): Bucket {
-    return this.m.bucket(windowMat(), { attrs: { cityWin: 4 } });
+    // (cityWin2: panels and floors of the opening, depth of its reveal – 0 when unknown)
+    return this.m.bucket(windowMat(), { attrs: { cityWin: 4, cityWin2: 4 } });
   }
   mat(m: THREE.Material, cast = true, lod: LodLevel = 'near'): Bucket {
     return this.m.bucket(m, { cast, lod });
@@ -112,7 +116,8 @@ export class CB {
     let cur = xa;
     for (const o of list) {
       m.sideRect(wall, side, cur, o.x0, y0, y1);
-      m.sideRect(wall, side, o.x0, o.x1, y0, o.y0);
+      // (dirt streaks run down from a window sill)
+      m.sideRect(wall, side, o.x0, o.x1, y0, o.y0, 0, undefined, o.y0 - y0 > 0.3 ? { cityDirt: [o.y0] } : undefined);
       m.sideRect(wall, side, o.x0, o.x1, o.y1, y1);
       cur = o.x1;
       this.opening(side, o, jamb ?? wall, sill);
@@ -123,7 +128,7 @@ export class CB {
   /** The glass of an opening, its reveals and sill (the hole itself is left by `band`). */
   opening(side: Side, o: Opening, jamb: Bucket, sill?: Bucket): void {
     const m = this.m;
-    const r = o.reveal ?? 0.14;
+    const r = o.reveal ?? 0.18;
     const P = (x: number, y: number, d: number) => sidePoint(side, x, y, d);
     const a = side.along;
     if (r > 0) {
@@ -133,10 +138,16 @@ export class CB {
       m.quad(jamb, P(o.x0, o.y1, 0), P(o.x1, o.y1, 0), P(o.x1, o.y1, -r), P(o.x0, o.y1, -r), [0, -1, 0], [[o.x0, 0], [o.x1, 0], [o.x1, r], [o.x0, r]]);
       if (!(sill && o.sill)) m.quad(jamb, P(o.x0, o.y0, -r), P(o.x1, o.y0, -r), P(o.x1, o.y0, 0), P(o.x0, o.y0, 0), [0, 1, 0], [[o.x0, 0], [o.x1, 0], [o.x1, r], [o.x0, r]]);
     }
-    if (sill && o.sill) m.sideBox(sill, side, o.x0 - 0.06, o.x1 + 0.06, o.y0 - 0.06, o.y0, -r, 0.05);
+    if (sill && o.sill) m.sideBox(sill, side, o.x0 - 0.06, o.x1 + 0.06, o.y0 - 0.07, o.y0, -r, 0.05);
+    if (sill && o.lintel) m.sideBox(sill, side, o.x0 - 0.1, o.x1 + 0.1, o.y1, o.y1 + 0.16, 0, 0.035);
     const panels = o.panels ?? 1;
     const rows = o.rows ?? 1;
-    m.sideRect(this.win(), side, o.x0, o.x1, o.y0, o.y1, -r, [0, 0, panels, rows], { cityWin: [this.seed(), (o.x1 - o.x0) / panels, (o.y1 - o.y0) / rows, o.style] });
+    m.sideRect(this.win(), side, o.x0, o.x1, o.y0, o.y1, -r, [0, 0, panels, rows], { cityWin: [this.seed(), (o.x1 - o.x0) / panels, (o.y1 - o.y0) / rows, o.style], cityWin2: [panels, rows, r, 0] });
+  }
+
+  /** Slab edges: a thin band standing out of every side at each floor line (`ys`). */
+  slabEdges(sides: Side[], ys: number[], b: Bucket, h = 0.2, out = 0.035): void {
+    for (const side of sides) for (const y of ys) this.m.sideBox(b, side, -out, side.length + out, y - h / 2, y + h / 2, 0, out);
   }
 
   /** A plain box of wall (string courses, pilasters, parapets) standing on a side. */
@@ -239,11 +250,13 @@ export class CB {
     m.box(b, x0, y, z0 + t, x0 + t, y + h, z1 - t);
     m.box(b, x1 - t, y, z0 + t, x1, y + h, z1 - t);
     if (cap) {
-      const c = 0.03;
-      m.box(cap, x0 - c, y + h, z1 - t - c, x1 + c, y + h + 0.05, z1 + c);
-      m.box(cap, x0 - c, y + h, z0 - c, x1 + c, y + h + 0.05, z0 + t + c);
-      m.box(cap, x0 - c, y + h, z0 + t + c, x0 + t + c, y + h + 0.05, z1 - t - c);
-      m.box(cap, x1 - t - c, y + h, z0 + t + c, x1 + c, y + h + 0.05, z1 - t - c);
+      // a coping that overhangs: its shadow line finishes the facade
+      const c = 0.07;
+      const ch = 0.1;
+      m.box(cap, x0 - c, y + h, z1 - t - c, x1 + c, y + h + ch, z1 + c);
+      m.box(cap, x0 - c, y + h, z0 - c, x1 + c, y + h + ch, z0 + t + c);
+      m.box(cap, x0 - c, y + h, z0 + t + c, x0 + t + c, y + h + ch, z1 - t - c);
+      m.box(cap, x1 - t - c, y + h, z0 + t + c, x1 + c, y + h + ch, z1 - t - c);
     }
   }
 

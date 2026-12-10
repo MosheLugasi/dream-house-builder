@@ -147,11 +147,11 @@ export function buildOfficeTower(id: string, s: ItemSize, c: Colors): THREE.Grou
   // ---- far ----
   for (const side of sides) {
     const panels = Math.max(1, Math.round(side.length / panelW));
-    cb.farSide(side, 0, side.length, G, yStep, panels, n - 1 - step, [1, 1, 0], FAR.glass, c.frame);
+    cb.farSide(side, 0, side.length, G, yStep, panels, n - 1 - step, [1, 1, 0], FAR.glass, c.glass);
     cb.farSide(side, 0, side.length, 0, G, 1, 1, [0, 0, 0], FAR.dark, '#6b6862');
   }
   if (step) {
-    for (const side of boxSides(topW, topD)) cb.farSide(side, 0, side.length, yStep, roofY, Math.max(1, Math.round(side.length / panelW)), step, [1, 1, 0], FAR.glass, c.frame);
+    for (const side of boxSides(topW, topD)) cb.farSide(side, 0, side.length, yStep, roofY, Math.max(1, Math.round(side.length / panelW)), step, [1, 1, 0], FAR.glass, c.glass);
     cb.farBox(-w / 2, w / 2, -d / 2, d / 2, yStep - 0.05, yStep, '#a7a49d', 0, 'bottom');
   }
   cb.farBox(-topW / 2, topW / 2, -topD / 2, topD / 2, roofY, roofY + 1.3, c.frame, 0, 'bottom');
@@ -177,24 +177,29 @@ export function buildOfficeBlock(id: string, s: ItemSize, c: Colors): THREE.Grou
   const office = winStyle('office', { frame, tint });
   const ribbon = cb.chance(0.6);
   const sides = boxSides(w, d);
+  // sills: a metal ledge under ribbons, stone / concrete under punched windows
+  const sillB = ribbon ? cb.mat(CM.metal(frame === FRAME.dark ? '#4a4d50' : '#a9adb1', 0.4, 0.6), true) : cb.wall(set === 'stone' ? 'stone' : 'smooth', mixHex(c.wall, '#ffffff', 0.25));
   for (let f = 1; f < n; f++) {
     const y0 = G + (f - 1) * F;
     for (const side of sides) {
       const ops: Opening[] = [];
       if (ribbon) {
         const panels = Math.max(1, Math.round((side.length - 1.2) / 1.5));
-        ops.push({ x0: 0.6, x1: side.length - 0.6, y0: y0 + 0.85, y1: y0 + 2.95, style: office, reveal: 0.2, panels });
+        ops.push({ x0: 0.6, x1: side.length - 0.6, y0: y0 + 0.85, y1: y0 + 2.95, style: office, reveal: 0.2, panels, sill: true });
       } else {
         const bb = bays(side.length, 3);
         for (let i = 0; i < bb.n; i++) {
           const cx = (i + 0.5) * bb.w;
           const ww = Math.min(1.9, bb.w - 0.7);
-          ops.push({ x0: cx - ww / 2, x1: cx + ww / 2, y0: y0 + 0.8, y1: y0 + 2.95, style: office, reveal: 0.22 });
+          ops.push({ x0: cx - ww / 2, x1: cx + ww / 2, y0: y0 + 0.8, y1: y0 + 2.95, style: office, reveal: 0.22, sill: true, lintel: set === 'stone' && y0 + 3.15 < G + f * F });
         }
       }
-      cb.band(side, 0, side.length, y0, y0 + F, wall, ops, jamb);
+      cb.band(side, 0, side.length, y0, y0 + F, wall, ops, jamb, sillB);
     }
   }
+  // a cornice over the ground floor
+  const cornice = cb.wall(set === 'stone' ? 'stone' : 'smooth', mixHex(c.wall, '#ffffff', 0.2));
+  for (const side of sides) cb.sideBox(cornice, side, -0.12, side.length + 0.12, G - 0.22, G + 0.08, 0, 0.12);
   // pilasters on ribbon facades
   if (ribbon) {
     const pil = cb.wall(set, mixHex(c.wall, '#ffffff', 0.15));

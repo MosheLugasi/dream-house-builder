@@ -22,11 +22,14 @@ import { applyShaderPatches } from '../../../materials/shaderPatches';
 
 /** shared uniform of every city shader: 0 by day … 1 at night (lit windows) */
 const glowUniform = { value: 0 };
+/** seconds, for the flicker of television sets */
+const timeUniform = { value: 0 };
 /** materials whose emissive intensity follows the night: [material, by day, at night] */
 const nightMats: Array<[THREE.MeshStandardMaterial, number, number]> = [];
 
 /** Lit windows, signs and lamps follow the evening (called with the engine's window glow, 0…1). */
 export function setCityGlow(night: number): void {
+  timeUniform.value = (performance.now() / 1000) % 3600;
   if (Math.abs(night - glowUniform.value) < 0.002 && (night > 0 || glowUniform.value === 0)) return;
   glowUniform.value = night;
   for (const [m, day, nightI] of nightMats) m.emissiveIntensity = day + (nightI - day) * night;
@@ -60,6 +63,37 @@ float cityNoise( vec2 p ) {
   float a = cityH2( i ); float b = cityH2( i + vec2( 1.0, 0.0 ) ); float c = cityH2( i + vec2( 0.0, 1.0 ) ); float d = cityH2( i + vec2( 1.0, 1.0 ) );
   return mix( mix( a, b, f.x ), mix( c, d, f.x ), f.y );
 }
+/**
+ * What glass reflects in the world direction R: the scene's sky light 'env' (sampled by the caller from the
+ * environment map) with clouds above the horizon and a skyline of other buildings (lit windows at night)
+ * around it. 'seed' turns the skyline per building.
+ */
+vec3 cityReflection( vec3 env, vec3 R, float glow, float seed ) {
+  float lum = dot( env, vec3( 0.3, 0.59, 0.11 ) );
+  float az = ( atan( R.z, R.x ) + seed * 6.2832 ) * 9.0;
+  float cell = floor( az );
+  float hgt = 0.015 + 0.22 * cityH( cell * 1.7 + 0.3 ) * cityH( cell * 0.31 + 3.0 );
+  // (a flat mirror shows the grid as finely as a direct view would: several pixels a window)
+  vec2 wc = vec2( az * 5.0, R.y * 90.0 );
+  if ( R.y < hgt && R.y > -0.06 ) {
+    // a reflected building: greyer and darker than the sky, a grid of windows
+    vec3 b = mix( vec3( lum ), env, 0.45 ) * ( 0.3 + 0.25 * cityH( cell * 3.1 + 1.0 ) );
+    vec2 wf = fract( wc );
+    float win = step( 0.3, wf.x ) * step( 0.35, wf.y );
+    b *= 1.0 - 0.3 * win * ( 1.0 - glow );
+    b += vec3( 1.0, 0.72, 0.42 ) * 0.22 * glow * win * step( 0.7, cityH2( floor( wc ) + cell ) );
+    return b;
+  }
+  if ( R.y > 0.0 ) {
+    // clouds by day
+    vec2 p = R.xz / ( R.y + 0.12 ) * 0.9 + seed * 13.0;
+    float c = cityNoise( p ) * 0.6 + cityNoise( p * 2.9 + 7.0 ) * 0.4;
+    c = smoothstep( 0.5, 0.82, c ) * ( 1.0 - glow ) * smoothstep( 0.0, 0.2, R.y );
+    return mix( env, vec3( max( lum * 1.6, 0.0 ) ) + env * 0.25, c );
+  }
+  // below the skyline: the streets and roofs of the city, darker than the hazy horizon
+  return mix( env, vec3( lum ) * vec3( 0.42, 0.44, 0.43 ), smoothstep( -0.04, -0.2, R.y ) );
+}
 `;
 
 const VERT_DECL = /* glsl */ `
@@ -88,7 +122,7 @@ const VERT_CODE = /* glsl */ `
 interface PatchOpts {
   key: string;
   /** extra vertex attributes: GLSL declarations + copies into varyings */
-  attrs?: Array<{ name: string; type: 'vec4' | 'vec3' }>;
+  attrs?: Array<{ name: string; type: 'vec4' | 'vec3' | 'float' }>;
   fragDecl: string;
   /** code inserted after the given fragment chunk */
   frag: Array<[string, string]>;
@@ -118,7 +152,7 @@ export type FacadeSet = 'plaster' | 'stone' | 'concrete' | 'brick' | 'smooth' | 
 /** photo set, its size on the wall (m), normal strength, roughness and how much of the photo's contrast to keep */
 const PHOTO: Record<FacadeSet, { set: string; tile: number; normal: number; rough: number; contrast: number } | null> = {
   plaster: { set: 'plaster', tile: 3, normal: 0.8, rough: 1, contrast: 0.45 },
-  stone: { set: 'sandstone-blocks', tile: 2.4, normal: 1, rough: 1, contrast: 0.9 },
+  stone: { set: 'sandstone-blocks', tile: 1.9, normal: 1, rough: 1, contrast: 0.75 },
   concrete: { set: 'concrete', tile: 2.5, normal: 0.9, rough: 1, contrast: 0.7 },
   brick: { set: 'brick-red', tile: 1.4, normal: 1, rough: 1, contrast: 1 },
   smooth: { set: 'plaster', tile: 4, normal: 0.35, rough: 0.9, contrast: 0.25 },
@@ -189,21 +223,33 @@ function ribNormal(): THREE.Texture {
 const FACADE_FRAG = /* glsl */ `
 #ifdef USE_MAP
 {
-  // keep only part of the photo's contrast (a smooth painted wall, not a blotchy one)
-  vec3 cityAvg = textureLod( map, vMapUv, 12.0 ).rgb * diffuse;
-  diffuseColor.rgb = mix( cityAvg, diffuseColor.rgb, cityContrast );
+  // the photo's own mean colour is divided out (the vertex colour is the wall's colour) and only part of
+  // its contrast is kept (a smooth painted wall, not a blotchy one)
+  vec3 cityAvg = max( textureLod( map, vMapUv, 12.0 ).rgb, vec3( 0.03 ) );
+  vec3 cityTex = diffuseColor.rgb / max( diffuse, vec3( 1e-3 ) );
+  diffuseColor.rgb = diffuse * min( mix( vec3( 1.0 ), cityTex / cityAvg, cityContrast ), vec3( 1.5 ) );
+  // a little of the photo's own hue (the honey of the stone, the red of the brick)
+  diffuseColor.rgb *= mix( vec3( 1.0 ), cityAvg / max( dot( cityAvg, vec3( 0.3333 ) ), 0.03 ), 0.4 );
 }
 #endif
 {
-  // weathering: a darker splash zone at the bottom, rain streaks below ledges, large-scale variation
+  // weathering (like the houses): a brownish splash zone with a ragged top at the foot of the walls,
+  // streaks running down from the window sills, faint rain streaks, large-scale variation
   float cityHgt = vCityPos.y - vCityOrigin.y;
   float cityVert = 1.0 - abs( normalize( vCityNrm ).y );
-  float cityCol = floor( vCityUv.x * 1.6 );
-  float cityStreak = cityNoise( vec2( vCityUv.x * 1.6, cityHgt * 0.07 + cityH( cityCol ) * 7.0 ) );
-  float cityGrime = ( 1.0 - smoothstep( 0.05, 1.3, cityHgt ) ) * 0.2 * cityVert;
-  cityGrime += smoothstep( 0.58, 0.95, cityStreak ) * 0.11 * cityVert;
+  float cityAlong = vCityUv.x;
+  float cityTop = 0.45 + 0.6 * cityNoise( vec2( cityAlong * 1.3, 3.1 ) );
+  float citySplash = ( 1.0 - smoothstep( 0.0, cityTop, cityHgt ) ) * ( 0.55 + 0.45 * cityNoise( vec2( cityAlong * 3.0, cityHgt * 4.0 ) ) );
+  float cityUnder = 0.0;
+  if ( v_cityDirt > 0.0 ) {
+    float below = v_cityDirt - cityHgt;
+    cityUnder = ( 1.0 - smoothstep( 0.05, 1.4, below ) ) * step( -0.01, below ) * smoothstep( 0.45, 0.85, cityNoise( vec2( cityAlong * 7.0, 0.5 ) ) );
+  }
+  float cityRain = smoothstep( 0.6, 0.95, cityNoise( vec2( cityAlong * 1.6, cityHgt * 0.07 + cityH( floor( cityAlong * 1.6 ) ) * 7.0 ) ) ) * 0.5;
+  float cityK = ( citySplash * 0.45 + cityUnder * 0.3 + cityRain * 0.16 ) * cityVert;
+  diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.6, 0.53, 0.45 ), cityK );
   float cityMacro = cityNoise( vCityPos.xz * 0.05 + vec2( vCityPos.y * 0.035, 0.0 ) ) - 0.5;
-  diffuseColor.rgb *= ( 1.0 - cityGrime ) * ( 1.0 + cityMacro * 0.14 );
+  diffuseColor.rgb *= 1.0 + cityMacro * 0.12;
   // at night the street lamps and shop windows light the lower floors a little (no real lights)
   cityNight = diffuseColor.rgb * vec3( 1.0, 0.8, 0.58 ) * cityGlow * ( 0.025 + 0.11 * ( 1.0 - smoothstep( 0.0, 11.0, cityHgt ) ) * cityVert );
 }
@@ -244,6 +290,7 @@ export function facadeMat(set: FacadeSet): THREE.MeshStandardMaterial {
     mat,
     {
       key: 'city-facade',
+      attrs: [{ name: 'cityDirt', type: 'float' }],
       fragDecl: 'uniform float cityContrast;\nuniform float cityGlow;\nvec3 cityNight;\n',
       frag: [
         ['map_fragment', FACADE_FRAG],
@@ -272,8 +319,58 @@ export function winStyle(kind: WinKind, o: { frame?: number; tint?: number; shut
   return WIN[kind] + 8 * (o.frame ?? 0) + 32 * (o.tint ?? 0) + 128 * flags;
 }
 
+/** what the window / far shaders tell the glass code after the lights */
+const GLASS_DECL = /* glsl */ `
+float cityGlass;
+float cityF0;
+vec3 cityReflTint;
+vec4 cityOpen;
+float cityReveal;
+float cityBSeed;
+vec2 cityJit;
+`;
+/** glass reflectance (direct light: the sun's glint) */
+const GLASS_F0 = /* glsl */ `
+material.specularColor = mix( material.specularColor, vec3( cityF0 ), cityGlass );
+material.specularColorBlended = mix( material.specularColorBlended, vec3( cityF0 ) * cityReflTint, cityGlass );
+`;
+/**
+ * What the glass reflects, with the Fresnel term: the sky light of the environment map along the reflected
+ * ray, with clouds and a skyline (cityReflection); deep in a reveal the ray meets the reveal instead.
+ */
+const GLASS_POST = /* glsl */ `
+#if defined( RE_IndirectSpecular )
+if ( cityGlass > 0.001 ) {
+  vec3 cityRv = reflect( - geometryViewDir, geometryNormal );
+  vec3 cityRw = normalize( ( vec4( cityRv, 0.0 ) * viewMatrix ).xyz );
+  vec3 cityNw = normalize( vCityNrm );
+  vec3 cityTw = normalize( cross( vec3( 0.0, 1.0, 0.0 ), cityNw ) );
+  // panes are never quite flat: each one tilts the reflection a little
+  cityRw = normalize( cityRw + cityTw * cityJit.x + vec3( 0.0, cityJit.y, 0.0 ) );
+  vec3 cityEnv = vec3( 0.0 );
+  vec3 cityWallEnv = vec3( 0.0 );
+  #ifdef USE_ENVMAP
+    // (the sky light is dimmed for diffuse lighting; reflected, the sky is as bright as it looks)
+    cityEnv = getIBLRadiance( geometryViewDir, geometryNormal, 0.05 ) * 1.6;
+    cityWallEnv = getIBLRadiance( geometryViewDir, geometryNormal, 0.9 ) * 0.35;
+  #endif
+  vec3 cityRef = cityReflection( cityEnv, cityRw, cityGlow, cityBSeed );
+  float cityRz = dot( cityRw, cityNw );
+  if ( cityReveal > 0.0 && cityRz > 0.01 ) {
+    vec2 cityEx = cityOpen.xy + vec2( dot( cityRw, cityTw ), cityRw.y ) / cityRz * cityReveal;
+    float cityIn = smoothstep( -0.02, 0.02, cityEx.x ) * smoothstep( -0.02, 0.02, cityOpen.z - cityEx.x ) * smoothstep( -0.02, 0.02, cityEx.y ) * smoothstep( -0.02, 0.02, cityOpen.w - cityEx.y );
+    cityRef = mix( cityWallEnv, cityRef, cityIn );
+  }
+  float cityNoV = saturate( dot( geometryNormal, geometryViewDir ) );
+  float cityFr = cityF0 + ( 1.0 - cityF0 ) * pow( 1.0 - cityNoV, 5.0 );
+  reflectedLight.indirectSpecular = mix( reflectedLight.indirectSpecular, cityRef * cityReflTint * cityFr, cityGlass );
+}
+#endif
+`;
+
 const WINDOW_DECL = /* glsl */ `
 uniform float cityGlow;
+uniform float cityTime;
 vec3 cityTint( float id ) {
   if ( id < 0.5 ) return vec3( 0.30, 0.38, 0.44 );
   if ( id < 1.5 ) return vec3( 0.24, 0.40, 0.37 );
@@ -304,6 +401,18 @@ vec3 cityAlbedo;
 float cityRough;
 float cityMetal;
 vec3 cityEmit;
+${GLASS_DECL}
+/** frame / mullion / glazing bar at a point of the opening (g: metres from its corner) */
+float cityFrameAt( vec2 g, float W, float H, float fw, float kind, bool fSliding, bool fDoor ) {
+  vec2 f = vec2( fract( g.x / W ), fract( g.y / H ) );
+  float ex = min( f.x, 1.0 - f.x ) * W;
+  float ey = min( f.y, 1.0 - f.y ) * H;
+  bool on = min( ex, ey ) < fw;
+  if ( fSliding && abs( f.x - 0.5 ) * W < 0.03 ) on = true;
+  if ( fDoor && kind < 0.5 && H > 2.25 && abs( f.y * H - 2.05 ) < 0.03 ) on = true;
+  if ( kind > 1.5 && kind < 3.5 && W > 2.4 && abs( fract( g.x / 1.5 ) - 0.5 ) * 1.5 > 0.72 && f.x > 0.05 && f.x < 0.95 ) on = true;
+  return on ? 1.0 : 0.0;
+}
 void cityWindow() {
   float style = v_cityWin.w;
   float kind = mod( style, 8.0 );
@@ -328,6 +437,10 @@ void cityWindow() {
   float bseed = cityH2( floor( vCityOrigin.xz * 0.5 ) * 0.731 + 0.17 );
   float seed = v_cityWin.x + row * 17.31;
   float group = office ? floor( panel / 3.0 ) : panel;
+  cityBSeed = bseed;
+  cityGlass = 0.0; cityF0 = 0.04; cityReflTint = vec3( 1.0 ); cityJit = vec2( 0.0 );
+  cityOpen = vec4( vCityUv.x * W, max( vCityUv.y, 0.0 ) * H, max( v_cityWin2.x, 1.0 ) * W, max( v_cityWin2.y, 1.0 ) * H );
+  cityReveal = v_cityWin2.z;
   float r1 = cityH( seed * 1.31 + group * 7.7 + bseed * 113.0 );
   float r2 = cityH( seed * 2.77 + group * 3.1 + bseed * 71.0 + 5.0 );
   float r3 = cityH( seed * 4.19 + group * 5.3 + bseed * 37.0 + 9.0 );
@@ -337,14 +450,37 @@ void cityWindow() {
   cityT = normalize( cross( vec3( 0.0, 1.0, 0.0 ), normalize( vCityNrm ) ) );
   cityAlbedo = vec3( 0.0 ); cityRough = 0.04; cityMetal = 0.0; cityEmit = vec3( 0.0 );
 
-  // frame and mullions
+  // the view in the window's frame: x along the wall, y up, z into the building
+  vec3 N = normalize( vCityNrm );
+  vec3 T = cityT;
+  vec3 Vw = normalize( vCityPos - cameraPosition );
+  vec3 d = vec3( dot( Vw, T ), Vw.y, -dot( Vw, N ) );
+  d.z = max( d.z, 0.03 );
+  vec2 slope = clamp( d.xy / d.z, -8.0, 8.0 );
+  float NoV = clamp( -dot( Vw, N ), 0.0, 1.0 );
+
+  // the sun through the reveal: the head and the jambs shade the glass, frame and shutter
+  float shade = 0.0;
+  #if NUM_DIR_LIGHTS > 0
+  {
+    vec3 L = normalize( ( vec4( directionalLights[ 0 ].direction, 0.0 ) * viewMatrix ).xyz );
+    float Lz = dot( L, N );
+    if ( cityReveal > 0.0 && Lz > 0.02 ) {
+      vec2 sh = cityOpen.xy + vec2( dot( L, T ), L.y ) / Lz * cityReveal;
+      float inX = smoothstep( -0.03, 0.03, sh.x ) * smoothstep( -0.03, 0.03, cityOpen.z - sh.x );
+      float inY = smoothstep( -0.03, 0.03, sh.y ) * smoothstep( -0.03, 0.03, cityOpen.w - sh.y );
+      shade = 1.0 - inX * inY;
+    }
+  }
+  #endif
+
+  // frame and mullions stand out of the glass: seen at an angle their fronts shift and their sides show
   float fw = office ? 0.035 : 0.05;
-  float ex = min( f.x, 1.0 - f.x ) * W;
-  float ey = min( f.y, 1.0 - f.y ) * H;
-  bool onFrame = min( ex, ey ) < fw;
-  if ( fSliding && abs( f.x - 0.5 ) * W < 0.03 ) onFrame = true;
-  if ( fDoor && kind < 0.5 && H > 2.25 && abs( pm.y - 2.05 ) < 0.03 ) onFrame = true;
-  if ( kind > 1.5 && kind < 3.5 && W > 2.4 && abs( fract( pm.x / 1.5 ) - 0.5 ) * 1.5 > 0.72 && f.x > 0.05 && f.x < 0.95 ) onFrame = true;
+  float depthF = office ? 0.1 : kind > 1.5 && kind < 3.5 ? 0.07 : 0.05;
+  vec2 gAt = vec2( vCityUv.x * W, max( vCityUv.y, 0.0 ) * H );
+  float frontF = cityFrameAt( gAt - slope * depthF, W, H, fw, kind, fSliding, fDoor );
+  float backF = cityFrameAt( gAt, W, H, fw, kind, fSliding, fDoor );
+  bool onFrame = frontF > 0.5 || backF > 0.5;
 
   // roller shutter outside the glass, down from the top (roller doors are all shutter)
   float shut = 0.0;
@@ -361,31 +497,40 @@ void cityWindow() {
     vec3 sc = kind > 4.5 ? cityDoorC( tintId ) : cityPick( r2, vec3( 0.62, 0.60, 0.56 ), vec3( 0.70, 0.68, 0.63 ), vec3( 0.55, 0.50, 0.42 ), vec3( 0.66, 0.66, 0.66 ), vec3( 0.48, 0.47, 0.45 ) );
     cityAlbedo = sc * ( 0.7 + 0.3 * groove );
     if ( kind < 4.5 && abs( f.y - ( 1.0 - shut ) ) * H < 0.04 ) cityAlbedo *= 0.7;
+    cityAlbedo *= 1.0 - 0.6 * shade;
     cityRough = 0.48; cityMetal = kind > 4.5 ? 0.4 : 0.0; cityTilt = 0.0;
     return;
   }
   if ( onFrame ) {
-    cityAlbedo = cityFrameC( frameId ); cityRough = 0.35; cityMetal = abs( frameId - 2.0 ) < 0.5 ? 0.6 : 0.0; cityTilt = 0.0;
+    // the front of the frame, or its side (in its own shadow) where the front has moved off
+    cityAlbedo = cityFrameC( frameId ) * ( frontF > 0.5 ? 1.0 : 0.55 ) * ( 1.0 - 0.55 * shade );
+    cityRough = 0.35; cityMetal = abs( frameId - 2.0 ) < 0.5 ? 0.6 : 0.0; cityTilt = 0.0;
     return;
   }
+  float pane = cityH( panel * 3.7 + row * 11.3 + bseed * 29.0 + v_cityWin.x );
   // curtain wall spandrels: opaque glass in front of the slab and the ceiling void
   if ( ( fSpandrel && ( pm.y < 0.85 || pm.y > H - 0.5 ) ) || kind > 6.5 ) {
-    cityAlbedo = cityTint( tintId ) * 0.6; cityRough = 0.07; cityMetal = 0.65;
+    cityAlbedo = cityTint( tintId ) * 0.08; cityRough = 0.05; cityMetal = 0.0;
+    cityGlass = 1.0; cityF0 = 0.22; cityReflTint = mix( vec3( 1.0 ), cityTint( tintId ) * 2.3, 0.55 ) * ( 0.85 + 0.25 * pane );
+    cityJit = ( vec2( cityH( pane * 7.3 + 1.0 ), cityH( pane * 3.1 + 2.0 ) ) - 0.5 ) * 0.05;
     return;
   }
   if ( kind > 5.5 ) {
     // frosted glass (bathrooms, stores)
-    cityAlbedo = vec3( 0.5, 0.52, 0.53 ); cityRough = 0.32;
+    cityAlbedo = vec3( 0.5, 0.52, 0.53 ) * ( 1.0 - 0.4 * shade ); cityRough = 0.32;
     cityEmit = vec3( 1.0, 0.86, 0.66 ) * ( 0.05 * dayAmb + 0.4 * step( r3, 0.3 ) * glow );
+    cityGlass = 0.5; cityF0 = 0.04;
     return;
   }
 
+  // ---- glass: what it reflects is added after the lights (GLASS_POST); here its reflectance ----
+  cityGlass = 1.0;
+  cityF0 = office ? 0.2 + 0.08 * step( 2.5, tintId ) : 0.06;
+  cityJit = ( vec2( cityH( pane * 7.3 + 1.0 ), cityH( pane * 3.1 + 2.0 ) ) - 0.5 ) * ( office ? 0.05 : 0.08 );
+  cityReflTint = ( office ? mix( vec3( 1.0 ), cityTint( tintId ) * 2.3, 0.55 ) : vec3( 1.0 ) ) * ( 0.88 + 0.24 * pane );
+  float fres = cityF0 + ( 1.0 - cityF0 ) * pow( 1.0 - NoV, 5.0 );
+
   // ---- the room behind the glass (interior mapping) ----
-  vec3 N = normalize( vCityNrm );
-  vec3 T = cityT;
-  vec3 Vw = normalize( vCityPos - cameraPosition );
-  vec3 d = vec3( dot( Vw, T ), Vw.y, -dot( Vw, N ) );
-  d.z = max( d.z, 0.03 );
   float shop = abs( kind - 2.0 ) < 0.5 ? 1.0 : 0.0;
   float lobby = abs( kind - 3.0 ) < 0.5 ? 1.0 : 0.0;
   float stair = abs( kind - 4.0 ) < 0.5 ? 1.0 : 0.0;
@@ -449,14 +594,33 @@ void cityWindow() {
   // far away the furniture, shelves and ceiling lights blend into their average
   col = mix( plainCol * ( shop > 0.5 ? 0.8 : office ? 0.75 : 1.0 ), col, detail );
   extra = mix( office ? 0.12 : shop > 0.5 ? 0.12 : 0.0, extra, detail );
-  // light in the room: daylight from the window falling off inwards; at night a lamp – or darkness
-  float litP = office ? 0.5 : shop > 0.5 ? 0.93 : lobby > 0.5 ? 0.96 : stair > 0.5 ? 0.75 : 0.42;
-  // (offices are lit a long stretch of a floor at a time)
-  float lit = step( office ? cityH( seed * 4.19 + floor( panel / 8.0 ) * 5.3 + bseed * 37.0 + 9.0 ) : r3, litP );
-  vec3 lampC = office || stair > 0.5 ? vec3( 0.85, 0.92, 1.0 ) : vec3( 1.0, 0.76, 0.5 );
+  // light in the room: daylight from the window falling off inwards; at night a lamp – or darkness.
+  // Lamps differ: mostly warm (2700–3500 K), some cool LEDs, a television's flickering blue, brighter
+  // and dimmer rooms; offices are lit (or dark) a long stretch of a floor at a time
+  float zone = office ? floor( panel / 8.0 ) : group;
+  float litP = office ? 0.34 : shop > 0.5 ? 0.93 : lobby > 0.5 ? 0.96 : stair > 0.5 ? 0.75 : 0.45;
+  float lit = step( office ? cityH( seed * 4.19 + zone * 5.3 + bseed * 37.0 + 9.0 ) : r3, litP );
+  float lt = cityH( seed * 9.7 + zone * 1.3 + bseed * 51.0 + 2.0 );
+  float bright = 0.5 + 0.85 * cityH( seed * 5.1 + zone * 2.9 + bseed * 23.0 + 4.0 );
+  vec3 lampC = mix( vec3( 1.0, 0.6, 0.33 ), vec3( 1.0, 0.8, 0.58 ), cityH( seed * 3.3 + zone + bseed * 17.0 ) );
+  if ( office ) {
+    lampC = lt < 0.3 ? vec3( 0.88, 0.93, 1.0 ) : mix( vec3( 1.0, 0.8, 0.6 ), vec3( 1.0, 0.9, 0.76 ), lt );
+    // in a lit stretch every pane still differs a little, and a few rooms are dark
+    bright *= 0.7 + 0.45 * cityH( seed * 2.3 + panel * 1.91 + bseed * 11.0 );
+    lit *= step( 0.12, cityH( seed * 6.1 + panel * 0.73 + bseed * 5.0 + 1.0 ) );
+  }
+  else if ( stair > 0.5 ) lampC = vec3( 0.92, 0.95, 1.0 );
+  else if ( shop + lobby < 0.5 ) {
+    if ( lt < 0.09 ) {
+      // a television: dim, blue and flickering
+      lampC = vec3( 0.32, 0.48, 1.0 ) * ( 0.55 + 0.3 * sin( cityTime * 9.0 + seed * 7.0 ) * sin( cityTime * 2.7 + seed ) + 0.15 * sin( cityTime * 23.0 + seed ) );
+      bright = 0.45;
+    } else if ( lt < 0.2 ) lampC = vec3( 0.86, 0.9, 1.0 );
+  }
+  if ( shop + lobby > 0.5 ) bright = 0.85 + 0.3 * bright;
   float dl = length( h - vec3( 0.0, roomH - 0.15, depth * 0.5 ) );
-  float nightL = office ? 0.42 : shop > 0.5 ? 0.34 : lobby > 0.5 ? 0.36 : 0.62 / ( 1.0 + 0.2 * dl * dl ) + 0.05;
-  float dayL = ( shop > 0.5 ? 0.24 : lobby > 0.5 ? 0.16 : office ? 0.12 : 0.1 ) * ( 1.0 - 0.55 * clamp( h.z / depth, 0.0, 1.0 ) );
+  float nightL = ( office ? 0.46 * ( 1.0 - 0.4 * clamp( h.z / depth, 0.0, 1.0 ) ) : shop > 0.5 ? 0.34 : lobby > 0.5 ? 0.36 : 0.62 / ( 1.0 + 0.2 * dl * dl ) + 0.05 ) * bright;
+  float dayL = ( shop > 0.5 ? 0.24 : lobby > 0.5 ? 0.16 : office ? 0.12 : 0.1 ) * ( 1.0 - 0.55 * clamp( h.z / depth, 0.0, 1.0 ) ) * ( 1.0 - 0.3 * shade );
   vec3 light = vec3( dayL ) * dayAmb * ( 1.0 + extra * ( shop + lobby ) ) + lampC * ( nightL * lit * ( 1.0 + extra * 2.5 ) ) * glow + vec3( 0.002, 0.003, 0.006 ) * glow;
   if ( office ) light += vec3( 0.18 ) * extra * dayAmb * lit;
   vec3 room = col * light;
@@ -480,11 +644,23 @@ void cityWindow() {
     }
   }
   // (at night the lit room counts more than the tint of the glass)
-  vec3 tint = office ? mix( cityTint( tintId ) * 1.7, vec3( 0.8 ), glow * 0.5 ) : vec3( 0.9, 0.95, 0.95 );
-  cityEmit = room * tint;
-  cityAlbedo = office ? cityTint( tintId ) * 0.22 : vec3( 0.0 );
-  cityMetal = office ? 0.3 : 0.0;
-  cityRough = 0.035;
+  // office blinds: lowered to different heights, slats lit through at night
+  if ( office ) {
+    float rb = cityH( seed * 6.1 + panel * 0.7 + bseed * 41.0 );
+    if ( rb < 0.45 ) {
+      float down = 0.2 + 0.75 * fract( rb * 7.3 );
+      if ( f.y > 1.0 - down ) {
+        float slat = mix( 0.75, step( 0.25, fract( pm.y / 0.06 ) ), 1.0 - smoothstep( 0.015, 0.04, pxSize ) );
+        room = vec3( 0.72, 0.72, 0.7 ) * ( 0.55 + 0.45 * slat ) * ( vec3( dayL * 1.4 ) * dayAmb + lampC * ( 0.3 * lit * bright ) * glow );
+      }
+    }
+  }
+  vec3 tint = office ? mix( cityTint( tintId ) * 1.7, vec3( 0.85 ), 0.35 + glow * 0.4 ) : vec3( 0.92, 0.96, 0.96 );
+  // what the glass reflects (GLASS_POST) is not let through
+  cityEmit = room * tint * ( 1.0 - fres );
+  cityAlbedo = office ? cityTint( tintId ) * 0.05 : vec3( 0.0 );
+  cityMetal = 0.0;
+  cityRough = 0.03;
 }
 `;
 
@@ -499,18 +675,25 @@ export function windowMat(): THREE.MeshStandardMaterial {
     m,
     {
       key: 'city-windows',
-      attrs: [{ name: 'cityWin', type: 'vec4' }],
-      fragDecl: WINDOW_DECL,
+      attrs: [
+        { name: 'cityWin', type: 'vec4' },
+        { name: 'cityWin2', type: 'vec4' },
+      ],
+      fragDecl: '',
       frag: [
+        // (after the lights' declarations: the shader looks at the sun)
+        ['lights_pars_begin', WINDOW_DECL],
         ['map_fragment', 'cityWindow();\ndiffuseColor.rgb = cityAlbedo;'],
         ['roughnessmap_fragment', 'roughnessFactor = cityRough;'],
         ['metalnessmap_fragment', 'metalnessFactor = cityMetal;'],
         // a pane is never perfectly flat: each one reflects the sky a little differently
         ['normal_fragment_maps', 'normal = normalize( normal + ( viewMatrix * vec4( cityT * cityTilt * 0.05 + vec3( 0.0, cityTilt * 0.025, 0.0 ), 0.0 ) ).xyz );'],
         ['emissivemap_fragment', 'totalEmissiveRadiance += cityEmit;'],
+        ['lights_physical_fragment', GLASS_F0],
+        ['lights_fragment_end', GLASS_POST],
       ],
     },
-    { cityGlow: glowUniform },
+    { cityGlow: glowUniform, cityTime: timeUniform },
   );
   windowMaterial = m;
   return m;
@@ -526,6 +709,14 @@ uniform float cityGlow;
 `;
 const FAR_FRAG = /* glsl */ `
 {
+  // how wide a cell is on screen (taken here, outside any branch): pane-to-pane variation and mullions
+  // finer than a pixel fade into their average instead of sparkling
+  float farPx = max( fwidth( vCityUv.x ), 1e-4 );
+  float farDet = 1.0 - smoothstep( 0.04, 0.2, farPx );
+  float farPy = max( fwidth( vCityUv.y ), 1e-4 );
+  float farDetY = 1.0 - smoothstep( 0.08, 0.3, farPy );
+  // (curtain walls: the vertex colour is the colour of the glass)
+  vec3 farBase = diffuseColor.rgb;
   vec2 cell = floor( vCityUv );
   vec2 f = fract( vCityUv );
   float style = v_cityFar.w;
@@ -535,30 +726,66 @@ const FAR_FRAG = /* glsl */ `
   bool win = abs( f.x - 0.5 ) < v_cityFar.x * 0.5 && f.y > v_cityFar.z && f.y < v_cityFar.z + v_cityFar.y && style < 3.5;
   if ( style > 4.5 ) win = true;
   cityFarRough = 0.85;
+  cityGlass = 0.0; cityF0 = 0.04; cityReflTint = vec3( 1.0 ); cityOpen = vec4( 0.0 ); cityReveal = 0.0; cityBSeed = bseed; cityJit = vec2( 0.0 );
   if ( style > 2.5 && style < 3.5 ) diffuseColor.rgb *= 0.25;
   float farHgt = vCityPos.y - vCityOrigin.y;
-  cityFarEmit = diffuseColor.rgb * vec3( 1.0, 0.8, 0.58 ) * cityGlow * ( 0.025 + 0.11 * ( 1.0 - smoothstep( 0.0, 11.0, farHgt ) ) * ( 1.0 - abs( normalize( vCityNrm ).y ) ) );
+  float farVert = 1.0 - abs( normalize( vCityNrm ).y );
+  // dirt at the foot of the walls
+  diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.6, 0.53, 0.45 ), ( 1.0 - smoothstep( 0.0, 0.8, farHgt ) ) * 0.45 * farVert );
+  cityFarEmit = diffuseColor.rgb * vec3( 1.0, 0.8, 0.58 ) * cityGlow * ( 0.025 + 0.11 * ( 1.0 - smoothstep( 0.0, 11.0, farHgt ) ) * farVert );
+  float wy = ( f.y - v_cityFar.z ) / max( v_cityFar.y, 1e-3 );
+  float wx = ( f.x - 0.5 ) / max( v_cityFar.x, 1e-3 ) + 0.5;
+  // a sill under each window (lighter), so that the grid does not read as paint
+  if ( !win && style < 3.5 && abs( f.x - 0.5 ) < v_cityFar.x * 0.5 + 0.02 && f.y < v_cityFar.z && f.y > v_cityFar.z - 0.03 ) diffuseColor.rgb *= 1.18;
   if ( win ) {
     float glow = cityGlow;
     // (glass = a curtain wall: lit like offices)
     bool offi = ( style > 0.5 && style < 1.5 ) || style > 4.5;
     bool shops = style > 1.5 && style < 2.5;
-    float litP = style < 0.5 ? 0.42 : offi ? 0.5 : 0.93;
+    float litP = style < 0.5 ? 0.45 : offi ? 0.34 : 0.93;
     // offices are lit a stretch of a floor at a time
-    float lit = step( offi ? cityH2( vec2( floor( cell.x / 8.0 ), cell.y ) * vec2( 1.7, 3.3 ) + bseed * 57.0 ) : r, litP );
-    vec3 lampC = offi ? vec3( 0.85, 0.92, 1.0 ) : vec3( 1.0, 0.76, 0.5 );
+    float zr = offi ? cityH2( vec2( floor( cell.x / 8.0 ), cell.y ) * vec2( 1.7, 3.3 ) + bseed * 57.0 ) : r;
+    float lit = step( zr, litP ) * ( offi ? step( 0.12, r ) : 1.0 );
+    vec2 lc = offi ? vec2( floor( cell.x / 8.0 ), cell.y ) : cell;
+    float lt = cityH2( lc * vec2( 0.7, 5.3 ) + bseed * 13.0 );
+    vec3 lampC = mix( vec3( 1.0, 0.6, 0.33 ), vec3( 1.0, 0.8, 0.58 ), r2 );
+    if ( offi ) lampC = lt < 0.3 ? vec3( 0.88, 0.93, 1.0 ) : mix( vec3( 1.0, 0.8, 0.6 ), vec3( 1.0, 0.9, 0.76 ), lt );
+    else if ( !shops && lt < 0.09 ) lampC = vec3( 0.32, 0.48, 1.0 ) * 0.5;
+    else if ( !shops && lt < 0.2 ) lampC = vec3( 0.86, 0.9, 1.0 );
+    float bright = 0.5 + 0.85 * cityH2( cell * vec2( 4.1, 0.9 ) + bseed * 7.0 );
     float shut = style < 0.5 ? ( r2 < 0.3 ? 0.0 : r2 < 0.7 ? 0.3 : r2 < 0.88 ? 1.0 : 0.6 ) : 0.0;
-    float wy = ( f.y - v_cityFar.z ) / max( v_cityFar.y, 1e-3 );
     if ( wy > 1.0 - shut ) {
       diffuseColor.rgb = vec3( 0.6, 0.58, 0.54 );
       cityFarRough = 0.5;
     } else {
-      diffuseColor.rgb = style > 0.5 && style < 1.5 || style > 4.5 ? vec3( 0.05, 0.07, 0.09 ) : vec3( 0.012 );
-      cityFarRough = 0.06;
-      float day = ( shops ? 0.12 : 0.05 ) * ( 1.0 - glow );
-      cityFarEmit = vec3( day ) + lampC * ( shops ? 0.5 : offi ? 0.17 : 0.3 ) * lit * glow;
-      // mullions of curtain walls
-      if ( style > 0.5 && style < 1.5 && ( f.x < 0.03 || f.x > 0.97 ) ) { diffuseColor.rgb = vec3( 0.2 ); cityFarEmit = vec3( 0.0 ); }
+      diffuseColor.rgb = offi ? vec3( 0.02, 0.03, 0.035 ) : vec3( 0.01 );
+      cityFarRough = 0.05;
+      cityGlass = 1.0;
+      cityF0 = offi ? 0.22 : 0.06;
+      cityReflTint = offi ? vec3( 0.87, 0.94, 1.0 ) * ( 1.0 + ( r2 - 0.5 ) * 0.3 * farDet ) : vec3( 1.0 );
+      cityJit = ( vec2( r, r2 ) - 0.5 ) * 0.03 * farDet;
+      float day = ( shops ? 0.12 : 0.03 ) * ( 1.0 - glow );
+      cityFarEmit = vec3( day ) + lampC * ( shops ? 0.5 : offi ? 0.17 : 0.3 ) * bright * lit * glow;
+      // the head of the opening shades the top of the glass
+      if ( style < 4.5 ) { float hd = smoothstep( 0.82, 0.95, wy ); diffuseColor.rgb *= 1.0 - 0.5 * hd; cityReflTint *= 1.0 - 0.6 * hd; }
+      // mullions of curtain walls (anti-aliased: thinner than a pixel, they only darken the glass a little)
+      if ( style > 0.5 && style < 1.5 || style > 4.5 ) {
+        float mw = style > 4.5 ? 0.025 : 0.03;
+        float mull = clamp( ( mw - min( f.x, 1.0 - f.x ) ) / farPx + 0.5, 0.0, 1.0 );
+        mull = mix( 2.0 * mw, mull, farDet );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( style > 4.5 ? 0.16 : 0.2 ), mull );
+        cityFarEmit *= 1.0 - mull;
+        cityGlass *= 1.0 - mull;
+      }
+      if ( style > 4.5 ) {
+        // curtain walls: a spandrel band at the foot of every floor, each floor's glass a little different
+        float sp = mix( 0.16, clamp( ( 0.16 - f.y ) / farPy + 0.5, 0.0, 1.0 ), farDetY );
+        float row = cityH2( vec2( cell.y * 1.3, bseed * 9.0 + 2.0 ) );
+        cityReflTint = mix( vec3( 1.0 ), farBase / max( dot( farBase, vec3( 0.3333 ) ), 0.02 ), 0.5 ) * ( 1.0 + ( row - 0.5 ) * 0.24 * farDetY ) * ( 1.0 - 0.3 * sp );
+        diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.05, 0.06, 0.07 ), sp );
+        cityFarEmit *= 1.0 - sp;
+        cityF0 = mix( cityF0, 0.3, sp );
+      }
     }
   }
 }
@@ -576,11 +803,13 @@ export function farMat(): THREE.MeshStandardMaterial {
     {
       key: 'city-far',
       attrs: [{ name: 'cityFar', type: 'vec4' }],
-      fragDecl: `${FAR_DECL}float cityFarRough;\nvec3 cityFarEmit;\n`,
+      fragDecl: `${FAR_DECL}${GLASS_DECL}float cityFarRough;\nvec3 cityFarEmit;\n`,
       frag: [
         ['color_fragment', FAR_FRAG],
         ['roughnessmap_fragment', 'roughnessFactor = cityFarRough;'],
         ['emissivemap_fragment', 'totalEmissiveRadiance += cityFarEmit;'],
+        ['lights_physical_fragment', GLASS_F0],
+        ['lights_fragment_end', GLASS_POST],
       ],
     },
     { cityGlow: glowUniform },
@@ -688,6 +917,29 @@ export const CM = {
       const t = signAtlas();
       const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.45, metalness: 0, map: t ?? whiteTex(), emissive: '#ffffff', emissiveMap: t ?? whiteTex(), emissiveIntensity: 0.05 });
       nightMats.push([m, 0.04, 0.85]);
+      // the shop names move along the atlas by the building's position: buildings built from the same
+      // template still have different shops (the public signs – police, clinic… – stay)
+      const pick = /* glsl */ `
+        vec2 citySu = vCityUv;
+        float citySCol = floor( citySu.x * 2.0 );
+        float citySRow = floor( ( 1.0 - citySu.y ) * 16.0 );
+        float citySlot = citySRow * 2.0 + citySCol;
+        if ( citySlot < ${SHOP_SIGNS}.0 ) {
+          float cityNew = mod( citySlot + floor( cityH2( floor( vCityOrigin.xz * 0.37 ) + 3.1 ) * ${SHOP_SIGNS}.0 ), ${SHOP_SIGNS}.0 );
+          citySu += vec2( mod( cityNew, 2.0 ) * 0.5 - citySCol * 0.5, ( citySRow - floor( cityNew / 2.0 ) ) / 16.0 );
+        }
+      `;
+      m.onBeforeCompile = (shader) => {
+        applyShaderPatches(shader);
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', `#include <common>\n${VERT_DECL}`)
+          .replace('#include <project_vertex>', `#include <project_vertex>\n${VERT_CODE}`);
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', `#include <common>\n${VERT_DECL}${COMMON}`)
+          .replace('#include <map_fragment>', `${pick}\ndiffuseColor *= texture2D( map, citySu );`)
+          .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= texture2D( emissiveMap, citySu ).rgb;');
+      };
+      m.customProgramCacheKey = () => 'city-signs';
       return m;
     });
   },

@@ -56,7 +56,7 @@ export function buildApartments(id: string, s: ItemSize, c: Colors, kind: AptKin
   const rail: Rail = kind === 'walkup' ? cb.pick<Rail>(['solid', 'solid', 'metal']) : stone ? cb.pick<Rail>(['glass', 'solid', 'metal']) : cb.pick<Rail>(['glass', 'glass', 'metal', 'solid']);
   const sukkah = kind !== 'walkup' && cb.chance(0.35);
   const bands = !stone && cb.chance(0.5);
-  const bandB = cb.wall('smooth', c.accent);
+  const bandB = cb.chance(0.3) ? cb.wall('brick', mixHex(c.accent, '#a5583d', 0.6)) : cb.wall('smooth', c.accent);
   // which bays of the front / back have balconies (symmetric)
   const balFront: boolean[] = [];
   const balBack: boolean[] = [];
@@ -97,7 +97,7 @@ export function buildApartments(id: string, s: ItemSize, c: Colors, kind: AptKin
       }
       const ww = Math.min(kind === 'walkup' ? 1.3 : 1.6, fb.w - 1.1);
       const off = kind === 'walkup' ? 0 : ((k % 2) - 0.5) * 0.3;
-      ops.push({ x0: cx - ww / 2 + off, x1: cx + ww / 2 + off, y0: y0 + 0.9, y1: y0 + 2.3, style: homeStyle, sill: !stone });
+      ops.push({ x0: cx - ww / 2 + off, x1: cx + ww / 2 + off, y0: y0 + 0.9, y1: y0 + 2.3, style: homeStyle, sill: true, lintel: stone });
       if (!front && acOn(0.3)) cb.ac(side, cx + off + ww / 2 + 0.55 < bx1 - 0.1 ? cx + off + ww / 2 + 0.5 : cx, y0 + 0.25);
     }
     cb.band(side, 0, side.length, y0, y0 + F, wall, ops, jamb, sill);
@@ -118,7 +118,7 @@ export function buildApartments(id: string, s: ItemSize, c: Colors, kind: AptKin
         ops.push({ x0: cx - 0.3, x1: cx + 0.3, y0: y0 + 1.6, y1: y0 + 2.3, style: FROSTED, reveal: 0.1 });
       } else if (r !== 3 || sb.n <= 2) {
         const ww = Math.min(1.2, sb.w - 1.2);
-        ops.push({ x0: cx - ww / 2, x1: cx + ww / 2, y0: y0 + 0.9, y1: y0 + 2.2, style: homeStyle, sill: !stone });
+        ops.push({ x0: cx - ww / 2, x1: cx + ww / 2, y0: y0 + 0.9, y1: y0 + 2.2, style: homeStyle, sill: true, lintel: stone });
         if (acOn(0.25)) cb.ac(side, cx, y0 + 0.2);
       }
     }
@@ -133,6 +133,12 @@ export function buildApartments(id: string, s: ItemSize, c: Colors, kind: AptKin
     shortSide(sides[1], y0, f);
     shortSide(sides[3], y0, f);
     if (bands) for (const side of sides) cb.sideBox(bandB, side, -0.05, side.length + 0.05, y0 - 0.12, y0 + 0.1, 0, 0.05);
+  }
+  // slab edges at the floor lines (when there are no coloured bands)
+  if (!bands) {
+    const ys: number[] = [];
+    for (let f = pilotis ? 2 : 1; f < n; f++) ys.push(G + (f - 1) * F);
+    cb.slabEdges(sides, ys, stone ? cb.wall('stone', mixHex(c.wall, '#a8977a', 0.18)) : cb.wall('smooth', mixHex(c.wall, '#ffffff', 0.35)), stone ? 0.24 : 0.2);
   }
 
   // ---- ground floor ----
