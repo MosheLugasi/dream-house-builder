@@ -121,7 +121,7 @@ export class MotorDriver {
         c.throttle = 0.85;
         c.direction = -1;
       }
-    } else if (Math.abs(u) < 0.5) c.brake = 1; // standing: foot on the brake
+    } else if (Math.abs(u) < 1.2) c.brake = 1; // (nearly) standing: foot on the brake, no idle creep
     else if (easy) c.brake = 0.1; // easy: lifting off slows down like before
     c.handbrake = k.hand && this.handbrake;
     this.steer = steerToward(this.p, this.steer, k.turn, u, s, dt, easy, this.vel.w);

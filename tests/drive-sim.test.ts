@@ -279,3 +279,35 @@ describe('handling', () => {
     expect(r.sim.lean).toBeGreaterThan(0.2); // right turn → leaning right (+)
   });
 });
+
+import * as THREE from 'three';
+import { MotorDriver } from '../src/render3d/drive/MotorDriver';
+
+describe('the driver at the wheel', () => {
+  it('letting go of the keys at walking pace stops the car (no idle creep: the parking game waits for a stop)', () => {
+    for (const assist of ['realistic', 'easy'] as const) {
+      const md = MotorDriver.for(def('car-compact'))!;
+      const holder = new THREE.Group();
+      md.reset(2.5, 0);
+      for (let i = 0; i < 60 * 4; i++) {
+        md.input({ gas: 0, turn: 0, hand: false }, { assist, slope: 0, power: 1, pull: 0, ground: null }, holder, 1 / 60);
+        md.sim.step(md.vel, 0, 1 / 60);
+      }
+      expect(Math.abs(md.forwardOf(0)), assist).toBeLessThan(0.05);
+    }
+  });
+
+  it('S brakes a rolling car, then backs it up once stopped', () => {
+    const md = MotorDriver.for(def('car-compact'))!;
+    const holder = new THREE.Group();
+    md.reset(5, 0);
+    let minSpeed = Infinity;
+    for (let i = 0; i < 60 * 4; i++) {
+      md.input({ gas: -1, turn: 0, hand: false }, { assist: 'realistic', slope: 0, power: 1, pull: 0, ground: null }, holder, 1 / 60);
+      md.sim.step(md.vel, 0, 1 / 60);
+      minSpeed = Math.min(minSpeed, md.forwardOf(0));
+    }
+    expect(minSpeed).toBeLessThan(-0.5);
+    expect(md.forwardOf(0)).toBeGreaterThan(-def('car-compact').vehicle!.maxSpeed * 0.5);
+  });
+});
