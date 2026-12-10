@@ -48,6 +48,8 @@ export class MiniGames {
   private beacon: THREE.Mesh;
   private navTimer = 0;
   private timers = new Set<ReturnType<typeof setTimeout>>();
+  /** a round waiting for the world to be ready (see startWhenReady) */
+  private pending: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private host: MiniGameHost) {
     // the floating arrow over the player's head and the light column on the target
@@ -163,6 +165,27 @@ export class MiniGames {
     }
   }
 
+  /**
+   * Start a round once `ready()` says the world around it is ready (checked every 100 ms after `minMs`,
+   * started anyway after `maxMs`); `before` runs right before the start. stop() – the ✕, Esc, leaving
+   * walk mode – cancels it, so a round never starts after the player left it.
+   */
+  startWhenReady(id: MiniGameId, ready: () => boolean, before?: () => void, minMs = 250, maxMs = 8000): void {
+    this.stop();
+    useMiniGame.getState().set({ intro: null, menuOpen: false, result: null });
+    const t0 = performance.now();
+    const check = () => {
+      this.pending = null;
+      if (!ready() && performance.now() - t0 < maxMs) {
+        this.pending = setTimeout(check, 100);
+        return;
+      }
+      before?.();
+      this.start(id);
+    };
+    this.pending = setTimeout(check, minMs);
+  }
+
   /** Same game again. */
   restart(): void {
     const id = this.active ?? useMiniGame.getState().result?.id;
@@ -174,6 +197,8 @@ export class MiniGames {
     const s = this.session;
     this.session = null;
     this.ctx = null;
+    if (this.pending) clearTimeout(this.pending);
+    this.pending = null;
     for (const h of this.timers) clearTimeout(h);
     this.timers.clear();
     try {

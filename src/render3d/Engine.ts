@@ -550,10 +550,9 @@ export class Engine {
         const p = { x: sign.x + fx * 2.2, y: sign.y + fy * 2.2 };
         this.walk.teleport(p, Math.atan2(fx, fy), groundHeight(this.roads, p.x, p.y));
       }
-      this.games.start(id);
     };
-    // let the walk world (and a freshly built venue) appear first
-    setTimeout(go, 250);
+    // let the walk world (and a freshly built venue) appear first: built, spawned and its shaders ready
+    this.games.startWhenReady(id, () => this.mode === 'walk' && !this.dirty && !this.pendingSpawn && !this.preparing, go);
   }
 
   takePhoto(): void {
