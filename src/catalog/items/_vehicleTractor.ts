@@ -259,7 +259,7 @@ export const tractor: FurnitureDef = {
     wheelbase: T.zf - T.zr,
     maxSteer: 0.55,
     radius: 1.1,
-    rider: { x: 0, y: T.seatY, z: T.hipZ, pose: 'sit' },
+    rider: { x: 0, y: T.seatY, z: T.hipZ, pose: 'sit', hands: { x: 0.175, y: T.seatY + 0.47, z: T.hipZ + 0.43 } },
     cameraDistance: 7.5,
     prompt: 'לנהוג בטרקטור',
   },

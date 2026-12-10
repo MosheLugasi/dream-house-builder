@@ -1,0 +1,329 @@
+import type { Sfx } from '../audio/types';
+import type { VehicleSpec } from '../catalog/types';
+import { closestOnSegment, pointInPolygon } from '../model/geom';
+import type { Vec2 } from '../model/types';
+import type { VehicleRig } from './characterTypes';
+import type { WalkWorld } from './WalkController';
+import { surfaceBlocks, surfaceTop } from './walkSurfaces';
+
+/**
+ * Pure helpers for vehicles in walk mode (no three.js, no DOM – unit tested):
+ * where a summoned vehicle may appear, where a driver may step out, how the rider holds on and
+ * which horn a vehicle has.
+ */
+
+/** the parts of the walk world the spot search reads */
+export type SpotWorld = Pick<WalkWorld, 'walls' | 'boxes' | 'floors' | 'groundAt' | 'surfaces' | 'surfaceAt' | 'surfaceOwners'>;
+
+/** a place for the walker (feet height y, facing = plan heading like `WalkController.facing`) */
+export interface Spot {
+  x: number;
+  z: number;
+  y: number;
+  heading: number;
+}
+
+/** radius the walker needs to stand somewhere (a bit more than its collision radius) */
+export const STAND_RADIUS = 0.26;
+/** how far up / down from the vehicle's wheels a step-out may land without being a fall */
+const STEP = 0.45;
+
+const inRooms = (p: Vec2, rooms: Vec2[][]) => rooms.some((poly) => pointInPolygon(p, poly));
+
+/** Is (x, z) inside a room of some building at about height y? */
+export function insideBuilding(world: Pick<WalkWorld, 'floors'>, x: number, z: number, y: number): boolean {
+  const p = { x, y: z };
+  for (const f of world.floors) {
+    for (const lv of f.levels) {
+      if (Math.abs(lv.y - y) < 1.2 && inRooms(p, lv.rooms)) return true;
+    }
+  }
+  return false;
+}
+
+/** Is (x, z) under any building (any level)? Vehicles never appear there. */
+export function underBuilding(world: Pick<WalkWorld, 'floors'>, x: number, z: number): boolean {
+  const p = { x, y: z };
+  return world.floors.some((f) => f.levels.some((lv) => inRooms(p, lv.rooms)));
+}
+
+function isWater(world: SpotWorld, x: number, z: number, y: number): boolean {
+  return world.surfaceAt?.(x, z, y) === 'water';
+}
+
+/**
+ * Is a circle (feet at height y, body 1.4 m tall) clear of walls and solid boxes?
+ * `ignore`: box ids that do not count (the vehicle itself, boxes replaced by surfaces).
+ */
+export function circleFree(world: SpotWorld, x: number, z: number, r: number, y: number, ignore?: ReadonlySet<string>): boolean {
+  const p = { x, y: z };
+  for (const w of world.walls) {
+    if (y < w.y0 - 0.15 || y > w.y1 - 0.5) continue;
+    if (w.openY !== undefined && Math.abs(y - w.openY) < 0.45) continue;
+    const min = w.half + r;
+    if (x < Math.min(w.a.x, w.b.x) - min || x > Math.max(w.a.x, w.b.x) + min) continue;
+    if (z < Math.min(w.a.y, w.b.y) - min || z > Math.max(w.a.y, w.b.y) + min) continue;
+    if (closestOnSegment(p, w.a, w.b).dist < min) return false;
+  }
+  for (const b of world.boxes) {
+    const reach = b.hw + b.hd + r;
+    if (Math.abs(x - b.x) > reach || Math.abs(z - b.y) > reach) continue;
+    if (b.id !== undefined && (ignore?.has(b.id) || world.surfaceOwners?.has(b.id))) continue;
+    if (y > b.y1 - 0.1 || y + 1.4 < b.y0) continue;
+    const c = Math.cos(-b.rotation);
+    const s = Math.sin(-b.rotation);
+    const rx = x - b.x;
+    const rz = z - b.y;
+    const lx = rx * c - rz * s;
+    const lz = rx * s + rz * c;
+    const dx = lx - Math.max(-b.hw, Math.min(b.hw, lx));
+    const dz = lz - Math.max(-b.hd, Math.min(b.hd, lz));
+    if (Math.hypot(dx, dz) < r) return false;
+  }
+  return true;
+}
+
+/** Does a wall (at height y) cut the straight line from a to b? */
+export function wallBetween(world: Pick<WalkWorld, 'walls'>, a: Vec2, b: Vec2, y: number): boolean {
+  for (const w of world.walls) {
+    if (y < w.y0 - 0.15 || y > w.y1 - 0.5) continue;
+    if (w.openY !== undefined && Math.abs(y - w.openY) < 0.45) continue;
+    if (segmentsCross(a, b, w.a, w.b)) return true;
+    // a thick wall touched at the end of the path
+    if (closestOnSegment(b, w.a, w.b).dist < w.half) return true;
+  }
+  return false;
+}
+
+function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  const o = (p: Vec2, q: Vec2, r: Vec2) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = o(c, d, a);
+  const d2 = o(c, d, b);
+  const d3 = o(a, b, c);
+  const d4 = o(a, b, d);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+/** The floor under (x, z) for someone at height `from`: the ground or a standable surface (ramp, deck) at most `step` higher. */
+export function floorAt(world: SpotWorld, x: number, z: number, from: number, step = STEP): number {
+  const ground = world.groundAt(x, z);
+  const top = surfaceTop(world.surfaces, x, z, from + step);
+  return top && top.h > ground ? top.h : ground;
+}
+
+/** A vehicle footprint (heading = plan heading: +Z local points along (sin h, cos h)) as a row of circles: is it clear? */
+export function footprintFree(world: SpotWorld, x: number, z: number, heading: number, w: number, d: number, y: number, ignore?: ReadonlySet<string>): boolean {
+  const r = Math.max(0.2, w / 2);
+  const n = Math.max(1, Math.ceil(d / (r * 1.6)));
+  const fx = Math.sin(heading);
+  const fz = Math.cos(heading);
+  const span = Math.max(0, d / 2 - r);
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0 : -span + (2 * span * i) / (n - 1);
+    const cx = x + fx * t;
+    const cz = z + fz * t;
+    if (!circleFree(world, cx, cz, r, y + 0.05, ignore)) return false;
+    if (isWater(world, cx, cz, y)) return false;
+    if (surfaceBlocks(world.surfaces, cx, cz, y, 0.05, 1.5)) return false;
+  }
+  return true;
+}
+
+/** local (+X = the driver's side, +Z = forward) → plan, for a vehicle at (x, z) turned by `phi` (holder.rotation.y) */
+export function vehicleToPlan(x: number, z: number, phi: number, lx: number, lz: number): Vec2 {
+  const c = Math.cos(phi);
+  const s = Math.sin(phi);
+  return { x: x + lx * c + lz * s, y: z - lx * s + lz * c };
+}
+
+export interface ExitQuery {
+  /** the vehicle's holder position and rotation.y */
+  x: number;
+  z: number;
+  y: number;
+  phi: number;
+  w: number;
+  d: number;
+  /** the rider's local z (the door) */
+  riderZ: number;
+  /** +1 = the driver gets out on local +X, −1 = on −X */
+  side: 1 | -1;
+}
+
+/**
+ * Where the driver steps out: next to the door first, then the other side, behind, in front, and
+ * further away – never into a wall, a box, a car, water or a drop. Null if nothing is free nearby
+ * (the caller then puts the walker next to the vehicle anyway).
+ */
+export function findExitSpot(world: SpotWorld, q: ExitQuery, ignore?: ReadonlySet<string>): Spot | null {
+  const hw = q.w / 2;
+  const hd = q.d / 2;
+  const gap = STAND_RADIUS + 0.2;
+  const cands: Array<[number, number]> = [];
+  const along = [q.riderZ, q.riderZ - 0.5, q.riderZ + 0.5, 0, hd * 0.6, -hd * 0.6].map((z) => Math.max(-hd + 0.2, Math.min(hd - 0.2, z)));
+  for (const side of [q.side, -q.side]) {
+    for (const extra of [0, 0.35]) for (const z of along) cands.push([side * (hw + gap + extra), z]);
+  }
+  for (const x of [0, hw * 0.6, -hw * 0.6]) {
+    cands.push([x, -(hd + gap)]);
+    cands.push([x, hd + gap]);
+  }
+  // further out: a ring around the vehicle
+  for (const ring of [0.8, 1.6, 2.6]) {
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      cands.push([Math.sin(a) * (hw + gap + ring), Math.cos(a) * (hd + gap + ring)]);
+    }
+  }
+  const center = { x: q.x, y: q.z };
+  let fallback: Spot | null = null;
+  for (const [lx, lz] of cands) {
+    const p = vehicleToPlan(q.x, q.z, q.phi, lx, lz);
+    const floor = floorAt(world, p.x, p.y, q.y);
+    const drop = q.y - floor;
+    if (floor - q.y > STEP) continue;
+    if (isWater(world, p.x, p.y, floor)) continue;
+    if (surfaceBlocks(world.surfaces, p.x, p.y, floor, 0.05, 1.5)) continue;
+    if (!circleFree(world, p.x, p.y, STAND_RADIUS, floor, ignore)) continue;
+    // never through a wall: from the door (inside the footprint) to the spot
+    const door = vehicleToPlan(q.x, q.z, q.phi, Math.sign(lx) * Math.min(Math.abs(lx), hw * 0.5), Math.max(-hd, Math.min(hd, lz)) * 0.5);
+    if (wallBetween(world, center, door, floor) || wallBetween(world, door, p, floor)) continue;
+    const heading = Math.atan2(p.x - q.x, p.y - q.z);
+    const spot = { x: p.x, z: p.y, y: floor, heading };
+    if (drop > STEP) {
+      // off the edge of a ramp deck: only if nothing better turns up
+      fallback = fallback ?? spot;
+      continue;
+    }
+    return spot;
+  }
+  return fallback;
+}
+
+export interface SpawnQuery {
+  /** where the walker stands / where the player clicked */
+  x: number;
+  z: number;
+  y: number;
+  /** the walker's facing (plan heading) */
+  heading: number;
+  w: number;
+  d: number;
+  /** try exactly (x, z) first (a clicked point on the map, the place of a vehicle being swapped) */
+  exact?: boolean;
+}
+
+/**
+ * Where a summoned vehicle appears: just in front of the walker, facing the same way; else turned or
+ * a bit further around; if the walker is inside a building (or up on a floor), at the nearest free
+ * place outdoors. Never inside a wall, a box, a building, water or on a ramp. Null if nothing is free
+ * within `maxRadius`.
+ */
+export function findSpawnSpot(world: SpotWorld, q: SpawnQuery, maxRadius = 60): Spot | null {
+  const hd = q.d / 2;
+  const reach = Math.hypot(q.w / 2, hd);
+  const fits = (x: number, z: number, heading: number): Spot | null => {
+    if (underBuilding(world, x, z)) return null;
+    // the whole footprint must be outdoors too (corners)
+    const fx = Math.sin(heading);
+    const fz = Math.cos(heading);
+    for (const t of [-hd, hd]) if (underBuilding(world, x + fx * t, z + fz * t)) return null;
+    const ground = world.groundAt(x, z);
+    // the ground (road / sidewalk) under the footprint must be about level
+    const g1 = world.groundAt(x + fx * hd, z + fz * hd);
+    const g2 = world.groundAt(x - fx * hd, z - fz * hd);
+    if (Math.abs(g1 - ground) > 0.2 || Math.abs(g2 - ground) > 0.2) return null;
+    if (!footprintFree(world, x, z, heading, q.w + 0.3, q.d + 0.3, ground)) return null;
+    return { x, z, y: ground, heading };
+  };
+  const outside = !insideBuilding(world, q.x, q.z, q.y) && q.y - world.groundAt(q.x, q.z) < 0.6;
+  const headings = [q.heading, q.heading + Math.PI / 2, q.heading - Math.PI / 2, q.heading + Math.PI];
+  if (q.exact) {
+    for (const h of headings) {
+      const s = fits(q.x, q.z, h);
+      if (s) return s;
+    }
+  }
+  if (outside && !q.exact) {
+    // in front of the walker, then beside / behind, facing the walker's way first
+    for (const dist of [hd + 0.9, hd + 1.8]) {
+      for (const turn of [0, 0.5, -0.5, Math.PI / 2, -Math.PI / 2, Math.PI]) {
+        const a = q.heading + turn;
+        const x = q.x + Math.sin(a) * dist;
+        const z = q.z + Math.cos(a) * dist;
+        for (const h of turn === 0 ? headings : [q.heading, a, ...headings]) {
+          const s = fits(x, z, h);
+          if (s && !wallBetween(world, { x: q.x, y: q.z }, { x, y: z }, s.y)) return s;
+        }
+      }
+    }
+  }
+  // rings further out (the nearest free place; outdoors only)
+  for (let r = Math.max(1.5, reach * 0.6); r <= maxRadius; r += r < 12 ? 1 : 2) {
+    const n = Math.max(12, Math.round((Math.PI * 2 * r) / 1.2));
+    for (let i = 0; i < n; i++) {
+      // start in front of the walker and alternate left / right
+      const k = (i % 2 ? 1 : -1) * Math.ceil(i / 2);
+      const a = q.heading + (k / n) * Math.PI * 2;
+      const x = q.x + Math.sin(a) * r;
+      const z = q.z + Math.cos(a) * r;
+      for (const h of headings) {
+        const s = fits(x, z, h);
+        if (s) return s;
+      }
+    }
+  }
+  return null;
+}
+
+/** The rider's grip / foot pegs relative to the rider point (the character's root), for `Character.setPose`. */
+export function riderRig(spec: VehicleSpec): VehicleRig | undefined {
+  const r = spec.rider;
+  if (!r.hands && !r.feet) return undefined;
+  const rel = (p?: { x: number; y: number; z: number }) => (p ? { x: p.x, y: p.y, z: p.z - r.z } : null);
+  return { grip: rel(r.hands), pegs: rel(r.feet) };
+}
+
+/** H: which horn a vehicle has and how high it sounds */
+export function hornOf(spec: VehicleSpec): { sfx: Sfx; pitch: number } {
+  switch (spec.kind) {
+    case 'bus':
+    case 'truck':
+      return { sfx: 'bus-horn', pitch: spec.special === 'ice-cream' ? 1.25 : 1 };
+    case 'bicycle':
+    case 'scooter':
+      return { sfx: 'bike-bell', pitch: 1 };
+    case 'motorcycle':
+      return { sfx: 'horn', pitch: spec.engine === 'vtwin' ? 1.05 : 1.35 };
+    case 'quad':
+      return { sfx: 'horn', pitch: 1.2 };
+    default:
+      return { sfx: 'horn', pitch: spec.engine === 'kart' || spec.engine === 'electric' ? 1.5 : 1 };
+  }
+}
+
+/** human-powered vehicles count as cycling (stickers), the rest as driving */
+export function pedalled(spec: VehicleSpec): boolean {
+  return spec.kind === 'bicycle' || spec.kind === 'scooter';
+}
+
+/** motorbikes, bicycles and scooters lean into turns */
+export function leans(spec: VehicleSpec): boolean {
+  return spec.kind === 'bicycle' || spec.kind === 'scooter' || spec.kind === 'motorcycle';
+}
+
+/** the loop that the special equipment (Q) plays */
+export function specialLoop(spec: VehicleSpec): 'siren-police' | 'siren-ambulance' | 'siren-fire' | 'ice-cream' | null {
+  switch (spec.special) {
+    case 'police':
+      return 'siren-police';
+    case 'ambulance':
+      return 'siren-ambulance';
+    case 'fire':
+      return 'siren-fire';
+    case 'ice-cream':
+      return 'ice-cream';
+    default:
+      return null;
+  }
+}

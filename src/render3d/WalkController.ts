@@ -12,6 +12,8 @@ import { sound } from '../audio/sound';
 import { decorateWalkWorld, surfaceBlocks, surfaceSlopeAlong, surfaceTop, type WalkSurface } from './walkSurfaces';
 import type { VehicleState, WalkItem, WalkPhysics } from '../physics/types';
 import { PLAYER_TYRES, type DriveIntent } from '../physics/drive';
+import type { BeaconRuntime } from '../catalog/types';
+import { findExitSpot, hornOf, leans, pedalled, riderRig, specialLoop, wallBetween } from './vehicleSpots';
 
 export type { WalkSurface } from './walkSurfaces';
 
@@ -78,6 +80,19 @@ export interface WalkVehicle {
   id: string;
   def: FurnitureDef;
   holder: THREE.Object3D;
+  /** play state (a summoned vehicle, a car borrowed from the traffic): where it is parked is never saved */
+  transient?: boolean;
+  /**
+   * Somebody else drives it (a traffic car): asked when the player wants to get in; returns the seconds
+   * until it is free (the car stops, the driver gets out), 0 = now.
+   */
+  handover?: () => number;
+  /** prompt shown instead of the catalog's (Hebrew verb phrase) */
+  prompt?: string;
+  /** saves the parked place (default: `onVehicleParked`, i.e. a site prop) */
+  park?: (x: number, y: number, rotation: number) => void;
+  /** the player got out */
+  onExit?: () => void;
 }
 
 export interface WalkWorld {
@@ -346,6 +361,14 @@ export class WalkController {
   private floorCtx: { floors: WalkFloors; level: number } | null = null;
   // driving
   private vehicle: WalkVehicle | null = null;
+  /** waiting for a vehicle to become free (a traffic car stopping, its driver getting out) */
+  private pendingMount: { v: WalkVehicle; left: number } | null = null;
+  /** the emergency lights + siren / the ice-cream tune (Q) */
+  private specialOn = false;
+  /** getting in / out moves the camera pivot: the jump is spread over a few frames */
+  private camLag = new THREE.Vector3();
+  private lastPivot = new THREE.Vector3();
+  private camBlend = false;
   private vSpeed = 0;
   private steer = 0;
   // vehicle in the air (ramps, hops) and on surfaces
@@ -374,6 +397,8 @@ export class WalkController {
   onToggleFirstPerson: () => void = () => {};
   /** called when a vehicle is parked so that its new place can be saved */
   onVehicleParked: (id: string, x: number, y: number, rotation: number) => void = () => {};
+  /** B: open the vehicle picker (null = no picker) */
+  onVehicleMenu: (() => void) | null = null;
   /** action buttons E/F/G/T → index 0..3 */
   onChoose: ((index: number) => void) | null = null;
   /** other shortcut keys (emotes, photo, time of day…) */
@@ -424,6 +449,7 @@ export class WalkController {
     this.dom.removeEventListener('pointercancel', this.onPointerUp);
     this.dom.removeEventListener('wheel', this.onWheel);
     this.keys.clear();
+    this.pendingMount = null;
     this.release();
     this.dismount();
     this.standUp();
@@ -489,6 +515,7 @@ export class WalkController {
     this.dismount();
     this.standUp();
     this.timed = null;
+    this.pendingMount = null;
     this.mount(v);
   }
 
@@ -545,9 +572,44 @@ export class WalkController {
 
   /** H: the horn or the bell of the vehicle being driven */
   honk(): void {
-    const kind = this.vehicle?.def.vehicle?.kind;
-    if (!kind) return;
-    audio.play(kind === 'bus' ? 'bus-horn' : kind === 'bicycle' || kind === 'scooter' ? 'bike-bell' : 'horn');
+    const spec = this.vehicle?.def.vehicle;
+    if (!spec) return;
+    const h = hornOf(spec);
+    audio.play(h.sfx, { pitch: h.pitch });
+  }
+
+  /** the vehicle being driven has emergency lights + a siren, or plays a tune (Q) */
+  get hasSpecial(): boolean {
+    return !!this.vehicle?.def.vehicle?.special;
+  }
+
+  get specialActive(): boolean {
+    return this.specialOn;
+  }
+
+  /** Q: switch the siren and the flashing lights (or the ice-cream tune) on / off */
+  toggleSpecial(on = !this.specialOn): void {
+    const v = this.vehicle;
+    const spec = v?.def.vehicle;
+    if (!v || !spec?.special) on = false;
+    if (on === this.specialOn) return;
+    this.specialOn = on;
+    const loop = spec ? specialLoop(spec) : null;
+    if (loop) audio.setLoop(loop, on);
+    if (v) {
+      const body = v.holder.userData.body as THREE.Object3D | undefined;
+      const beacons = (body?.userData.beacons ?? v.holder.userData.beacons) as BeaconRuntime | undefined;
+      if (beacons) beacons.on = on;
+    }
+  }
+
+  /** the label of the Q action while driving (null = this vehicle has none) */
+  specialAction(): { label: string; icon: string; run: () => void } | null {
+    const spec = this.vehicle?.def.vehicle;
+    if (!spec?.special) return null;
+    const tune = spec.special === 'ice-cream';
+    const label = tune ? (this.specialOn ? 'לכבות את המנגינה' : 'מנגינת גלידה') : this.specialOn ? 'לכבות את הצופר' : 'אורות וצופר';
+    return { label, icon: tune ? '🍦' : '🚨', run: () => this.toggleSpecial() };
   }
 
   /** virtual keys for on-screen controls */
@@ -570,10 +632,14 @@ export class WalkController {
       this.standUp();
       return;
     }
+    if (this.pendingMount) {
+      this.pendingMount = null;
+      return;
+    }
     const v = this.nearestVehicle();
     const seat = this.nearestSeat();
     if (v && (!seat || this.distTo(v.holder.position.x, v.holder.position.z) < Math.hypot(seat.pos.x - this.pos.x, seat.pos.y - this.pos.y))) {
-      this.mount(v);
+      this.getIn(v);
     } else if (seat) {
       this.seat = seat;
       report('sat');
@@ -599,7 +665,36 @@ export class WalkController {
     if (this.vehicle) return { label: 'לרדת מהרכב', run: () => this.dismount() };
     if (this.seat || this.occupation) return null;
     const v = this.nearestVehicle();
-    return v ? { label: v.def.vehicle!.prompt, run: () => this.mount(v) } : null;
+    return v ? { label: v.prompt ?? v.def.vehicle!.prompt, run: () => this.getIn(v) } : null;
+  }
+
+  /** Get out of the vehicle being driven (if any) onto a free spot next to it. */
+  getOut(): void {
+    this.dismount();
+  }
+
+  /** get in now, or once its driver has stepped out (traffic cars) */
+  private getIn(v: WalkVehicle): void {
+    const wait = v.handover?.() ?? 0;
+    if (wait > 0) {
+      this.pendingMount = { v, left: wait };
+      this.faceTo({ x: v.holder.position.x, y: v.holder.position.z });
+      this.velocity.x = this.velocity.y = 0;
+    } else this.mount(v);
+  }
+
+  /** Get on a vehicle right away (a summoned one: the walker is put in the driver's seat). */
+  drive(v: WalkVehicle): void {
+    this.release();
+    this.dismount();
+    this.standUp();
+    this.timed = null;
+    this.pendingMount = null;
+    this.mount(v);
+    // straight behind it, at the vehicle's camera distance
+    this.camDist = this.distance;
+    this.camBlend = false;
+    this.camLag.set(0, 0, 0);
   }
 
   sitOn(s: SeatInstance): void {
@@ -710,14 +805,18 @@ export class WalkController {
   }
 
   private nearestVehicle(): WalkVehicle | null {
-    if (this.y > 0.4) return null;
     let best: WalkVehicle | null = null;
     let bestD = Infinity;
     for (const v of this.world.vehicles) {
       const spec = v.def.vehicle;
-      if (!spec) continue;
+      // (hidden ones too: the traffic while a mini-game runs)
+      if (!spec || !v.holder.visible || v.holder.parent?.visible === false) continue;
+      // on the same level (a parked car on a ramp deck, not one on the street below a balcony)
+      if (Math.abs(v.holder.position.y - this.y) > 0.6) continue;
       const d = this.distTo(v.holder.position.x, v.holder.position.z);
       if (d < Math.max(v.def.size.w, v.def.size.d) / 2 + 1.1 && d < bestD) {
+        // not through a wall (a car parked outside the kitchen window)
+        if (wallBetween(this.world, this.pos, { x: v.holder.position.x, y: v.holder.position.z }, this.y)) continue;
         bestD = d;
         best = v;
       }
@@ -743,10 +842,13 @@ export class WalkController {
     this.vSurface = null;
     this.spinRate = 0;
     const spec = v.def.vehicle!;
-    this.character.setPose(spec.rider.pose === 'stand' ? 'stand' : spec.rider.pose, spec.rider.y);
+    this.pendingMount = null;
+    this.specialOn = false;
+    this.character.setPose(spec.rider.pose === 'stand' ? 'stand' : spec.rider.pose, spec.rider.y, riderRig(spec));
     this.character.reach = spec.rider.pose === 'stand' && !this.stanceOf(v);
+    // (the camera eases out to the vehicle's distance and glides to the seat: no jump)
     this.distance = spec.cameraDistance ?? 6;
-    this.camDist = this.distance;
+    this.camBlend = true;
     // (the physics may have tipped a parked bike over or written the turn as a quaternion: stand it up)
     const q = v.holder.quaternion;
     const heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y));
@@ -755,12 +857,13 @@ export class WalkController {
     this.yaw = heading + Math.PI;
     this.vWritten.x = NaN;
     if (this.physics?.ensureVehicle(v)) this.physics.setDriven(v.id);
-    audio.play(spec.kind === 'car' || spec.kind === 'bus' ? 'door-close' : 'sit', { volume: 0.7 });
+    audio.play(spec.kind === 'car' || spec.kind === 'bus' || spec.kind === 'truck' ? 'door-close' : 'sit', { volume: 0.7 });
   }
 
   private dismount(): void {
     const v = this.vehicle;
     if (!v) return;
+    this.toggleSpecial(false);
     this.vehicle = null;
     audio.setVehicle(null);
     v.holder.rotation.x = 0;
@@ -771,26 +874,46 @@ export class WalkController {
       this.physics.park(v.id);
     }
     const phi = v.holder.rotation.y;
-    // step off to the vehicle's left (+X local)
-    const side = v.def.size.w / 2 + 0.45;
-    this.pos = { x: v.holder.position.x + Math.cos(phi) * side, y: v.holder.position.z - Math.sin(phi) * side };
-    this.facing = phi;
-    // standing on a surface (a ramp deck…) the rider steps off at that height; else on the ground as before
-    this.y = this.vSurface && !this.vAir ? v.holder.position.y : 0;
+    const spec = v.def.vehicle!;
+    const vy = this.vAir ? this.world.groundAt(v.holder.position.x, v.holder.position.z) : v.holder.position.y;
+    // step out next to the door (the driver's side first), never into a wall, a car, water or off a deck
+    const ignore = new Set<string>([v.id]);
+    const owners = this.world.surfaceOwners;
+    if (owners) for (const id of owners) ignore.add(id);
+    const spot = findExitSpot(
+      this.world,
+      { x: v.holder.position.x, z: v.holder.position.z, y: vy, phi, w: v.def.size.w, d: v.def.size.d, riderZ: spec.rider.z, side: spec.exitSide ?? 1 },
+      ignore,
+    );
+    if (spot) {
+      this.pos = { x: spot.x, y: spot.z };
+      this.y = spot.y;
+      // look along the vehicle (like stepping out of a car), not into its side
+      this.facing = phi;
+    } else {
+      // nowhere free: next to the door as before, the collisions push the walker out
+      const side = (spec.exitSide ?? 1) * (v.def.size.w / 2 + 0.45);
+      this.pos = { x: v.holder.position.x + Math.cos(phi) * side, y: v.holder.position.z - Math.sin(phi) * side };
+      this.facing = phi;
+      this.y = this.vSurface && !this.vAir ? v.holder.position.y : this.world.groundAt(this.pos.x, this.pos.y);
+    }
     this.vAir = false;
     this.vVy = 0;
     this.vSurface = null;
     this.character.setPose('stand');
     this.character.reach = false;
     this.distance = 3.2;
-    this.resolveCollisions(this.pos, RADIUS);
-    this.onVehicleParked(v.id, v.holder.position.x, v.holder.position.z, -phi);
+    this.camBlend = true;
+    if (!spot) this.resolveCollisions(this.pos, RADIUS);
+    if (v.park) v.park(v.holder.position.x, v.holder.position.z, -phi);
+    else if (!v.transient) this.onVehicleParked(v.id, v.holder.position.x, v.holder.position.z, -phi);
+    v.onExit?.();
   }
 
   /** two-wheelers and boards hop (bunny hop / ollie) and spin in the air; cars do not */
   private agile(v: WalkVehicle): boolean {
     const k = v.def.vehicle!.kind;
-    return k === 'bicycle' || k === 'scooter' || !!this.stanceOf(v);
+    return k === 'bicycle' || k === 'scooter' || !!v.def.vehicle!.hop || !!this.stanceOf(v);
   }
 
   /** Space while riding a two-wheeler / board: a hop (ollie) */
@@ -827,7 +950,7 @@ export class WalkController {
     const holder = v.holder;
     const surfs = this.world.surfaces?.length ? this.world.surfaces : undefined;
     const body = holder.userData.body as THREE.Object3D | undefined;
-    const twoWheels = spec.kind === 'bicycle' || spec.kind === 'scooter';
+    const twoWheels = leans(spec);
     const agile = this.agile(v);
     let phi = holder.rotation.y;
     const y0 = holder.position.y;
@@ -988,8 +1111,9 @@ export class WalkController {
 
     // two-wheelers lean into the turn; cars roll outwards and pitch a little; everything follows a ramp
     const accel = (this.vSpeed - speedBefore) / Math.max(dt, 1e-3);
+    const lean = spec.lean ?? 0.4;
     let roll = twoWheels
-      ? Math.max(-0.4, Math.min(0.4, this.steer * this.vSpeed * 0.085))
+      ? Math.max(-lean, Math.min(lean, this.steer * this.vSpeed * (spec.kind === 'motorcycle' ? 0.11 : 0.085)))
       : Math.max(-0.045, Math.min(0.045, -this.steer * this.vSpeed * 0.006));
     let pitch = twoWheels ? 0 : Math.max(-0.03, Math.min(0.03, -accel * 0.004));
     if (this.vAir) {
@@ -999,10 +1123,10 @@ export class WalkController {
     holder.rotation.z += (roll - holder.rotation.z) * Math.min(1, dt * 6);
     holder.rotation.x += (pitch - holder.rotation.x) * Math.min(1, dt * (this.vSurface ? 14 : 5));
     if (this.rode > 5) {
-      report(twoWheels ? 'cycled' : 'drove', this.rode);
+      report(pedalled(spec) ? 'cycled' : 'drove', this.rode);
       this.rode = 0;
     }
-    audio.setVehicle({ kind: spec.kind, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: Math.max(0, gas * Math.sign(this.vSpeed || 1)) });
+    audio.setVehicle({ kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: Math.max(0, gas * Math.sign(this.vSpeed || 1)) });
 
     for (const w of (body?.userData.wheels ?? holder.userData.wheels ?? []) as WheelPart[]) {
       w.spin.rotation.x += (this.vSpeed * dt) / Math.max(0.05, w.radius);
@@ -1132,6 +1256,14 @@ export class WalkController {
     }
     if (e.code === 'KeyH' && this.vehicle) {
       if (!e.repeat) this.honk();
+      return;
+    }
+    if (e.code === 'KeyQ' && this.hasSpecial) {
+      if (!e.repeat) this.toggleSpecial();
+      return;
+    }
+    if (e.code === 'KeyB' && this.onVehicleMenu && !this.occupation) {
+      if (!e.repeat) this.onVehicleMenu();
       return;
     }
     if (e.code === 'KeyR' && this.vehicle) {
@@ -1286,6 +1418,17 @@ export class WalkController {
     if (this.occupation) {
       occ = this.occupation.frame(dt);
       if (!occ) this.release();
+    }
+
+    if (this.pendingMount && !this.vehicle) {
+      // waiting for a car to stop and its driver to get out
+      const pm = this.pendingMount;
+      pm.left -= dt;
+      const v = pm.v;
+      const reach = Math.max(v.def.size.w, v.def.size.d) / 2 + 2.5;
+      if (moveKey || occ || this.distTo(v.holder.position.x, v.holder.position.z) > reach || pm.left < -6) this.pendingMount = null;
+      // (the owner says when it is free: a car first stops, then its driver gets out)
+      else if (pm.left <= 0 && (v.handover?.() ?? 0) <= 0) this.mount(v);
     }
 
     if (occ) {
@@ -1467,14 +1610,26 @@ export class WalkController {
       this.camera.lookAt(head.clone().add(look));
     } else {
       const pivot = head.clone().add(new THREE.Vector3(0, 0.12, 0));
+      // getting in / out of a vehicle: glide from the old pivot instead of jumping
+      if (this.camBlend) {
+        this.camBlend = false;
+        this.camLag.add(this.lastPivot).sub(pivot);
+        if (this.camLag.lengthSq() > 64) this.camLag.set(0, 0, 0);
+      }
+      this.lastPivot.copy(pivot);
+      if (this.camLag.lengthSq() > 1e-6) {
+        pivot.add(this.camLag);
+        this.camLag.multiplyScalar(Math.exp(-dt * 5));
+      } else this.camLag.set(0, 0, 0);
       const dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
       let dist = this.distance;
       this.raycaster.set(pivot, dir);
       this.raycaster.far = this.distance + 0.3;
       const hits = this.raycaster.intersectObjects(this.world.occluders, true);
-      if (hits.length) dist = Math.max(0.35, Math.min(dist, hits[0].distance - 0.25));
-      // ease out slowly, snap in quickly to never see through walls
-      this.camDist = dist < this.camDist ? dist : this.camDist + (dist - this.camDist) * Math.min(1, dt * 4);
+      const blocked = hits.length > 0 && hits[0].distance - 0.25 < dist;
+      if (blocked) dist = Math.max(0.35, hits[0].distance - 0.25);
+      // a wall in the way: snap in at once (never see through it); otherwise glide in and out
+      this.camDist = blocked && dist < this.camDist ? dist : this.camDist + (dist - this.camDist) * Math.min(1, dt * (dist < this.camDist ? 5 : 3));
       this.camera.position.copy(pivot).addScaledVector(dir, this.camDist);
       this.camera.lookAt(pivot);
       // squeezed against a wall: hide the body instead of filling the screen with the back of a head
@@ -1494,13 +1649,14 @@ export class WalkController {
     // hints
     let hint = '';
     if (this.occupation) hint = `${this.occupation.label} · ${this.occupation.lockMovement ? 'Esc' : 'E / Esc'} לסיום`;
+    else if (this.pendingMount && !this.vehicle) hint = 'רגע… הנהג/ת יוצא/ת מהרכב';
     else if (this.onChoose && !this.vehicle) hint = '';
-    else if (this.vehicle) hint = 'W/S – גז ובלם · A/D – היגוי · H – צופר · R – ייצוב · E – לרדת';
+    else if (this.vehicle) hint = `W/S – גז ובלם · A/D – היגוי · H – צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q – מנגינה' : ' · Q – סירנה') : ''} · R – ייצוב · E – לרדת`;
     else if (this.seat) hint = 'לחצו E כדי לקום';
     else {
       const v = this.nearestVehicle();
       const near = this.nearestSeat();
-      if (v) hint = `לחצו E כדי ${v.def.vehicle!.prompt}`;
+      if (v) hint = `לחצו E כדי ${v.prompt ?? v.def.vehicle!.prompt}`;
       else if (near) hint = near.kind === 'lie' ? `לחצו E כדי לשכב (${near.name})` : `לחצו E כדי לשבת (${near.name})`;
     }
     if (hint !== this.lastHint) {

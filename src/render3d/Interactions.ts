@@ -616,7 +616,13 @@ export class Interactions {
     const vehicle = walk.vehicleAction();
     // in a mini-game the game decides when you get off (races, deliveries)
     if (walk.driving && useMiniGame.getState().active) return [];
-    if (walk.driving && vehicle) return [{ id: 'vehicle', label: vehicle.label, icon: '🚗', run: vehicle.run }];
+    if (walk.driving && vehicle) {
+      // emergency vehicles / the ice-cream van: lights + siren or the tune (also Q)
+      const special = walk.specialAction();
+      const list: Choice[] = [{ id: 'vehicle', label: vehicle.label, icon: '🚗', run: vehicle.run }];
+      if (special) list.push({ id: 'special', label: special.label, icon: special.icon, run: special.run });
+      return list;
+    }
     if (walk.occupation) {
       out.push({ id: 'end', label: 'לסיים', icon: ICON.stop!, run: () => walk.release() });
       return out;
