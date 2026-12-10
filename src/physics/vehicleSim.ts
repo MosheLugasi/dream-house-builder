@@ -104,11 +104,12 @@ export function steerLimit(p: Pick<VehicleParams, 'mu' | 'a' | 'b' | 'maxSteer'>
  * within the speed-sensitive limit; when the car slides, the wheels are helped to point where it goes
  * (counter-steer: a little in "realistic", fully in "easy"). Returns the new angle.
  */
-export function steerToward(p: Pick<VehicleParams, 'mu' | 'a' | 'b' | 'maxSteer' | 'steerRate'>, cur: number, input: number, forward: number, side: number, dt: number, easy: boolean): number {
+export function steerToward(p: Pick<VehicleParams, 'mu' | 'a' | 'b' | 'maxSteer' | 'steerRate'>, cur: number, input: number, forward: number, side: number, dt: number, easy: boolean, yawRate = 0): number {
   const lim = steerLimit(p, forward, easy);
   let target = input * lim;
   if (forward > 2) {
-    const beta = Math.atan2(side, forward);
+    // how far the rear axle slides (side: sideways speed of the centre of mass, + = left; yawRate + = left)
+    const beta = Math.atan2(side - yawRate * p.b, forward);
     if (Math.abs(beta) > 0.04) target = clamp(target - beta * (easy ? 1 : 0.4), -p.maxSteer, p.maxSteer);
   }
   const rate = p.steerRate * (Math.abs(target) < Math.abs(cur) || target * cur < 0 ? 1.6 : 1);
@@ -300,6 +301,9 @@ export class VehicleSim {
     }
     const brake = clamp(c.brake, 0, 1) * p.brakeForce;
     const steerAngle = c.steer + e.pull;
+    // Ackermann: each front wheel points around the turn's centre (on the rear axle line), so the outer
+    // one steers less than the inner one and neither scrubs in a tight low-speed turn
+    const turnR = Math.abs(steerAngle) > 1e-4 ? (p.a + p.b) / Math.tan(steerAngle) : 0;
     let spinSum = 0;
     let spinN = 0;
     this.sumX = 0;
@@ -310,7 +314,7 @@ export class VehicleSim {
       const lx = this.X[i];
       const lz = this.Z[i];
       const front = this.front[i];
-      const psi = front ? -steerAngle : 0;
+      const psi = !front ? 0 : turnR ? -Math.atan((lz + p.b) / (turnR + lx)) : -steerAngle;
       const fx = Math.sin(psi);
       const fz = Math.cos(psi);
       const qx = fz; // wheel's left direction (x, z) = (cos ψ, −sin ψ)
@@ -407,12 +411,13 @@ export class VehicleSim {
 
     // ---- stability control (easy): no spinning out, no understeer ploughing past a gentle slide
     if (easy && Math.abs(u) > 1.5) {
-      const beta = Math.atan2(s, Math.abs(u));
+      // the slide of the rear axle (in a clean turn it rolls straight on; the centre of mass does not)
+      const beta = Math.atan2(s - w * p.b, Math.abs(u));
       const lim = c.handbrake ? 0.45 : 0.1;
       if (Math.abs(beta) > lim) {
         const k = Math.min(1, hs * 7) * ((Math.abs(beta) - lim) / Math.abs(beta));
         // turn the sideways slide into forward motion (as braking single wheels would)
-        const sl = s * k;
+        const sl = (s - w * p.b) * k;
         s -= sl;
         u += Math.sign(u) * Math.abs(sl) * 0.6;
         this.assisted = true;

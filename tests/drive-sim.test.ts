@@ -88,7 +88,7 @@ function cruise(r: ReturnType<typeof rig>, opts: { speed: number; input?: number
   while (r.pose.t - t0 < opts.t) {
     const sp = r.speed();
     const side = r.v.vx * Math.cos(r.pose.yaw) - r.v.vz * Math.sin(r.pose.yaw);
-    steer = steerToward(r.p, steer, opts.input ?? 0, sp, side, 1 / 60, r.sim.env.easy);
+    steer = steerToward(r.p, steer, opts.input ?? 0, sp, side, 1 / 60, r.sim.env.easy, r.v.w);
     r.sim.controls.steer = steer;
     r.sim.controls.throttle = opts.throttle ?? (sp < opts.speed ? 0.6 : 0);
     r.sim.controls.handbrake = !!opts.hand?.(r.pose.t - t0);
@@ -229,6 +229,48 @@ describe('handling', () => {
     expect(gears).toEqual([1, 2, 3, 4]);
     expect(drops).toBeGreaterThanOrEqual(3);
     expect(r.sim.rev).toBeGreaterThan(0.8);
+  });
+
+  /** full steering input held at a steady speed: the curvature of the path (1/m) and the sideways g */
+  const circle = (id: string, speed: number, opts: { easy?: boolean; tune?: { maxSpeed?: number; acceleration?: number } } = {}) => {
+    const r = rig(id, opts);
+    r.sim.reset(speed);
+    r.v.vz = speed;
+    let steer = 0;
+    let k = 0;
+    let lat = 0;
+    let n = 0;
+    while (r.pose.t < 5) {
+      const u = r.speed();
+      const side = r.v.vx * Math.cos(r.pose.yaw) - r.v.vz * Math.sin(r.pose.yaw);
+      steer = steerToward(r.p, steer, 1, u, side, 1 / 60, !!opts.easy, r.v.w);
+      r.sim.controls.steer = steer;
+      r.sim.controls.throttle = u < speed ? 0.5 : 0;
+      r.step();
+      if (r.pose.t > 3) {
+        const sp = Math.hypot(r.v.vx, r.v.vz);
+        k += Math.abs(r.v.w) / sp;
+        lat += Math.abs(r.v.w) * sp;
+        n++;
+      }
+    }
+    return { k: k / n, lat: lat / n, p: r.p };
+  };
+
+  it('turns as tight as the steering lock allows at walking pace (U-turns, parking), easy too', () => {
+    for (const id of ['car-compact', 'car-sports', 'go-kart', 'minibus']) {
+      const c = circle(id, 2);
+      const kinematic = Math.tan(c.p.maxSteer) / (c.p.a + c.p.b);
+      expect(c.k, id).toBeGreaterThan(kinematic * 0.93);
+      expect(circle(id, 2, { easy: true }).k, id).toBeGreaterThan(c.k * 0.97);
+      expect(circle(id, 5, { easy: true }).k, id).toBeGreaterThan(circle(id, 5).k * 0.9);
+    }
+  });
+
+  it('the race car corners at least as hard as the race AI it races against', () => {
+    // race/session.ts: car-compact tuned to vmax 20, accel 5.2; the best AI drives at 0.9 of a speed
+    // profile built for 9.5 m/s² of grip, i.e. corners at 0.81 · 9.5 m/s²
+    for (const speed of [10, 13, 16]) expect(circle('car-compact', speed, { tune: { maxSpeed: 20, acceleration: 5.2 } }).lat).toBeGreaterThan(0.81 * 9.5);
   });
 
   it('a motorcycle leans into the turn', () => {

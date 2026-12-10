@@ -124,7 +124,7 @@ export class MotorDriver {
     } else if (Math.abs(u) < 0.5) c.brake = 1; // standing: foot on the brake
     else if (easy) c.brake = 0.1; // easy: lifting off slows down like before
     c.handbrake = k.hand && this.handbrake;
-    this.steer = steerToward(this.p, this.steer, k.turn, u, s, dt, easy);
+    this.steer = steerToward(this.p, this.steer, k.turn, u, s, dt, easy, this.vel.w);
     c.steer = this.steer;
     sim.env.slope = env.slope;
     sim.env.power = env.power;
