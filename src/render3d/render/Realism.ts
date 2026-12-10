@@ -40,16 +40,16 @@ export class Realism {
   /** look parameters (tuned against screenshots; exposed for experiments from the console) */
   readonly tune = {
     /** sky light left inside rooms: diffuse and reflections */
-    indoorDiffuse: 0.25,
+    indoorDiffuse: 0.42,
     indoorSpecular: 0.2,
     /** brightness of the view out of a window, × daylight × environment intensity */
-    windowRadiance: 13,
+    windowRadiance: 10,
     /** exposure multiplier inside by day (the eye adapts to the darker room) */
-    indoorExposure: 2.25,
+    indoorExposure: 2.5,
     /** … and by night (a lamp-lit room) */
     indoorExposureNight: 2.3,
     /** the ceilings' fake bounce light in walk mode by day / by night (1 = as in the editor) */
-    ceilingDay: 0.28,
+    ceilingDay: 0.35,
     ceilingNight: 0.8,
     contrast: 0.3,
     saturation: 1.05,

@@ -12,11 +12,12 @@ import type { MeshBuilder, V3 } from './MeshBuilder';
 export const TRIM = '__trim';
 export const SHUTTER = '__shutter';
 export const ALU = '__alu';
-export const AC = '__ac';
-export const AC_GRILLE = '__acgrille';
-export const GUTTER = '__gutter';
+// (light painted parts share one material and dark ones another: fewer draw calls)
+export const AC = TRIM;
 export const PANEL = '__panel';
-export const TANK = '__tank';
+export const AC_GRILLE = PANEL;
+export const GUTTER = TRIM;
+export const TANK = '__alu';
 export const CURB = '__curb';
 export const CURB_RED = '__curbred';
 export const CURB_WHITE = '__curbwhite';
@@ -64,20 +65,8 @@ export function detailMaterial(key: string): THREE.Material | null {
     case ALU:
       m = new THREE.MeshStandardMaterial({ color: '#c7cacd', roughness: 0.4, metalness: 0.6 });
       break;
-    case AC:
-      m = new THREE.MeshStandardMaterial({ color: '#eef0ef', roughness: 0.45 });
-      break;
-    case AC_GRILLE:
-      m = new THREE.MeshStandardMaterial({ color: '#2d3033', roughness: 0.7, metalness: 0.3 });
-      break;
-    case GUTTER:
-      m = new THREE.MeshStandardMaterial({ color: '#d9d7d2', roughness: 0.45, metalness: 0.3 });
-      break;
     case PANEL:
       m = new THREE.MeshStandardMaterial({ color: '#1d2a3c', roughness: 0.18, metalness: 0.5 });
-      break;
-    case TANK:
-      m = new THREE.MeshStandardMaterial({ color: '#e4e6e6', roughness: 0.35, metalness: 0.45 });
       break;
     case CURB:
       m = new THREE.MeshStandardMaterial({ color: '#c9c6be', roughness: 0.85 });
