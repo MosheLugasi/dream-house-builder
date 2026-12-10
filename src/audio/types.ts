@@ -38,8 +38,8 @@ export type Sfx =
   | 'purr'
   | 'yawn';
 
-/** Continuous sounds that are switched on and off. */
-export type Loop = 'tv' | 'tap' | 'shower' | 'washing' | 'fan' | 'stove' | 'fountain' | 'swing';
+/** Continuous sounds that are switched on and off (the last four: emergency sirens and the ice-cream van's tune). */
+export type Loop = 'tv' | 'tap' | 'shower' | 'washing' | 'fan' | 'stove' | 'fountain' | 'swing' | 'siren-police' | 'siren-ambulance' | 'siren-fire' | 'ice-cream';
 
 export interface SfxOptions {
   /** 0…1, default 1 */
@@ -62,7 +62,9 @@ export interface Ambience {
 }
 
 export interface VehicleSound {
-  kind: 'car' | 'bus' | 'bicycle' | 'scooter' | 'other';
+  kind: 'car' | 'bus' | 'bicycle' | 'scooter' | 'other' | 'motorcycle' | 'quad' | 'truck';
+  /** optional engine character (catalog `VehicleSpec.engine`); default from `kind` */
+  engine?: 'petrol' | 'diesel' | 'electric' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad' | 'truck';
   /** m/s */
   speed: number;
   /** 0…1 accelerator */

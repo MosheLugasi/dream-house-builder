@@ -5,10 +5,9 @@
 import type { VehicleSound } from './types';
 import { Patch, Smooth, chain, clamp, type Graph } from './util';
 
-type Kind = VehicleSound['kind'];
-
 interface Model {
-  kind: Kind;
+  /** the voice this model plays (a change of voice rebuilds it) */
+  kind: string;
   patch: Patch;
   master: GainNode;
   level: number;
@@ -29,11 +28,76 @@ function wobble(p: Patch, target: GainNode, cutoff: number, depth: number): void
   chain(p.noise('brown'), p.bq('lowpass', cutoff, 0.7), p.gain(depth * 6), target.gain);
 }
 
-function engine(g: Graph, kind: 'car' | 'bus', out: AudioNode): Model {
-  const bus = kind === 'bus';
-  const C = bus
-    ? { idle: 19, top: 66, lp0: 420, lpT: 620, lpR: 260, sub: 0.4, hp: 60, gears: [5, 10.5], tyre: 420, body: 300, level: 0.22, clatter: 0.6 }
-    : { idle: 27, top: 98, lp0: 520, lpT: 720, lpR: 420, sub: 0.25, hp: 80, gears: [6.5, 13.5], tyre: 640, body: 430, level: 0.24, clatter: 0.22 };
+/** Combustion engine voices (`VehicleSound.engine`, or the default of a kind). */
+type Voice = 'car' | 'bus' | 'truck' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad';
+
+interface EngineCfg {
+  /** firing frequency at idle / at the redline, Hz */
+  idle: number;
+  top: number;
+  lp0: number;
+  lpT: number;
+  lpR: number;
+  sub: number;
+  hp: number;
+  /** up-shift speeds, m/s (none: a CVT / centrifugal clutch – the revs follow the throttle) */
+  gears: number[];
+  tyre: number;
+  body: number;
+  level: number;
+  clatter: number;
+  /** detune of the second saw, cents */
+  detune: number;
+  /** final low-pass of the tone */
+  tame: number;
+  /** combustion clatter band, Hz */
+  clatterF: number;
+  /** gain of the smooth saw tone (multi-cylinder hum) */
+  saw?: number;
+  /** single / twin cylinder: a train of distinct pulses at the firing rate through these resonances */
+  pulse?: { gain: number; hp: number; res: readonly (readonly [number, number, number])[] };
+  /** V-twin: the second cylinder fires this long (s) after the first – "potato-potato" */
+  twin?: number;
+  /** top speed the gearbox is laid out for (CVT engines), m/s */
+  vmax?: number;
+}
+
+const ENGINES: Record<Voice, EngineCfg> = {
+  car: { idle: 27, top: 98, lp0: 520, lpT: 720, lpR: 420, sub: 0.25, hp: 80, gears: [6.5, 13.5], tyre: 640, body: 430, level: 0.24, clatter: 0.22, detune: 9, tame: 2200, clatterF: 1600 },
+  bus: { idle: 19, top: 66, lp0: 420, lpT: 620, lpR: 260, sub: 0.4, hp: 60, gears: [5, 10.5], tyre: 420, body: 300, level: 0.22, clatter: 0.6, detune: 14, tame: 1500, clatterF: 1100 },
+  truck: { idle: 15, top: 52, lp0: 360, lpT: 560, lpR: 240, sub: 0.55, hp: 45, gears: [3.5, 7, 11], tyre: 380, body: 260, level: 0.24, clatter: 0.75, detune: 18, tame: 1300, clatterF: 950 },
+  // 50 cc two-stroke scooter: buzzy "ring-ding", revs follow the twist grip (variomatic)
+  moped: {
+    idle: 42, top: 150, lp0: 900, lpT: 1400, lpR: 700, sub: 0.05, hp: 140, gears: [], tyre: 900, body: 1300, level: 0.2, clatter: 0.35, detune: 6, tame: 4200, clatterF: 2600, saw: 0.55, vmax: 13,
+    pulse: { gain: 0.5, hp: 300, res: [[1150, 4, 0.8], [2300, 4, 0.4], [620, 3, 0.4]] },
+  },
+  // in-line four sport bike: smooth, rising to a scream
+  sport: { idle: 36, top: 330, lp0: 700, lpT: 1600, lpR: 1500, sub: 0.15, hp: 90, gears: [6, 11, 16, 21, 26], tyre: 800, body: 900, level: 0.17, clatter: 0.12, detune: 7, tame: 5200, clatterF: 2800, saw: 1 },
+  // big V-twin cruiser: deep, uneven "potato-potato"
+  vtwin: {
+    idle: 8.5, top: 42, lp0: 380, lpT: 600, lpR: 360, sub: 0.6, hp: 38, gears: [5, 10, 15, 20], tyre: 520, body: 210, level: 0.25, clatter: 0.4, detune: 20, tame: 1400, clatterF: 1300, saw: 0.35, twin: 0.021,
+    pulse: { gain: 1.1, hp: 30, res: [[95, 3, 0.9], [190, 3, 1.0], [420, 2.5, 0.5]] },
+  },
+  // single-cylinder four-stroke thumper (dirt bike): raspy, revvy
+  dirt: {
+    idle: 13, top: 95, lp0: 650, lpT: 1300, lpR: 900, sub: 0.3, hp: 60, gears: [5, 9, 13, 17], tyre: 600, body: 520, level: 0.26, clatter: 0.5, detune: 12, tame: 3200, clatterF: 2100, saw: 0.35,
+    pulse: { gain: 0.9, hp: 60, res: [[240, 3, 0.9], [520, 3, 0.8], [1250, 3, 0.4]] },
+  },
+  // go-kart: a lawn-mower-like single with a centrifugal clutch
+  kart: {
+    idle: 28, top: 105, lp0: 800, lpT: 1300, lpR: 900, sub: 0.1, hp: 110, gears: [], tyre: 900, body: 760, level: 0.22, clatter: 0.45, detune: 8, tame: 3600, clatterF: 2300, saw: 0.4, vmax: 12,
+    pulse: { gain: 0.7, hp: 120, res: [[400, 3, 0.8], [900, 3, 0.6], [1900, 3, 0.25]] },
+  },
+  // ATV: a lazier single with an automatic box
+  quad: {
+    idle: 11, top: 70, lp0: 520, lpT: 900, lpR: 600, sub: 0.35, hp: 50, gears: [4, 8, 12], tyre: 450, body: 380, level: 0.26, clatter: 0.45, detune: 12, tame: 2400, clatterF: 1500, saw: 0.35,
+    pulse: { gain: 0.9, hp: 45, res: [[160, 3, 0.9], [360, 3, 0.8], [800, 2.5, 0.35]] },
+  },
+};
+
+function engine(g: Graph, voice: Voice, out: AudioNode): Model {
+  const C = ENGINES[voice];
+  const heavy = voice === 'bus' || voice === 'truck';
   const p = new Patch(g);
   const master = p.gain(0);
   master.connect(out);
@@ -41,14 +105,15 @@ function engine(g: Graph, kind: 'car' | 'bus', out: AudioNode): Model {
   // --- engine tone: two detuned saws at the firing frequency + a square one octave below
   const o1 = p.osc('sawtooth', C.idle);
   const o2 = p.osc('sawtooth', C.idle);
-  o2.detune.value = bus ? 14 : 9;
+  o2.detune.value = C.detune;
   const o3 = p.osc('square', C.idle / 2);
   const mix = p.gain(1);
-  chain(o1, p.gain(0.5), mix);
-  chain(o2, p.gain(0.4), mix);
+  const saw = C.saw ?? 1;
+  chain(o1, p.gain(0.5 * saw), mix);
+  chain(o2, p.gain(0.4 * saw), mix);
   chain(o3, p.gain(C.sub), mix);
   const lp = p.bq('lowpass', C.lp0, 1.1);
-  const tame = p.bq('lowpass', bus ? 1500 : 2200, 0.5);
+  const tame = p.bq('lowpass', C.tame, 0.5);
   const eng = p.gain(0);
   const rough = p.gain(1);
   wobble(p, rough, 11, 0.16);
@@ -61,11 +126,26 @@ function engine(g: Graph, kind: 'car' | 'bus', out: AudioNode): Model {
   const body = p.bq('bandpass', C.body, 1.4);
   chain(mix, body, p.gain(0.5), tame);
 
-  // --- combustion clatter (strong on the diesel bus): noise gated by the firing pulses
+  // --- single / twin cylinders: every firing is a distinct pulse (a second, delayed one for a V-twin)
+  let pOsc: OscillatorNode | null = null;
+  if (C.pulse) {
+    const pulses = p.gain(C.pulse.gain);
+    pOsc = pulseTrain(p, pulses, C.idle, C.pulse.hp, C.pulse.res);
+    jitter.connect(pOsc.detune);
+    if (C.twin) {
+      const d = p.add(g.ac.createDelay(0.2));
+      d.delayTime.value = C.twin;
+      const late = p.gain(0.85);
+      chain(pulses, d, late, eng);
+    }
+    chain(pulses, eng);
+  }
+
+  // --- combustion clatter (strong on the diesels): noise gated by the firing pulses
   const cl = p.gain(0);
   const gate = p.gain(0.5);
   chain(o1, p.gain(0.5), gate.gain);
-  chain(p.noise('white'), p.bq('bandpass', bus ? 1100 : 1600, 0.8), gate, cl, master);
+  chain(p.noise('white'), p.bq('bandpass', C.clatterF, 0.8), gate, cl, master);
 
   // --- tyres on the road
   const tyre = p.gain(0);
@@ -75,6 +155,7 @@ function engine(g: Graph, kind: 'car' | 'bus', out: AudioNode): Model {
   chain(p.noise('white'), p.bq('bandpass', 1500, 0.4), p.bq('lowpass', 3500, 0.5), air, master);
 
   const sF = [new Smooth(o1.frequency, 0.1), new Smooth(o2.frequency, 0.1), new Smooth(o3.frequency, 0.1)];
+  const sP = pOsc ? new Smooth(pOsc.frequency, 0.1) : null;
   const sLp = new Smooth(lp.frequency, 0.09);
   const sEng = new Smooth(eng.gain, 0.09);
   const sCl = new Smooth(cl.gain, 0.09);
@@ -82,35 +163,80 @@ function engine(g: Graph, kind: 'car' | 'bus', out: AudioNode): Model {
   const sTyreF = new Smooth(tyreF.frequency, 0.2);
   const sAir = new Smooth(air.gain, 0.2);
   let gear = 0;
+  let revs = 0;
 
   return {
-    kind,
+    kind: voice,
     patch: p,
     master,
     level: C.level,
     update(speed, throttle, now) {
       const v = Math.abs(speed);
-      // a simple automatic gearbox with hysteresis: revs climb in each gear and drop on the shift
-      while (gear < C.gears.length && v > C.gears[gear]) gear++;
-      while (gear > 0 && v < C.gears[gear - 1] - 1.6) gear--;
-      const lo = gear === 0 ? 0 : C.gears[gear - 1] - 1.6;
-      const hi = gear < C.gears.length ? C.gears[gear] : C.gears[gear - 1] * 1.7;
-      const inGear = clamp((v - lo) / (hi - lo), 0, 1.15);
-      let rpm = (gear === 0 ? 0.0 : 0.3) + inGear * (gear === 0 ? 0.8 : 0.52);
-      // pulling away / revving on the spot: the throttle lifts the revs before the car moves
-      rpm = Math.max(rpm, throttle * 0.38) + throttle * 0.06;
-      rpm = clamp(rpm, 0, 1.1);
+      let rpm: number;
+      if (!C.gears.length) {
+        // variomatic: the revs jump with the throttle and climb a little with the speed
+        const want = 0.12 + throttle * 0.62 + clamp(v / (C.vmax ?? 12), 0, 1.1) * 0.3;
+        revs += (want - revs) * 0.25;
+        rpm = clamp(revs, 0, 1.1);
+      } else {
+        // a simple automatic gearbox with hysteresis: revs climb in each gear and drop on the shift
+        while (gear < C.gears.length && v > C.gears[gear]) gear++;
+        while (gear > 0 && v < C.gears[gear - 1] - 1.6) gear--;
+        const lo = gear === 0 ? 0 : C.gears[gear - 1] - 1.6;
+        const hi = gear < C.gears.length ? C.gears[gear] : C.gears[gear - 1] * 1.7;
+        const inGear = clamp((v - lo) / (hi - lo), 0, 1.15);
+        rpm = (gear === 0 ? 0.0 : 0.3) + inGear * (gear === 0 ? 0.8 : 0.52);
+        // pulling away / revving on the spot: the throttle lifts the revs before the vehicle moves
+        rpm = Math.max(rpm, throttle * 0.38) + throttle * 0.06;
+        rpm = clamp(rpm, 0, 1.1);
+      }
       const f = C.idle + (C.top - C.idle) * rpm;
       sF[0].set(f, now);
       sF[1].set(f, now);
       sF[2].set(f / 2, now);
+      sP?.set(f, now);
       sLp.set(C.lp0 + C.lpT * throttle * (0.45 + 0.55 * rpm) + C.lpR * rpm, now);
       sEng.set((0.62 + 0.3 * throttle) * (0.85 + 0.15 * rpm), now);
       sCl.set(C.clatter * (0.35 + 0.65 * throttle), now);
       const road = Math.pow(clamp(v / 16, 0, 1.2), 1.4);
-      sTyre.set(0.5 * road, now);
+      sTyre.set((heavy ? 0.55 : 0.5) * road, now);
       sTyreF.set(C.tyre * (0.8 + 0.5 * clamp(v / 16, 0, 1)), now);
       sAir.set(0.12 * Math.pow(clamp(v / 22, 0, 1.2), 2), now);
+    },
+  };
+}
+
+/** Electric drive: a soft inverter whine rising with the speed, a little hum, the tyres. */
+function electric(g: Graph, out: AudioNode): Model {
+  const p = new Patch(g);
+  const master = p.gain(0);
+  master.connect(out);
+  const whine = p.osc('sine', 180);
+  const whine2 = p.osc('triangle', 360);
+  const wg = p.gain(0);
+  chain(whine, p.gain(0.6), wg);
+  chain(whine2, p.gain(0.18), wg);
+  chain(wg, p.bq('lowpass', 2600, 0.5), master);
+  const hum = p.gain(0.05);
+  chain(p.osc('sine', 100), hum, master);
+  const tyre = p.gain(0);
+  chain(p.noise('pink'), p.bq('bandpass', 700, 0.6), p.bq('lowpass', 1800, 0.5), tyre, master);
+  const sW = new Smooth(whine.frequency, 0.12);
+  const sW2 = new Smooth(whine2.frequency, 0.12);
+  const sWg = new Smooth(wg.gain, 0.1);
+  const sTyre = new Smooth(tyre.gain, 0.15);
+  return {
+    kind: 'electric',
+    patch: p,
+    master,
+    level: 0.16,
+    update(speed, throttle, now) {
+      const v = Math.abs(speed);
+      const f = 160 + v * 55;
+      sW.set(f, now);
+      sW2.set(f * 2.03, now);
+      sWg.set(0.04 + 0.22 * throttle * clamp(v / 3 + 0.3, 0, 1) + 0.05 * clamp(v / 10, 0, 1), now);
+      sTyre.set(0.5 * Math.pow(clamp(v / 16, 0, 1.2), 1.4), now);
     },
   };
 }
@@ -143,7 +269,7 @@ function tractor(g: Graph, out: AudioNode): Model {
   const sCl = new Smooth(cl.gain, 0.1);
   const sTyre = new Smooth(tyre.gain, 0.2);
   return {
-    kind: 'other',
+    kind: 'tractor',
     patch: p,
     master,
     level: 0.32,
@@ -256,6 +382,39 @@ function scooter(g: Graph, out: AudioNode): Model {
   };
 }
 
+/** Which synthesized voice plays a vehicle sound. */
+export function voiceOf(v: Pick<VehicleSound, 'kind' | 'engine'>): string {
+  switch (v.engine) {
+    case 'petrol':
+      return v.kind === 'bus' ? 'bus' : 'car';
+    case 'diesel':
+      return v.kind === 'car' ? 'bus' : v.kind === 'truck' ? 'truck' : 'bus';
+    case 'electric':
+    case 'moped':
+    case 'sport':
+    case 'vtwin':
+    case 'dirt':
+    case 'kart':
+    case 'quad':
+    case 'truck':
+      return v.engine;
+  }
+  switch (v.kind) {
+    case 'car':
+    case 'bus':
+    case 'truck':
+    case 'bicycle':
+    case 'scooter':
+      return v.kind;
+    case 'motorcycle':
+      return 'sport';
+    case 'quad':
+      return 'quad';
+    default:
+      return 'tractor';
+  }
+}
+
 export class VehicleSynth {
   private cur: Model | null = null;
   private dying: { m: Model; at: number }[] = [];
@@ -271,13 +430,23 @@ export class VehicleSynth {
   }
 
   set(v: VehicleSound | null, now: number): void {
-    if (v && this.cur && this.cur.kind !== v.kind) this.stop(now);
+    const voice = v ? voiceOf(v) : '';
+    if (v && this.cur && this.cur.kind !== voice) this.stop(now);
     if (!v) {
       this.stop(now);
       return;
     }
     if (!this.cur) {
-      const m = v.kind === 'car' || v.kind === 'bus' ? engine(this.g, v.kind, this.out) : v.kind === 'bicycle' ? bicycle(this.g, this.out) : v.kind === 'scooter' ? scooter(this.g, this.out) : tractor(this.g, this.out);
+      const m =
+        voice === 'bicycle'
+          ? bicycle(this.g, this.out)
+          : voice === 'scooter'
+            ? scooter(this.g, this.out)
+            : voice === 'tractor'
+              ? tractor(this.g, this.out)
+              : voice === 'electric'
+                ? electric(this.g, this.out)
+                : engine(this.g, voice as Voice, this.out);
       m.master.gain.setValueAtTime(0, now);
       m.master.gain.setTargetAtTime(m.level, now, 0.12);
       this.cur = m;

@@ -20,7 +20,50 @@ export const LOOP_GAIN: Record<Loop, number> = {
   stove: 0.12,
   fountain: 0.24,
   swing: 1.4,
+  // vehicle sirens / the ice-cream van tune: kid-friendly – clearly there, never piercing
+  'siren-police': 0.1,
+  'siren-ambulance': 0.11,
+  'siren-fire': 0.1,
+  'ice-cream': 0.36,
 };
+
+/**
+ * A siren voice: a horn-like tone (saw + square through a speaker band) whose pitch follows the scheduled
+ * `steps` – [duration, from Hz, to Hz] glides, looped.
+ */
+function siren(p: Patch, out: GainNode, now: number, steps: readonly (readonly [number, number, number])[], wave: OscillatorType = 'sawtooth'): Events {
+  const o1 = p.osc(wave, steps[0][1]);
+  const o2 = p.osc('square', steps[0][1]);
+  o2.detune.value = 7;
+  const mix = p.gain(1);
+  chain(o1, p.gain(0.5), mix);
+  chain(o2, p.gain(0.22), mix);
+  // a small horn speaker: band-limited, a resonance around 1.4 kHz, the harsh top rolled off
+  chain(mix, p.bq('highpass', 380, 0.7), p.bq('lowpass', 2300, 0.6), out);
+  chain(mix, p.bq('bandpass', 1400, 1.6), p.gain(0.5), out);
+  let next = now + 0.02;
+  let i = 0;
+  return (t0, horizon) => {
+    if (next < t0 - 0.5) next = t0 + 0.02;
+    while (next < t0 + horizon) {
+      const [d, f0, f1] = steps[i];
+      for (const o of [o1, o2]) {
+        o.frequency.setValueAtTime(f0, next);
+        if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, next + d);
+      }
+      next += d;
+      i = (i + 1) % steps.length;
+    }
+  };
+}
+
+/** "Greensleeves" (traditional), the classic ice-cream van tune: [semitones from A4, beats] */
+const ICE_CREAM_TUNE: readonly (readonly [number, number])[] = [
+  [0, 1], [3, 2], [5, 1], [7, 1.5], [8, 0.5], [7, 1], [5, 2], [2, 1], [-2, 1.5], [0, 0.5], [2, 1],
+  [3, 2], [0, 1], [0, 1.5], [-1, 0.5], [0, 1], [2, 2], [-1, 1], [-5, 2], [0, 1],
+  [3, 2], [5, 1], [7, 1.5], [8, 0.5], [7, 1], [5, 2], [2, 1], [-2, 1.5], [0, 0.5], [2, 1],
+  [3, 1.5], [2, 0.5], [0, 1], [-1, 1.5], [-3, 0.5], [-1, 1], [0, 3],
+];
 
 /** slow random modulation of a param (noise → low-pass → depth) */
 function drift(p: Patch, param: AudioParam, cutoff: number, depth: number): void {
@@ -248,6 +291,51 @@ const BUILD: Record<Loop, Builder> = {
         swish(v, out, t + 0.45, [300, 560, 340], 0.8, 1.1, 0.28, 'pink', 0.5);
         fwd = !fwd;
         next = t + (period / 2) * rr(r, 0.97, 1.03);
+      }
+    };
+  },
+  // police: the rising and falling "wail"
+  'siren-police'(_g, p, out, now) {
+    return siren(p, out, now, [
+      [1.5, 620, 1320],
+      [1.5, 1320, 620],
+    ]);
+  },
+  // ambulance: the two-tone "hi-lo"
+  'siren-ambulance'(_g, p, out, now) {
+    return siren(p, out, now, [
+      [0.55, 950, 950],
+      [0.55, 720, 720],
+    ], 'triangle');
+  },
+  // fire engine: a slower, deeper wail
+  'siren-fire'(_g, p, out, now) {
+    return siren(p, out, now, [
+      [2.4, 420, 980],
+      [2.4, 980, 420],
+    ]);
+  },
+  'ice-cream'(g, p, out, now) {
+    // a music box: triangle + a soft octave, a little "tin" on top, then a pause and again
+    const beat = 0.34;
+    let next = now + 0.1;
+    let i = 0;
+    return (t0, horizon) => {
+      if (next < t0 - 0.5) next = t0 + 0.05;
+      while (next < t0 + horizon) {
+        const [semi, beats] = ICE_CREAM_TUNE[i];
+        const f = 880 * Math.pow(2, semi / 12);
+        const v = p.adopt(new Voice(g, next));
+        const tau = Math.min(0.5, beats * beat * 0.55);
+        ping(v, out, next, f, tau, 0.5, 'triangle', 0.004);
+        ping(v, out, next, f * 2, tau * 0.6, 0.14, 'sine', 0.003);
+        ping(v, out, next, f * 3.01, 0.05, 0.05, 'sine', 0.001);
+        next += beats * beat;
+        i++;
+        if (i >= ICE_CREAM_TUNE.length) {
+          i = 0;
+          next += 2.2;
+        }
       }
     };
   },

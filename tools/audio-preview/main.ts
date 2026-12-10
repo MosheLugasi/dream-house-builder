@@ -9,7 +9,7 @@
 import { audio } from '../../src/audio/AudioEngine';
 import type { Ambience, Sfx, VehicleSound } from '../../src/audio/types';
 import { drawSpectrogram, renderScenario } from './spectro';
-import { ALL_LOOPS, ALL_SFX, ALL_SURFACES, ALL_VEHICLES, AMBIENCES, VEHICLE_TOP, runSelfTest, vehicleProfile, type Row, type SelfTestResult } from './selftest';
+import { ALL_LOOPS, ALL_SFX, ALL_SURFACES, ALL_VEHICLES, AMBIENCES, VEHICLE_TOP, VEHICLE_VOICES, runSelfTest, vehicleProfile, type Row, type SelfTestResult } from './selftest';
 
 declare global {
   interface Window {
@@ -269,7 +269,7 @@ requestAnimationFrame(meter);
   const s = section('Vehicle – setVehicle({kind, speed, throttle}) every frame');
   const speed = slider('speed m/s', 0, 20, 0, 0.1);
   const throttle = slider('throttle', 0, 1, 0);
-  let kind: VehicleSound['kind'] | null = null;
+  let kind: string | null = null;
   let demoStart = -1;
   const kinds = el('div', { className: 'row' });
   const buttons: HTMLButtonElement[] = [];
@@ -328,7 +328,8 @@ requestAnimationFrame(meter);
         throttle.out.textContent = v.throttle.toFixed(2);
       }
     }
-    audio.setVehicle({ kind, speed: Number(speed.input.value), throttle: Number(throttle.input.value) });
+    const { kind: k, engine } = VEHICLE_VOICES[kind];
+    audio.setVehicle({ kind: k, engine, speed: Number(speed.input.value), throttle: Number(throttle.input.value) });
   };
   requestAnimationFrame(frame);
 }

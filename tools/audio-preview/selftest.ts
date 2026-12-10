@@ -21,9 +21,25 @@ const SINGLE_PEAK_DB = -6;
 
 export const ALL_SFX = Object.keys(SFX_INFO) as Sfx[];
 export const ALL_SURFACES: Surface[] = ['wood', 'tile', 'stone', 'carpet', 'grass', 'asphalt', 'sand', 'water', 'metal'];
-export const ALL_LOOPS: Loop[] = ['tv', 'tap', 'shower', 'washing', 'fan', 'stove', 'fountain', 'swing'];
-export const ALL_VEHICLES: VehicleSound['kind'][] = ['car', 'bus', 'bicycle', 'scooter', 'other'];
-export const VEHICLE_TOP: Record<VehicleSound['kind'], number> = { car: 16, bus: 12, bicycle: 6, scooter: 4, other: 5 };
+export const ALL_LOOPS: Loop[] = ['tv', 'tap', 'shower', 'washing', 'fan', 'stove', 'fountain', 'swing', 'siren-police', 'siren-ambulance', 'siren-fire', 'ice-cream'];
+/** every vehicle voice: what the game sends for it and the demo's top speed */
+export const VEHICLE_VOICES: Record<string, { kind: VehicleSound['kind']; engine?: VehicleSound['engine']; top: number }> = {
+  car: { kind: 'car', top: 16 },
+  bus: { kind: 'bus', top: 12 },
+  bicycle: { kind: 'bicycle', top: 6 },
+  scooter: { kind: 'scooter', top: 4 },
+  other: { kind: 'other', top: 5 },
+  truck: { kind: 'truck', top: 11 },
+  moped: { kind: 'motorcycle', engine: 'moped', top: 11 },
+  sport: { kind: 'motorcycle', engine: 'sport', top: 22 },
+  vtwin: { kind: 'motorcycle', engine: 'vtwin', top: 17 },
+  dirt: { kind: 'motorcycle', engine: 'dirt', top: 15 },
+  kart: { kind: 'car', engine: 'kart', top: 12 },
+  quad: { kind: 'quad', top: 12 },
+  electric: { kind: 'car', engine: 'electric', top: 14 },
+};
+export const ALL_VEHICLES = Object.keys(VEHICLE_VOICES);
+export const VEHICLE_TOP: Record<string, number> = Object.fromEntries(ALL_VEHICLES.map((k) => [k, VEHICLE_VOICES[k].top]));
 
 export interface Row {
   group: string;
@@ -317,15 +333,15 @@ function b64(bytes: Uint8Array): string {
 
 // ---------------------------------------------------------------- scenarios
 
-export function vehicleProfile(kind: VehicleSound['kind'], t: number): VehicleSound | null {
-  const top = VEHICLE_TOP[kind];
-  if (t < 1) return { kind, speed: 0, throttle: 0 };
+export function vehicleProfile(voice: string, t: number): VehicleSound | null {
+  const { kind, engine, top } = VEHICLE_VOICES[voice];
+  if (t < 1) return { kind, engine, speed: 0, throttle: 0 };
   if (t < 5) {
     const k = (t - 1) / 4;
-    return { kind, speed: top * (1 - Math.pow(1 - k, 2)), throttle: 1 };
+    return { kind, engine, speed: top * (1 - Math.pow(1 - k, 2)), throttle: 1 };
   }
-  if (t < 8) return { kind, speed: top, throttle: 0.35 };
-  if (t < 10) return { kind, speed: top * Math.pow(1 - (t - 8) / 2, 1.5), throttle: 0 };
+  if (t < 8) return { kind, engine, speed: top, throttle: 0.35 };
+  if (t < 10) return { kind, engine, speed: top * Math.pow(1 - (t - 8) / 2, 1.5), throttle: 0 };
   return null;
 }
 
@@ -602,7 +618,7 @@ export async function runSelfTest(log: (s: string) => void = () => {}): Promise<
       const phase = Math.floor(k / 10) % 2 === 0;
       if (k < 120) {
         for (const l of ALL_LOOPS) e.setLoop(l, phase, 0.5 + 0.5 * Math.sin(t * 7));
-        e.setVehicle(phase ? { kind: ALL_VEHICLES[Math.floor(k / 20) % 5], speed: 5, throttle: 0.5 } : null);
+        e.setVehicle(phase ? { ...VEHICLE_VOICES[ALL_VEHICLES[Math.floor(k / 20) % ALL_VEHICLES.length]], speed: 5, throttle: 0.5 } : null);
         if (phase) e.setAmbience({ outdoor: 0.5, night: (k % 40) / 40, rain: 0.3 });
         else if (k % 10 === 0) e.silence();
       } else if (k === 120) e.silence();

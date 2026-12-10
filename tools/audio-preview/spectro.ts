@@ -27,7 +27,7 @@ export async function renderScenario(spec: string, seed = 1): Promise<AudioBuffe
     case 'loop':
       return render(8, (e, t) => e.setLoop(name as Loop, t < 7, 1));
     case 'vehicle':
-      return render(11, (e, t) => e.setVehicle(vehicleProfile(name as VehicleSound['kind'], t)));
+      return render(11, (e, t) => e.setVehicle(vehicleProfile(name, t)));
     case 'amb':
       return render(14, (e) => e.setAmbience(AMBIENCES[name] ?? AMBIENCES['day-outdoor']));
     default:
