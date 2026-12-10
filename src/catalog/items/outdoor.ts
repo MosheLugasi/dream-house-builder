@@ -364,18 +364,18 @@ const cypress: FurnitureDef = {
       const t = i / N;
       profile.push([Math.max(0.001, radius(t)), y0 + t * H]);
     }
-    // big lumps of foliage with smaller tufts on them, and a few sprays sticking out: a broken, tufted
+    // big lumps of foliage with smaller tufts on them, and a few upright sprays: a broken, tufted
     // outline like a real Mediterranean cypress instead of a smooth cone
     const g = organicGeo(organicGeo(latheGeo(profile, 20), 0.07, 2.2, 5), 0.028, 7.5, 9);
     const crown = [k.geo(g, M.foliage(c.leaves))];
     const r = rng(11);
-    const tuft = M.foliage(darken(c.leaves, 0.05));
-    for (let i = 0; i < 14; i++) {
-      const t = 0.1 + r() * 0.75;
+    const tuft = M.foliage(darken(c.leaves, 0.04));
+    for (let i = 0; i < 7; i++) {
+      const t = 0.15 + r() * 0.6;
       const a = r() * Math.PI * 2;
-      const rr = radius(t) * 0.9;
-      const sz = 0.1 + r() * 0.07 * (1 - t);
-      const tg = organicGeo(new THREE.IcosahedronGeometry(sz, 1).scale(1, 1.6, 1), sz * 0.22, 9, i + 1);
+      const rr = radius(t) * 0.86;
+      const sz = 0.08 + r() * 0.05 * (1 - t);
+      const tg = organicGeo(new THREE.IcosahedronGeometry(sz, 1).scale(1, 2.2, 1), sz * 0.18, 9, i + 1);
       crown.push(k.geo(tg, tuft, Math.cos(a) * rr, y0 + t * H, Math.sin(a) * rr));
     }
     // the lumps reach past the profile: shrink the crown back into the declared size
