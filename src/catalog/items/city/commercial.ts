@@ -435,7 +435,8 @@ export function buildGasStation(id: string, s: ItemSize, c: Colors): THREE.Group
   const ccz = (cz0 + cz1) / 2;
   m.box(canopy, cx0, top - 1.0, cz0, cx1, top, cz1, 'bottom');
   for (const side of boxSides(cx1 - cx0, cz1 - cz0, ccx, ccz)) cb.sideBox(white, side, 0, side.length, top - 0.62, top - 0.42, 0, 0.02);
-  const under = cb.wall('smooth', '#e9e8e4', false);
+  // (lit by its lamps at night)
+  const under = cb.mat(CM.glow('#fff4e2', 0, 0.45, '#e9e8e4'), false);
   m.quad(under, [cx0, top - 1.0, cz0], [cx1, top - 1.0, cz0], [cx1, top - 1.0, cz1], [cx0, top - 1.0, cz1], [0, -1, 0], [[cx0, cz0], [cx1, cz0], [cx1, cz1], [cx0, cz1]]);
   const lamp = cb.mat(CM.glow('#fffaf0', 0.6, 3.2), false);
   const islands = Math.max(2, Math.min(4, Math.floor((cx1 - cx0) / 6)));

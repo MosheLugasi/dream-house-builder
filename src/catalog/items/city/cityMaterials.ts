@@ -451,7 +451,8 @@ void cityWindow() {
   extra = mix( office ? 0.12 : shop > 0.5 ? 0.12 : 0.0, extra, detail );
   // light in the room: daylight from the window falling off inwards; at night a lamp – or darkness
   float litP = office ? 0.5 : shop > 0.5 ? 0.93 : lobby > 0.5 ? 0.96 : stair > 0.5 ? 0.75 : 0.42;
-  float lit = step( r3, litP );
+  // (offices are lit a long stretch of a floor at a time)
+  float lit = step( office ? cityH( seed * 4.19 + floor( panel / 8.0 ) * 5.3 + bseed * 37.0 + 9.0 ) : r3, litP );
   vec3 lampC = office || stair > 0.5 ? vec3( 0.85, 0.92, 1.0 ) : vec3( 1.0, 0.76, 0.5 );
   float dl = length( h - vec3( 0.0, roomH - 0.15, depth * 0.5 ) );
   float nightL = office ? 0.42 : shop > 0.5 ? 0.34 : lobby > 0.5 ? 0.36 : 0.62 / ( 1.0 + 0.2 * dl * dl ) + 0.05;
@@ -544,7 +545,7 @@ const FAR_FRAG = /* glsl */ `
     bool shops = style > 1.5 && style < 2.5;
     float litP = style < 0.5 ? 0.42 : offi ? 0.5 : 0.93;
     // offices are lit a stretch of a floor at a time
-    float lit = step( offi ? cityH2( vec2( floor( cell.x / 4.0 ), cell.y ) * vec2( 1.7, 3.3 ) + bseed * 57.0 ) : r, litP );
+    float lit = step( offi ? cityH2( vec2( floor( cell.x / 8.0 ), cell.y ) * vec2( 1.7, 3.3 ) + bseed * 57.0 ) : r, litP );
     vec3 lampC = offi ? vec3( 0.85, 0.92, 1.0 ) : vec3( 1.0, 0.76, 0.5 );
     float shut = style < 0.5 ? ( r2 < 0.3 ? 0.0 : r2 < 0.7 ? 0.3 : r2 < 0.88 ? 1.0 : 0.6 ) : 0.0;
     float wy = ( f.y - v_cityFar.z ) / max( v_cityFar.y, 1e-3 );
