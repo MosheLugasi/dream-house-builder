@@ -172,6 +172,10 @@ function createPreview(canvas: HTMLCanvasElement, look: CharacterLook): PreviewA
       env.dispose();
       pmrem.dispose();
       renderer.dispose();
+      // release the WebGL context now: the browser keeps only ~16, and when the dialog has been opened
+      // that often the oldest one – the main 3D view's – would be lost. Not while the canvas stays in
+      // the page (React StrictMode mounts the effect twice on the same canvas and context)
+      if (!canvas.isConnected) renderer.forceContextLoss();
     },
   };
 }
