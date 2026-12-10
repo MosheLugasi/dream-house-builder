@@ -12,7 +12,12 @@ export type MiniGameId =
   | 'fishing'
   | 'dance'
   | 'treasure'
-  | 'farm';
+  | 'farm'
+  | 'rally'
+  | 'parking'
+  | 'cooking'
+  | 'decor'
+  | 'hideseek';
 
 export interface MiniGameMeta {
   id: MiniGameId;
@@ -23,6 +28,8 @@ export interface MiniGameMeta {
   tagline: string;
   /** main colour of its sign / HUD accent */
   color: string;
+  /** shown under "תחרויות חדשות" in the games menu */
+  contest?: boolean;
 }
 
 export const MINI_GAME_META: MiniGameMeta[] = [
@@ -36,6 +43,11 @@ export const MINI_GAME_META: MiniGameMeta[] = [
   { id: 'dance', name: 'מופע ריקוד', icon: '💃', tagline: 'ללחוץ על החיצים בקצב המוזיקה על הבמה', color: '#8a46d8' },
   { id: 'treasure', name: 'ציד אוצרות', icon: '🗺️', tagline: 'חידות, רמזים ותיבות אוצר בכל השכונה', color: '#b8862d' },
   { id: 'farm', name: 'החווה שלי', icon: '🥕', tagline: 'לשתול, להשקות, לקטוף ולמכור בדוכן', color: '#6c9a2c' },
+  { id: 'decor', name: 'תחרות עיצוב', icon: '🛋️', tagline: 'לעצב חדר לפי נושא – ושלושה שופטים נותנים כוכבים', color: '#9b5de5', contest: true },
+  { id: 'cooking', name: 'מטבח השף', icon: '👩‍🍳', tagline: 'לבשל מנות לפי מתכון לפני שהזמן נגמר – השופטים טועמים!', color: '#e2456b', contest: true },
+  { id: 'parking', name: 'אלופת החנייה', icon: '🅿️', tagline: 'לחנות בדיוק בתוך המקום – ישר, ברוורס ובמקביל', color: '#3b6fd6', contest: true },
+  { id: 'rally', name: 'ראלי בעיר', icon: '🚩', tagline: 'לעבור בכל הדגלים בעיר הכי מהר – נגד רוח השיא שלך', color: '#e8590c', contest: true },
+  { id: 'hideseek', name: 'מחבואים', icon: '🙈', tagline: 'לספור עד 10 ולמצוא את כל ילדי השכונה שהתחבאו', color: '#2bb3a3', contest: true },
 ];
 
 export const miniGameMeta = (id: MiniGameId): MiniGameMeta => MINI_GAME_META.find((m) => m.id === id)!;

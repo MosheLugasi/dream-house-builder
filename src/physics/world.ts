@@ -441,6 +441,9 @@ export class PhysicsWorld implements WalkPhysics {
     this.pushable.delete(rec.id);
     const i = this.planar.indexOf(rec);
     if (i >= 0) this.planar.splice(i, 1);
+    // a removed body must never be read again (Rapier panics), even if its id comes back as a new body
+    const k = this.settle.indexOf(rec);
+    if (k >= 0) this.settle.splice(k, 1);
     if (this.drivenId === rec.id) this.drivenId = null;
   }
 

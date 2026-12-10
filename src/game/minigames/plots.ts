@@ -11,7 +11,7 @@ import type { MiniGameId } from './meta';
  * Site coordinates (meters, x east, y south). Road grid cells are 10 m (ROAD_CELL).
  */
 export interface Plot {
-  id: 'sw' | 'se' | 'south' | 'e-north' | 'e-mid' | 'e-south' | 'e-far' | 'west';
+  id: 'sw' | 'se' | 'south' | 'e-north' | 'e-mid' | 'e-south' | 'e-far' | 'west' | 'w-mid' | 'w-south' | 'w-far' | 'n-mid' | 'n-east';
   /** north-west corner */
   x0: number;
   y0: number;
@@ -29,6 +29,13 @@ export const PLOTS: Plot[] = [
   { id: 'e-south', x0: 70, y0: 50, w: 50, h: 40 },
   { id: 'e-far', x0: 70, y0: 100, w: 50, h: 50 },
   { id: 'west', x0: -110, y0: -50, w: 50, h: 50 },
+  // the second ring (new competitions and the missions' places): west of the west street and
+  // north of the north street
+  { id: 'w-mid', x0: -110, y0: 10, w: 50, h: 30 },
+  { id: 'w-south', x0: -110, y0: 50, w: 50, h: 40 },
+  { id: 'w-far', x0: -110, y0: 100, w: 50, h: 50 },
+  { id: 'n-mid', x0: -50, y0: -110, w: 50, h: 50 },
+  { id: 'n-east', x0: 10, y0: -110, w: 50, h: 50 },
 ];
 
 export const plotById = (id: Plot['id']): Plot => PLOTS.find((p) => p.id === id)!;
@@ -52,6 +59,16 @@ function districtRoads(): Array<[number, number]> {
   col(0, -6, 9);
   col(6, -6, 15);
   col(12, -6, 15);
+  // the second ring: the far-west street with its side streets, and the far-north street
+  col(-12, 1, 15);
+  row(4, -11, -7);
+  row(9, -11, -7);
+  row(15, -11, -7);
+  row(-12, -12, 6);
+  col(-12, -11, -7);
+  col(-6, -11, -7);
+  col(0, -11, -7);
+  col(6, -11, -7);
   return out;
 }
 
@@ -103,7 +120,7 @@ export interface VenueBuilder {
   toSite(x: number, y: number): Vec2;
 }
 
-const venuePrefix = (game: MiniGameId) => `v-${game}-`;
+const venuePrefix = (game: MiniGameId | 'missions') => `v-${game}-`;
 
 /** Is the venue of a game already in the project? (its start sign is the marker) */
 export function hasVenue(p: Project, game: MiniGameId): boolean {
@@ -111,7 +128,8 @@ export function hasVenue(p: Project, game: MiniGameId): boolean {
 }
 
 /** Run a venue recipe into a project (call inside `update()` – it mutates the draft). */
-export function installVenue(p: Project, game: MiniGameId, plotId: Plot['id'], build: (v: VenueBuilder) => void): void {
+/** (`'missions'`: the buildings of the neighbourhood missions, see game/missions/places.ts) */
+export function installVenue(p: Project, game: MiniGameId | 'missions', plotId: Plot['id'], build: (v: VenueBuilder) => void): void {
   ensureDistrictRoads(p);
   const plot = plotById(plotId);
   // whatever an earlier install of this game left behind goes first

@@ -62,9 +62,9 @@ export function ChallengesDialog({ onClose }: { onClose: () => void }) {
           </button>
         </header>
         <p className="note">אין שעון ואין ניקוד – אלו רק רעיונות למה אפשר לעשות. כל אתגר שמשלימים מוסיף מדבקה לאלבום.</p>
-        {(['build', 'play'] as const).map((group) => (
+        {(['build', 'play', 'help'] as const).map((group) => (
           <section key={group}>
-            <h4>{group === 'build' ? 'בונים ומעצבים' : 'מטיילים ומשחקים'}</h4>
+            <h4>{group === 'build' ? 'בונים ומעצבים' : group === 'play' ? 'מטיילים ומשחקים' : 'עוזרים לשכנים'}</h4>
             <div className="sticker-grid">
               {CHALLENGES.filter((c) => c.group === group).map((c) => {
                 const got = done.includes(c.id);

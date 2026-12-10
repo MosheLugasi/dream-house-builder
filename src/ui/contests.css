@@ -1,0 +1,87 @@
+/* Neighbourhood competitions (team G): HUD info card, on-screen game buttons, menu section. */
+
+.mg-section-title {
+  margin: 18px 0 0;
+  font-size: 17px;
+}
+
+.mg-info-card {
+  position: absolute;
+  top: 168px;
+  inset-inline-start: 12px;
+  max-width: min(290px, 42vw);
+  padding: 9px 13px;
+  border-radius: 14px;
+  background: rgba(255, 253, 247, 0.94);
+  color: #2a2630;
+  border-top: 4px solid var(--mg, #3b6fd6);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+  z-index: 30;
+}
+.mg-info-title {
+  font-weight: 800;
+  font-size: 15px;
+}
+.mg-info-line {
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.mg-choices {
+  position: absolute;
+  bottom: 118px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  width: max-content;
+  max-width: min(720px, 94vw);
+  pointer-events: auto;
+  z-index: 31;
+}
+.mg-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 2px solid transparent;
+  background: rgba(20, 22, 28, 0.8);
+  color: #fff;
+  font: 700 14px/1.1 system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.mg-choice:hover {
+  background: rgba(40, 44, 56, 0.9);
+}
+.mg-choice.on {
+  border-color: #ffd23a;
+  background: rgba(60, 52, 20, 0.88);
+}
+.mg-choice kbd {
+  min-width: 20px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.2);
+  font: 700 12px/1.4 ui-monospace, monospace;
+  text-align: center;
+}
+
+@media (max-width: 700px) {
+  .mg-info-card {
+    top: auto;
+    bottom: 170px;
+    max-width: 60vw;
+  }
+  .mg-choice {
+    min-height: 36px;
+    padding: 5px 9px;
+    font-size: 13px;
+  }
+}

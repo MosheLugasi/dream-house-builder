@@ -8,9 +8,14 @@ import { GAME as parkour } from './parkour';
 import { GAME as race } from './race';
 import { GAME as skatepark } from './skatepark';
 import { GAME as treasure } from './treasure';
+import { GAME as decor } from './decor';
+import { GAME as cooking } from './cooking';
+import { GAME as parking } from './parking';
+import { GAME as rally } from './rally';
+import { GAME as hideseek } from './hideseek';
 import type { MiniGameId } from './meta';
 import type { MiniGameDef } from './types';
 
-export const MINI_GAMES: MiniGameDef[] = [race, delivery, skatepark, parkour, amusement, football, fishing, dance, treasure, farm];
+export const MINI_GAMES: MiniGameDef[] = [race, delivery, skatepark, parkour, amusement, football, fishing, dance, treasure, farm, decor, cooking, parking, rally, hideseek];
 
 export const miniGame = (id: MiniGameId): MiniGameDef => MINI_GAMES.find((g) => g.id === id)!;

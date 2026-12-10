@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { DEFAULT_LOOK, type CharacterLook } from '../render3d/characterTypes';
 import type { Project } from '../model/types';
+import { cleanSaves, mergeMissions } from './missions/machine';
+import type { MissionSaves } from './missions/types';
 
 /**
  * Play progress that is about the PLAYER rather than about a project: the avatar's look, things
@@ -36,7 +38,15 @@ export type GameEvent =
   | 'night-walk'
   | 'avatar-changed'
   | 'minigame-played'
-  | 'minigame-gold';
+  | 'minigame-gold'
+  // neighbourhood missions and competitions
+  | 'mission-done'
+  | 'help-heart'
+  | 'dish-served'
+  | 'car-parked'
+  | 'kid-found'
+  | 'rally-finished'
+  | 'room-designed';
 
 export interface Challenge {
   id: string;
@@ -44,7 +54,7 @@ export interface Challenge {
   icon: string;
   title: string;
   hint: string;
-  group: 'build' | 'play';
+  group: 'build' | 'play' | 'help';
   /** which counter it follows and how much is needed */
   event: GameEvent;
   goal: number;
@@ -77,6 +87,16 @@ export const CHALLENGES: Challenge[] = [
   { id: 'gamer', icon: '🎮', title: 'שחקנית השכונה', hint: 'שחקו 5 סיבובים במשחקי השכונה', group: 'play', event: 'minigame-played', goal: 5 },
   { id: 'gold-medal', icon: '🥇', title: 'מדליית זהב', hint: 'זכו במדליית זהב באחד ממשחקי השכונה', group: 'play', event: 'minigame-gold', goal: 1 },
   { id: 'photographer', icon: '📸', title: 'צלמת', hint: 'צלמו תמונה של מה שבניתם', group: 'play', event: 'photo-taken', goal: 1 },
+  { id: 'designer', icon: '🛋️', title: 'מעצבת על', hint: 'עצבו חדר בתחרות העיצוב', group: 'play', event: 'room-designed', goal: 1 },
+  { id: 'chef', icon: '👩‍🍳', title: 'שפית', hint: 'הגישו 5 מנות במטבח השף', group: 'play', event: 'dish-served', goal: 5 },
+  { id: 'parker', icon: '🅿️', title: 'חונה מקצועית', hint: 'חנו 5 פעמים באלופת החנייה', group: 'play', event: 'car-parked', goal: 5 },
+  { id: 'rally', icon: '🚩', title: 'נהגת ראלי', hint: 'סיימו את הראלי בעיר', group: 'play', event: 'rally-finished', goal: 1 },
+  { id: 'seeker', icon: '🙈', title: 'בלשית', hint: 'מצאו 10 ילדים במחבואים', group: 'play', event: 'kid-found', goal: 10 },
+  { id: 'helper-1', icon: '🤝', title: 'שכנה טובה', hint: 'השלימו משימה אחת לשכנים', group: 'help', event: 'mission-done', goal: 1 },
+  { id: 'helper-4', icon: '💛', title: 'עוזרת השכונה', hint: 'השלימו 4 משימות', group: 'help', event: 'mission-done', goal: 4 },
+  { id: 'helper-8', icon: '🦸', title: 'גיבורת השכונה', hint: 'השלימו 8 משימות', group: 'help', event: 'mission-done', goal: 8 },
+  { id: 'party', icon: '🎉', title: 'מסיבת השכונה', hint: 'השלימו את כל 13 המשימות', group: 'help', event: 'mission-done', goal: 13 },
+  { id: 'hearts-20', icon: '❤️', title: 'לב זהב', hint: 'אספו 20 לבבות עזרה', group: 'help', event: 'help-heart', goal: 20 },
 ];
 
 interface Saved {
@@ -84,12 +104,14 @@ interface Saved {
   counters: Partial<Record<GameEvent, number>>;
   done: string[];
   stars: Record<string, string[]>;
+  /** neighbourhood missions (see game/missions) */
+  missions?: MissionSaves;
 }
 
 const KEY = 'dhb.player';
 
 function load(): Saved {
-  const base: Saved = { look: DEFAULT_LOOK, counters: {}, done: [], stars: {} };
+  const base: Saved = { look: DEFAULT_LOOK, counters: {}, done: [], stars: {}, missions: {} };
   try {
     if (typeof localStorage === 'undefined') return base;
     const raw = localStorage.getItem(KEY);
@@ -100,6 +122,7 @@ function load(): Saved {
       counters: data.counters ?? {},
       done: Array.isArray(data.done) ? data.done : [],
       stars: data.stars ?? {},
+      missions: cleanSaves(data.missions),
     };
   } catch {
     return base;
@@ -115,20 +138,23 @@ interface ProgressState extends Saved {
   report(event: GameEvent, amount?: number): void;
   collectStar(projectId: string, starId: string): void;
   resetStars(projectId: string): void;
+  /** replace the missions' progress (game/missions/machine.ts makes the new value) */
+  setMissions(missions: MissionSaves): void;
   dismissToast(): void;
   setFlash(text: string): void;
 }
 
 /**
  * Two tabs may play at the same time: never write over what the other one achieved. Counters keep
- * the larger value, finished challenges and collected stars are united; the look is the latest one.
+ * the larger value, finished challenges and collected stars are united; the look is the latest one;
+ * each mission keeps the furthest progress (`mergeMissions`).
  */
 export function mergeSaved(mine: Saved, theirs: Saved, look: CharacterLook = mine.look): Saved {
   const counters: Saved['counters'] = { ...theirs.counters };
   for (const [k, v] of Object.entries(mine.counters) as Array<[GameEvent, number]>) counters[k] = Math.max(v ?? 0, counters[k] ?? 0);
   const stars: Saved['stars'] = { ...theirs.stars };
   for (const [k, v] of Object.entries(mine.stars)) stars[k] = [...new Set([...(stars[k] ?? []), ...v])];
-  return { look, counters, done: [...new Set([...theirs.done, ...mine.done])], stars };
+  return { look, counters, done: [...new Set([...theirs.done, ...mine.done])], stars, missions: mergeMissions(mine.missions, theirs.missions) };
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -177,6 +203,10 @@ export const useProgress = create<ProgressState>((set, get) => ({
     const s = get();
     set({ stars: { ...s.stars, [projectId]: [] } });
     resets.add(projectId);
+    persist(get());
+  },
+  setMissions: (missions) => {
+    set({ missions });
     persist(get());
   },
   dismissToast: () => set({ toast: null }),

@@ -51,7 +51,11 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
 - Quality: "auto" (default) steps down via `render3d/render/AdaptiveQuality.ts`; the idle editor draws every other frame.
 - Neighborhood mini-games: `src/game/minigames/` (contract `types.ts`, one folder per game, venues installed into plots by
   `plots.ts#installVenue`, runtime `render3d/MiniGames.ts`). Game modules are imported by `sampleProject()`: never import
-  `store/store.ts` from them at module level (circular import) – use the `MiniGameContext`.
+  `store/store.ts` from them at module level (circular import) – use the `MiniGameContext`. Vehicle games list their
+  vehicles by catalog id in `MiniGameDef.vehicles`; shared helpers (round-owned objects, vehicle choice) are in `gkit.ts`.
+- Neighbour missions: `src/game/missions/` (story in `list.ts`, pure rules in `machine.ts`, places resolved at runtime by
+  kind with fallbacks in `places.ts`), runtime `render3d/Missions.ts`, journal `ui/MissionsHud.tsx`. Progress is the
+  `missions` field of player progress (merged per mission across tabs), never the project.
 - Physics (walk mode only): Rapier in `src/physics/`, loaded lazily when walk mode starts. Mass/behaviour per catalog item is
   inferred in `src/physics/profile.ts` (optional `physics` field overrides). Moved / toppled props are play state: never written
   to `Project`, reset when walk mode ends.

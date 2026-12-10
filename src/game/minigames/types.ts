@@ -19,6 +19,11 @@ export interface MiniGameDef {
    * `unit` decides how scores are shown: points, or seconds as m:ss.t.
    */
   medals: { bronze: number; silver: number; gold: number; lowerIsBetter?: boolean; unit: 'points' | 'seconds' };
+  /**
+   * Vehicle games: catalog ids of the vehicles the round can be played with (keys 1, 2, 3… before the
+   * start; the first is the default). New vehicles can be added here without touching the game.
+   */
+  vehicles?: string[];
   /** the game's own place in the neighborhood (absent = it uses what already exists, e.g. the roads) */
   venue?: {
     /** the plot reserved for it (see plots.ts) */
@@ -72,6 +77,13 @@ export interface MiniGameHud {
   bar?: { value: number; label?: string; color?: string; danger?: number } | null;
   /** navigation target: an arrow floats above the player and the HUD shows the distance */
   target?: { x: number; y: number; z?: number; label?: string } | null;
+  /**
+   * Big on-screen buttons (mouse / touch): pressing one sends `code` to the game's `key()` as a key
+   * press, exactly like the keyboard key it names (`key` = the label of that key). `on` highlights it.
+   */
+  choices?: Array<{ code: string; label: string; icon?: string; key?: string; on?: boolean }> | null;
+  /** an information card at the top of the screen (a recipe, the room's theme…) */
+  card?: { icon?: string; title: string; lines?: string[]; color?: string } | null;
 }
 
 export interface MiniGameUi {
