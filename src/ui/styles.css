@@ -25,6 +25,12 @@ body,
   overflow: hidden;
   background: var(--bg);
 }
+/* overlays that animate past the window edge (the big 3‑2‑1‑צא!, banners) must never make the page
+   scrollable: positioned against #root and clipped there (clip, unlike hidden, cannot be scrolled at all) */
+#root {
+  position: relative;
+  overflow: clip;
+}
 button {
   font: inherit;
   color: inherit;
