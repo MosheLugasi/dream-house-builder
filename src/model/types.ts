@@ -70,6 +70,43 @@ export interface Level {
   openings: Opening[];
   furniture: FurnitureItem[];
   roomStyles: RoomStyle[];
+  /** balconies hanging on this level's exterior walls (optional, added within v2) */
+  balconies?: Balcony[];
+}
+
+/** Railing of a balcony (see model/balcony.ts for the looks). */
+export type RailingKind = 'glass' | 'bars' | 'rods' | 'ornate' | 'wood' | 'parapet';
+/** What covers a balcony: nothing, a flat canopy on posts, or a timber pergola. */
+export type BalconyCover = 'none' | 'roof' | 'pergola';
+
+/**
+ * A balcony of a level: a platform outside an exterior wall, at the level's floor height.
+ * Like an opening it hangs on a wall (`wallId` + `offset` along it), so it follows the wall when the
+ * wall moves. Its look comes from `style` (BALCONY_STYLES); the optional fields override the style.
+ */
+export interface Balcony {
+  id: string;
+  wallId: string;
+  /** style id, see BALCONY_STYLES in model/balcony.ts */
+  style: string;
+  /** distance of the balcony's center from wall.a along the wall */
+  offset: number;
+  /** length along the wall */
+  width: number;
+  /** how far it reaches out from the wall's outer face */
+  depth: number;
+  /** the outdoor side of the wall (+1 = left of a→b); only used when the rooms do not tell */
+  side?: 1 | -1;
+  railing?: RailingKind;
+  railingHeight?: number;
+  /** CSS colour of the railing (metal / wood) */
+  color?: string;
+  /** floor finish id */
+  floor?: string;
+  cover?: BalconyCover;
+  planters?: boolean;
+  /** corner balcony: continues around the building corner at the wall's a / b end for `length` meters */
+  wrap?: { end: 'a' | 'b'; length: number };
 }
 
 export type RoofType = 'flat' | 'gable' | 'hip' | 'shed' | 'none';
