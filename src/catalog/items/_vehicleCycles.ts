@@ -15,7 +15,7 @@ type Colors = Record<string, string>;
  * wheel turn around the real steering axis. `inv` converts vehicle-space coordinates into the
  * steer node's local frame.
  */
-function steerPivot(headBottom: [number, number], headTop: [number, number]): { tilt: THREE.Group; steer: THREE.Group; inv: THREE.Matrix4 } {
+export function steerPivot(headBottom: [number, number], headTop: [number, number]): { tilt: THREE.Group; steer: THREE.Group; inv: THREE.Matrix4 } {
   // points are [z, y]
   const tilt = new THREE.Group();
   tilt.name = 'steer-axis';

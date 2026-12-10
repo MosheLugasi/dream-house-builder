@@ -410,7 +410,7 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
     const turnRate = dt > 0 ? wrapAngle(ai.heading - prevHeading) / dt : 0;
     const spec = ai.v.def.vehicle!;
     ai.steer = Math.max(-spec.maxSteer, Math.min(spec.maxSteer, Math.atan((-turnRate * spec.wheelbase) / Math.max(1, ai.speed))));
-    const twoWheels = spec.kind !== 'car';
+    const twoWheels = spec.kind === 'bicycle' || spec.kind === 'scooter' || spec.kind === 'motorcycle';
     const roll = twoWheels ? Math.max(-0.4, Math.min(0.4, ai.steer * ai.speed * 0.085)) : Math.max(-0.045, Math.min(0.045, -ai.steer * ai.speed * 0.006));
     h.rotation.z += (roll - h.rotation.z) * Math.min(1, dt * 6);
     ai.box.x = p.x;
@@ -699,7 +699,7 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
         const v = ctx.walk.currentVehicle;
         if (v && !v.id.startsWith('mg-race')) {
           const k = v.def.vehicle?.kind;
-          const c = CHOICES.find((x) => x.kind === (k === 'bus' || k === 'other' ? 'car' : k));
+          const c = CHOICES.find((x) => x.kind === (k === 'bus' || k === 'other' || k === 'truck' || k === 'quad' || k === 'motorcycle' ? 'car' : k));
           if (c) choose(c);
         }
         return;

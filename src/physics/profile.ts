@@ -57,7 +57,7 @@ export const CATEGORY_DENSITY: Record<FurnitureCategory, number> = {
 };
 
 /** vehicles: mass by kind (a rider included for the light ones) */
-export const VEHICLE_MASS: Record<string, number> = { car: 1200, bus: 4500, bicycle: 15, scooter: 8, other: 2500 };
+export const VEHICLE_MASS: Record<string, number> = { car: 1200, bus: 4500, bicycle: 15, scooter: 8, other: 2500, motorcycle: 220, quad: 330, truck: 9000 };
 
 /** heavier than this (kg) and things are part of the scenery */
 export const STATIC_MASS = 160;
@@ -211,7 +211,7 @@ export function physicsProfile(def: FurnitureDef, size: ItemSize, opts: ProfileO
 
   if (def.vehicle) {
     const k = def.vehicle.kind;
-    const planar = k === 'car' || k === 'bus' || k === 'other';
+    const planar = k === 'car' || k === 'bus' || k === 'other' || k === 'quad' || k === 'truck';
     const mass = spec.mass ?? inferMass(def, size);
     // the body floats a little above the ground (wheels): kerbs and low debris pass under it
     const clear = planar ? Math.min(0.17, size.h * 0.12) : 0.05;

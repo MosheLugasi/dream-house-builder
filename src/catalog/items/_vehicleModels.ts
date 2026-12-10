@@ -14,7 +14,7 @@
  * glow at night and brighten when the car brakes (both derived per frame, nothing to drive from outside).
  */
 import * as THREE from 'three';
-import type { WheelPart } from '../types';
+import type { BeaconRuntime, WheelPart } from '../types';
 import { Kit, M } from '../kit';
 import { hasDom, loadGLB, whenIdle } from '../../assets/loader';
 import { VM, carSeat, mountWheel, plate, roadWheel, staticPart, steeringWheel, type WheelSpec } from './_vehicleParts';
@@ -157,6 +157,20 @@ interface LampState extends Lamps {
   moved: number;
   brake: number;
   frame: number;
+  beacons?: Beacons;
+}
+
+/** Emergency lamps (two alternating colours) switched through `userData.beacons`. */
+interface Beacons {
+  a: THREE.MeshPhysicalMaterial;
+  b: THREE.MeshPhysicalMaterial;
+  rt: BeaconRuntime;
+}
+
+/** double flash, left / right alternating */
+function flash(now: number, side: 0 | 1): boolean {
+  const t = (now * 1.6 + side * 0.5) % 1;
+  return t < 0.12 || (t > 0.2 && t < 0.32);
 }
 
 /** Per-frame lamp update, hooked on the body's paint mesh (runs once per rendered frame per car). */
@@ -181,7 +195,60 @@ function lampHook(state: LampState): THREE.Object3D['onBeforeRender'] {
     const night = now - state.moved < 90 ? sceneNight(scene) : 0;
     state.head.emissiveIntensity = 0.04 + night * 2.6;
     state.tail.emissiveIntensity = Math.max(0.08 + night * 1.1, now - state.brake < 0.25 ? 2.4 : 0);
+    const bc = state.beacons;
+    if (bc) {
+      bc.a.emissiveIntensity = bc.rt.on && flash(now, 0) ? 5 : 0.05;
+      bc.b.emissiveIntensity = bc.rt.on && flash(now, 1) ? 5 : 0.05;
+    }
   };
+}
+
+/** Per-vehicle lamp materials of a procedural vehicle (see `driveLamps`). */
+export interface VehicleLamps extends Lamps {
+  /** emergency lamps (absent without `beacon` colours) */
+  beaconA?: THREE.MeshPhysicalMaterial;
+  beaconB?: THREE.MeshPhysicalMaterial;
+}
+
+function beaconMat(color: string): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(color).multiplyScalar(0.55),
+    emissive: color,
+    emissiveIntensity: 0.05,
+    roughness: 0.15,
+    metalness: 0,
+    clearcoat: 1,
+    clearcoatRoughness: 0.05,
+  });
+}
+
+/**
+ * Lamp materials for one procedural vehicle: head / tail lamps that work like the photographic cars'
+ * (on after dusk while the vehicle is used, brake light) and, with `beacon` colours, emergency lamps.
+ * Use them on meshes made per instance (not in a `staticPart`), then call `driveLamps`.
+ */
+export function vehicleLamps(beacon?: [string, string]): VehicleLamps {
+  const l: VehicleLamps = { head: VM.headUnit().clone(), tail: VM.tailUnit().clone() };
+  if (beacon) {
+    l.beaconA = beaconMat(beacon[0]);
+    l.beaconB = beaconMat(beacon[1]);
+  }
+  return l;
+}
+
+/**
+ * Animate `lamps` from the wheel `spin` (speed / braking) and the scene's night, in an onBeforeRender
+ * hook on `target` (a mesh that is drawn whenever the vehicle is). With beacon lamps the root gets
+ * `userData.beacons: BeaconRuntime` for the game to switch.
+ */
+export function driveLamps(root: THREE.Object3D, target: THREE.Object3D, lamps: VehicleLamps, spin: THREE.Object3D, radius: number): void {
+  const state: LampState = { head: lamps.head, tail: lamps.tail, spin, radius, angle: spin.rotation.x, time: 0, speed: 0, moved: -99, brake: -99, frame: -1 };
+  if (lamps.beaconA && lamps.beaconB) {
+    const rt: BeaconRuntime = { on: false };
+    state.beacons = { a: lamps.beaconA, b: lamps.beaconB, rt };
+    root.userData.beacons = rt;
+  }
+  target.onBeforeRender = lampHook(state);
 }
 
 /* ------------------------------------------------------------------ assembly */
