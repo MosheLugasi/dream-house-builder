@@ -66,7 +66,8 @@ describe('Character with the realistic bodies (no worker: built on this thread)'
     expect(head.y).toBeGreaterThan(1.3);
     expect(head.y).toBeLessThan(1.8);
     // a new look: the old body stays until the new one is on screen, then it is released
-    c.setLook({ ...DEFAULT_LOOK, body: 'man', topStyle: 'hoodie' });
+    const man: CharacterLook = { ...DEFAULT_LOOK, body: 'man', topStyle: 'hoodie' };
+    c.setLook(man);
     for (let i = 0; i < 4; i++) c.update(1 / 60, 0);
     expect(c.realistic).toBe(true);
     expect(c.stats.height).toBeCloseTo(1.78, 1);

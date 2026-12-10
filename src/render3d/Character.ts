@@ -14,6 +14,7 @@ import {
   type VehicleRig,
   type Prop,
 } from './characterTypes';
+import { useQualityInfo } from '../store/quality';
 import { Animator } from './character/animator';
 import { type BodyBuild, acquireBuild, releaseBuild } from './character/assemble';
 import { B, BONE_COUNT, SLOTS } from './character/builder';
@@ -425,6 +426,8 @@ export class Character {
     if (cam.isPerspectiveCamera) d *= cam.fov / 50 / (cam.zoom || 1);
     d /= this.scale;
     if (!humanTextures.skin) d *= 1.5;
+    // the low preset (weak devices) takes the lighter levels sooner
+    if (useQualityInfo.getState().preset === 'low') d *= 1.7;
     // a little hysteresis keeps the level from flickering at the boundary
     const cur = this.lod;
     const near = LOD_NEAR * (cur === 0 ? 1.1 : 0.95);
