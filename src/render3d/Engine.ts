@@ -103,6 +103,8 @@ export class Engine {
   private summoner = new VehicleSummoner();
   /** a vehicle picked outside walk mode: summoned once the walk world is ready */
   private vehicleStart: VehicleRequest | null = null;
+  /** the vehicle the player picked in the picker (a mini-game starting removes it; ones a game summons stay) */
+  private pickedVehicle: WalkVehicle | null = null;
   private unsubVehicles: () => void = () => {};
   /** walk-mode rigid-body physics (Rapier, loaded when walk mode starts; see src/physics) */
   private physics: PhysicsWorld | null = null;
@@ -235,9 +237,16 @@ export class Engine {
     this.walk.onVehicleParked = (id, x, y, rotation) => updateProp(id, { x, y, rotation }, true);
     // B / "🚗 כלי רכב": the vehicle picker; a choice comes back as a request
     this.walk.onVehicleMenu = () => useVehicles.getState().setOpen(!useVehicles.getState().open);
-    this.unsubVehicles = useVehicles.subscribe((st, prev) => {
+    const unsubRequests = useVehicles.subscribe((st, prev) => {
       if (st.request && st.request !== prev.request) this.onVehicleRequest(st.request);
     });
+    const unsubGames = useMiniGame.subscribe((st, prev) => {
+      if (st.active && !prev.active && this.pickedVehicle && this.summoner.vehicle === this.pickedVehicle) this.dismissVehicle();
+    });
+    this.unsubVehicles = () => {
+      unsubRequests();
+      unsubGames();
+    };
     this.traffic.onSay = (text) => useWalk.getState().toast(text);
     this.adoptLegacyLook();
     this.walk.character.setLook(useProgress.getState().look);
@@ -634,7 +643,7 @@ export class Engine {
         useWalk.getState().toast('קודם מסיימים את המשחק 🙂');
         return;
       }
-      this.summonVehicle(req.catalogId, { at: req.at ?? undefined, heading: req.heading ?? undefined });
+      this.pickedVehicle = this.summonVehicle(req.catalogId, { at: req.at ?? undefined, heading: req.heading ?? undefined });
       return;
     }
     // outside walk mode: walk mode starts at the clicked place (or the usual place), already driving
@@ -1025,7 +1034,7 @@ export class Engine {
       const vs = this.vehicleStart;
       if (vs) {
         this.vehicleStart = null;
-        this.summonVehicle(vs.catalogId, { at: vs.at ?? undefined, heading: vs.heading ?? undefined });
+        this.pickedVehicle = this.summonVehicle(vs.catalogId, { at: vs.at ?? undefined, heading: vs.heading ?? undefined });
       }
     }
     this.syncSelection();

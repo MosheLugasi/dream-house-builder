@@ -29,6 +29,10 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
   coordinates). Convert with `toSite` / `toLocal` from `model/types.ts`.
 - Stairs and vehicles are catalog items (`stair` / `vehicle` on `FurnitureDef`, both `noBake`). Kit `box()` takes the height of
   the box's BOTTOM, not its center.
+- Vehicles in walk mode: every catalog vehicle is in the picker (B / "🚗 כלי רכב", `src/game/vehicleMenu.ts`); summoned and
+  borrowed (traffic) vehicles are play state (`WalkVehicle.transient`), never written to `Project`. Mini-games use
+  `engine.summonVehicle(catalogId, { at?, heading?, mount? })` / `dismissVehicle()`; spawn / exit spots come from
+  `render3d/vehicleSpots.ts` (never in walls, boxes, water). Q = siren / tune (`VehicleSpec.special`), H = horn.
 - Placed items can be resized and mirrored (`item.size`, `item.mirror`); always read sizes through `itemSize(def, item)` and
   item-local points through `src/catalog/placed.ts` (never `def.size` / `def.seats` / `def.light` directly for a placed item).
   `parametric` items rebuild at the size and publish `userData.anchors`; the rest are stretched (docs/catalog-authoring.md).
