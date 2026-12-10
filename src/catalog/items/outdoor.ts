@@ -503,7 +503,7 @@ const bush: FurnitureDef = {
 
 const HEDGE = { w: 1.6, d: 0.6, h: 1.1 };
 /** generated clipped hedge: twig cards over a dark core (see `GEN`) */
-const HEDGE_MODEL: PlantSpec = { file: 'hedge', leaves: '#4c7a40', tints: { core: ['leaves', '#4c7a40'] }, wind: 0.2, lodDistance: 22, cardShadows: false };
+const HEDGE_MODEL: PlantSpec = { file: 'hedge', leaves: '#4c7a40', tints: { core: ['leaves', '#4c7a40'] }, wind: 0.2, lodDistance: 10, cardShadows: false };
 
 function hedgeFallback(c: Colors): THREE.Object3D {
   const k = new Kit();
