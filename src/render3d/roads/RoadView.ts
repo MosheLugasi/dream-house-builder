@@ -516,7 +516,7 @@ export class RoadView {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(glow, 3));
       const mat = new THREE.PointsMaterial({
-        size: 1.6,
+        size: 2.4,
         map: tex,
         color: new THREE.Color(LAMP_COLOR).multiplyScalar(2.4),
         transparent: true,
