@@ -68,6 +68,7 @@ import { DAY_MOMENTS, momentOf, type TimeOfDay } from './dayMoments';
 import { DriveSystem, isRepairSpot } from './drive/DriveSystem';
 import { groundKindAt } from './drive/ground';
 import { useDriveSettings } from '../store/driveSettings';
+import { gameTicks } from './gameTicks';
 export { DAY_MOMENTS, momentOf, type TimeOfDay };
 
 const EMOTES: Record<string, { activity: Activity; seconds: number; text: string }> = {
@@ -481,6 +482,7 @@ export class Engine {
   private frame(): void {
     this.clock.update();
     const dt = this.clock.getDelta();
+    const ticks = this.mode === 'walk' ? gameTicks(dt) : { n: 1, h: dt };
     if (this.mode === 'walk') {
       this.nearTimer -= dt;
       if (this.nearTimer <= 0) {
@@ -503,12 +505,15 @@ export class Engine {
       const walk = this.walk;
       walk.night = this.atmosphere.night;
       walk.driveAssist = useDriveSettings.getState().assist;
-      walk.update(dt);
-      this.games.update(dt);
-      this.stars.update(dt, walk);
-      this.summoner.update();
-      this.traffic.update(dt, walk, () => audio.play('horn', { volume: 0.45 }), this.summoner.vehicle?.holder.position);
-      this.drive.update(dt, { night: this.atmosphere.night, listener: this.camera.position });
+      // a long frame (a slow machine) runs as several game ticks: game time keeps pace with real time
+      for (let i = 0; i < ticks.n; i++) {
+        walk.update(ticks.h);
+        this.games.update(ticks.h);
+        this.stars.update(ticks.h, walk);
+        this.summoner.update();
+        this.traffic.update(ticks.h, walk, () => audio.play('horn', { volume: 0.45 }), this.summoner.vehicle?.holder.position);
+        this.drive.update(ticks.h, { night: this.atmosphere.night, listener: this.camera.position });
+      }
       if (this.drive.added) {
         // (dents' scuff overlays, a fallen bumper: their shaders are prepared before they are drawn)
         this.drive.added = false;
@@ -528,7 +533,7 @@ export class Engine {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
-    this.interactions.update(dt, this.mode === 'walk' ? this.walk.character.root.position : null);
+    for (let i = 0; i < ticks.n; i++) this.interactions.update(ticks.h, this.mode === 'walk' ? this.walk.character.root.position : null);
     this.updateSun();
     const walking = this.mode === 'walk';
     const lampLight = walking ? this.lights.brightnessAt(this.walk.character.root.position, this.atmosphere.night) : 0;
