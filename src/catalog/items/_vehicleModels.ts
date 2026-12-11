@@ -20,7 +20,8 @@
 import * as THREE from 'three';
 import type { BeaconRuntime, VehicleLightState, VehicleLights, VehiclePart, WheelPart } from '../types';
 import { Kit, M } from '../kit';
-import { applySoon, hasDom, loadGLB, placeOf, whenIdle } from '../../assets/loader';
+import { applySoon, hasDom, loadGLB, placeOf, preloadAhead } from '../../assets/loader';
+import { PRIORITY } from '../../assets/downloads';
 import { VM, carSeat, mountWheel, paintUV, plate, roadWheel, staticPart, steeringWheel, type WheelSpec } from './_vehicleParts';
 
 type Colors = Record<string, string>;
@@ -110,12 +111,22 @@ function partsOf(scene: THREE.Object3D): ModelParts {
   return { body: collect('body'), wheel: collect('wheel'), wheelRear: collect('wheelRear') };
 }
 
-/** Load (once) both levels of detail of a vehicle model. */
-export function loadCarModel(file: string): Promise<Loaded> {
+const needed = new Set<string>();
+
+/**
+ * Load (once) both levels of detail of a vehicle model. `ahead`: fetched ahead of need (see
+ * `preloadAhead`); a later call without it moves the downloads forward.
+ */
+export function loadCarModel(file: string, ahead = false): Promise<Loaded> {
   let p = loading.get(file);
+  if (!ahead && !needed.has(file)) {
+    needed.add(file);
+    if (p) for (const f of [file, `${file}-lo`]) void loadGLB(`vehicles/${f}.glb`).catch(() => undefined);
+  }
   if (!p) {
-    p = loadGLB(`vehicles/${file}.glb`).then(async (hi) => {
-      const lo = await loadGLB(`vehicles/${file}-lo.glb`).catch(() => null);
+    const prio = ahead ? PRIORITY.ahead : undefined;
+    p = loadGLB(`vehicles/${file}.glb`, prio).then(async (hi) => {
+      const lo = await loadGLB(`vehicles/${file}-lo.glb`, needed.has(file) ? undefined : prio).catch(() => null);
       const res: Loaded = { hi: partsOf(hi.scene), lo: lo ? partsOf(lo.scene) : null };
       if (!res.hi.body.length || !res.hi.wheel.length) throw new Error(`vehicle model ${file}: no body / wheel`);
       loaded.set(file, res);
@@ -127,9 +138,12 @@ export function loadCarModel(file: string): Promise<Loaded> {
   return p;
 }
 
-/** Start downloading the vehicle models in the background once the page is idle (catalog thumbnails then show them). */
+/**
+ * Download the vehicle models ahead of need once the page is idle (catalog thumbnails then show them):
+ * after everything else, and on a slow connection only when a vehicle needs its model.
+ */
 export function preloadCarModels(files: string[]): void {
-  whenIdle(() => files.forEach((f) => void loadCarModel(f).catch(() => undefined)));
+  preloadAhead(() => files.forEach((f) => void loadCarModel(f, true).catch(() => undefined)));
 }
 
 /* ------------------------------------------------------------------ lamps */

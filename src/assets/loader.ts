@@ -19,7 +19,7 @@ import * as THREE from 'three';
 import type { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DeviceTier } from '../render3d/render/deviceTier';
 import { estimateThroughput, pickAssetTier, readDownloads, readNetInfo, tieredPath as tierPath, ASSET_TIERS, type AssetTier, type Download } from './tiers';
-import { DOWNLOAD_LIMIT, DownloadQueue, defaultPriority, type Priority } from './downloads';
+import { DOWNLOAD_LIMIT, DownloadQueue, PRIORITY, defaultPriority, type Priority } from './downloads';
 import { ApplyQueue } from './apply';
 
 /** true in a browser page (false in the Node test runner and in workers). */
@@ -73,6 +73,8 @@ export function assetTier(): AssetTier {
 /** Change the asset tier (the engine, once it knows the device and the measured throughput). */
 export function setAssetTier(t: AssetTier): void {
   queue.limit = DOWNLOAD_LIMIT[t];
+  // (on a slow connection, downloads fetched ahead of need wait until something needs them)
+  queue.parkFrom = t === 'lite' ? PRIORITY.ahead : Infinity;
   if (t === tier) return;
   tier = t;
   for (const l of tierListeners) l(t);
@@ -95,6 +97,7 @@ export function tieredPath(path: string, t: AssetTier = tier): string {
 // ---- downloads -----------------------------------------------------------------------------------
 
 const queue = new DownloadQueue(DOWNLOAD_LIMIT[tier]);
+queue.parkFrom = tier === 'lite' ? PRIORITY.ahead : Infinity;
 /** the page's own asset downloads over the network (cache hits excluded) */
 const samples: Download[] = [];
 let sampleCount = 0;
@@ -323,12 +326,14 @@ function texturesOf(root: THREE.Object3D): THREE.Texture[] {
 
 const glbs = new Map<string, Promise<GLTF>>();
 /** Load (once) a GLB under `public/assets/`. Rejects in Node. */
-export function loadGLB(path: string): Promise<GLTF> {
+export function loadGLB(path: string, prio: Priority = defaultPriority(path)): Promise<GLTF> {
   const key = tieredPath(path);
   let p = glbs.get(key);
-  if (!p) {
+  // (asked for again by someone who needs it: a download queued ahead of need moves forward)
+  if (p) queue.prioritize((k) => k === key, prio);
+  else {
     p = hasDom
-      ? Promise.all([getLoader(), fetchAsset(key)]).then(async ([l, buf]) => {
+      ? Promise.all([getLoader(), fetchAsset(key, prio)]).then(async ([l, buf]) => {
           const gltf = await l.parseAsync(buf, '');
           // upload its textures within a frame's budget before anyone shows it
           await new Promise<void>((resolve) =>
@@ -432,6 +437,15 @@ export function loadedTexture(path: string, srgb = false): THREE.Texture | null 
 }
 
 /** Run `fn` when the browser is idle (or soon), never in Node. Used to preload assets after start-up. */
+/**
+ * Fetch something ahead of need (models the catalog will probably show): in idle time, at the lowest
+ * priority (`PRIORITY.ahead`: after everything someone waits for, and parked on a slow connection until
+ * something needs it). `fn` should load with that priority.
+ */
+export function preloadAhead(fn: () => void): void {
+  whenIdle(fn, 5000);
+}
+
 export function whenIdle(fn: () => void, timeout = 2500): void {
   if (!hasDom) return;
   const w = window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };

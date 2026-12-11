@@ -6,7 +6,8 @@
  * Geometry and textures are shared by every instance; the colour slots tint the leaf / bark textures.
  */
 import * as THREE from 'three';
-import { applySoon, hasDom, loadGLB, placeOf, whenIdle } from '../../assets/loader';
+import { applySoon, hasDom, loadGLB, placeOf, preloadAhead } from '../../assets/loader';
+import { PRIORITY } from '../../assets/downloads';
 import { addWind } from '../../render3d/effects';
 import { staticPart } from './_vehicleParts';
 
@@ -31,10 +32,12 @@ const pending = new Map<string, Promise<PlantModel>>();
 /** `file` is relative to `plants/` unless it names its folder (`furniture/sideboard`) */
 export const modelPath = (file: string): string => `${file.includes('/') ? file : `plants/${file}`}.glb`;
 
-function loadPlant(file: string): Promise<PlantModel> {
+/** `ahead`: fetched ahead of need (see `preloadAhead`); a later call without it moves the download forward */
+function loadPlant(file: string, ahead = false): Promise<PlantModel> {
   let p = pending.get(file);
+  if (p && !ahead) void loadGLB(modelPath(file)).catch(() => undefined);
   if (!p) {
-    p = loadGLB(modelPath(file)).then((g) => {
+    p = loadGLB(modelPath(file), ahead ? PRIORITY.ahead : undefined).then((g) => {
       g.scene.updateMatrixWorld(true);
       const level = (name: string): Level[] => {
         const out: Level[] = [];
@@ -73,7 +76,7 @@ export function usedPlantFiles(): string[] {
 
 export function preloadPlants(files: string[]): void {
   files.forEach((f) => used.add(f));
-  whenIdle(() => files.forEach((f) => void loadPlant(f).catch(() => undefined)));
+  preloadAhead(() => files.forEach((f) => void loadPlant(f, true).catch(() => undefined)));
 }
 
 /** A placed copy of the model inside the item: offset, turn and uniform scale relative to the fitted model. */

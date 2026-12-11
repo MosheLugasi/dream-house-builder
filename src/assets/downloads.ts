@@ -8,7 +8,9 @@
  *    priority (lower first: the player's own body, ground and walls, vehicles, plants, skies);
  *  - while code the player is waiting for is loading (the engine, walk-mode physics: `holdFor`), no new
  *    asset download starts;
- *  - a waiting download can be moved forward (`prioritize`, e.g. models seen near the player).
+ *  - a waiting download can be moved forward (`prioritize`, e.g. models seen near the player);
+ *  - downloads fetched ahead of need (`PRIORITY.ahead`: the catalog's vehicle and plant models) come after
+ *    everything else, and on a slow connection they wait (`parkFrom`) until someone actually needs them.
  */
 
 /** lower starts first */
@@ -26,6 +28,8 @@ export const PRIORITY = {
   sky: 4,
   hdri: 5,
   other: 3,
+  /** fetched ahead of need (preloads): after everything else, parked on slow connections */
+  ahead: 8,
 } as const;
 
 /** Default priority of a file under `assets/` by its folder. */
@@ -50,6 +54,8 @@ export class DownloadQueue {
   private seq = 0;
   /** downloads started so far (diagnostics, tests) */
   started = 0;
+  /** waiting downloads of this priority or lower do not start (until moved forward) */
+  parkFrom: Priority = Infinity;
 
   constructor(limit = 4) {
     this.limit = limit;
@@ -88,7 +94,14 @@ export class DownloadQueue {
 
   /** Move waiting downloads whose key matches forward (never backwards). */
   prioritize(match: (key: string) => boolean, prio: Priority): void {
-    for (const w of this.waiting) if (match(w.key) && prio < w.prio) w.prio = prio;
+    let moved = false;
+    for (const w of this.waiting) {
+      if (match(w.key) && prio < w.prio) {
+        w.prio = prio;
+        moved = true;
+      }
+    }
+    if (moved) this.next();
   }
 
   /** No new download starts until `p` settles (code the player is waiting for). */
@@ -114,6 +127,7 @@ export class DownloadQueue {
         const b = this.waiting[best];
         if (a.prio < b.prio || (a.prio === b.prio && a.seq < b.seq)) best = i;
       }
+      if (this.waiting[best].prio >= this.parkFrom) return;
       const [w] = this.waiting.splice(best, 1);
       w.start();
     }

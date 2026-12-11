@@ -78,6 +78,31 @@ describe('asset download queue', () => {
     expect(q.pending).toBe(0);
   });
 
+  it('parks downloads fetched ahead of need on a slow connection until someone needs them', async () => {
+    const q = new DownloadQueue(2);
+    q.parkFrom = PRIORITY.ahead;
+    const started: string[] = [];
+    const run = (key: string) => () => {
+      started.push(key);
+      return Promise.resolve(key);
+    };
+    const truck = q.add('vehicles/truck.glb', PRIORITY.ahead, run('truck'));
+    void q.add('vehicles/bus.glb', PRIORITY.ahead, run('bus'));
+    await q.add('textures/grass.webp', PRIORITY.textures, run('grass'));
+    await tick();
+    expect(started).toEqual(['grass']);
+    expect(q.pending).toBe(2);
+    // a truck is placed in the street: its model is needed now
+    q.prioritize((k) => k === 'vehicles/truck.glb', PRIORITY.vehicles);
+    await expect(truck).resolves.toBe('truck');
+    expect(started).toEqual(['grass', 'truck']);
+    // a fast connection again: the rest follows
+    q.parkFrom = Infinity;
+    q.next();
+    await tick();
+    expect(started).toEqual(['grass', 'truck', 'bus']);
+  });
+
   it('knows what each folder is worth', () => {
     expect(defaultPriority('people/skin.webp')).toBeLessThan(defaultPriority('vehicles/sedan.glb'));
     expect(defaultPriority('textures/grass/color.webp')).toBeLessThan(defaultPriority('plants/oak.glb'));

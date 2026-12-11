@@ -10,6 +10,7 @@ import { audio, audioReady } from './audio';
 import { sound } from './audio/sound';
 import { startPrebuilding } from './render3d/prebuild';
 import { pauseFinishUpgrades } from './materials/finishes';
+import { startPwa } from './pwa/register';
 import './ui/styles.css';
 
 // handy for debugging and automated checks
@@ -40,6 +41,8 @@ void audioReady.then((a) => {
 // (the finishes' full-resolution textures wait for the 3D view: see Engine)
 pauseFinishUpgrades(true);
 startPrebuilding(useStore);
+// installable, playable offline (production builds: see src/pwa/)
+startPwa();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

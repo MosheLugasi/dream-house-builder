@@ -30,9 +30,11 @@ describe('shader warm-up', () => {
     const programs: { id: number; program: object; isReady: () => boolean; getUniforms: () => void }[] = [];
     const ready = new Set<number>();
     const made = new Map<THREE.Material, number>();
+    const props = new Map<THREE.Material, { currentProgram?: unknown }>();
     const r = {
       extensions: { get: () => ({}) },
       info: { programs },
+      properties: { get: (m: THREE.Material) => props.get(m) ?? {} },
       compile: (proxy: THREE.Object3D) => {
         proxy.traverse((o) => {
           const m = (o as THREE.Mesh).material as THREE.Material;
@@ -40,6 +42,7 @@ describe('shader warm-up', () => {
           const id = programs.length + 1;
           made.set(m, id);
           programs.push({ id, program: {}, isReady: () => ready.has(id), getUniforms: () => undefined });
+          props.set(m, { currentProgram: programs[programs.length - 1] });
         });
       },
       getRenderTarget: () => null,
@@ -57,7 +60,7 @@ describe('shader warm-up', () => {
     scene.add(b);
     warm.scanSlice(scene);
     warm.pump(scene, cam, null, 50);
-    // a's program is ready, b's is not: a is shown, b keeps waiting
+    // a's program is ready, b's is not: a is shown, b keeps waiting (also when b's program is older)
     ready.add(made.get(a.material)!);
     warm.pump(scene, cam, null, 50);
     expect(a.layers.isEnabled(0)).toBe(true);
@@ -81,5 +84,44 @@ describe('shader warm-up', () => {
     warm.pump(scene, new THREE.PerspectiveCamera(), null, 50);
     expect(warm.busy).toBe(false);
     expect(scene.children.every((o) => o.layers.isEnabled(0))).toBe(true);
+  });
+
+  it('shows the objects of one group one by one as their own programs finish', () => {
+    const programs: { id: number; program: object; isReady: () => boolean; getUniforms: () => void }[] = [];
+    const ready = new Set<number>();
+    const props = new Map<THREE.Material, { currentProgram?: unknown }>();
+    const r = {
+      extensions: { get: () => ({}) },
+      info: { programs },
+      properties: { get: (m: THREE.Material) => props.get(m) ?? {} },
+      compile: (proxy: THREE.Object3D) => {
+        proxy.traverse((o) => {
+          const m = (o as THREE.Mesh).material as THREE.Material;
+          if (props.has(m)) return;
+          const id = programs.length + 1;
+          programs.push({ id, program: {}, isReady: () => ready.has(id), getUniforms: () => undefined });
+          props.set(m, { currentProgram: programs[programs.length - 1] });
+        });
+      },
+      getRenderTarget: () => null,
+      setRenderTarget: () => undefined,
+    } as unknown as THREE.WebGLRenderer;
+    const warm = new ShaderWarmup(r);
+    const scene = new THREE.Scene();
+    const cam = new THREE.PerspectiveCamera();
+    const a = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+    const b = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial());
+    scene.add(a, b);
+    warm.scanSlice(scene);
+    warm.pump(scene, cam, null, 50);
+    expect(a.layers.isEnabled(0) || b.layers.isEnabled(0)).toBe(false);
+    ready.add(2);
+    warm.pump(scene, cam, null, 50);
+    expect(b.layers.isEnabled(0)).toBe(true);
+    expect(a.layers.isEnabled(0)).toBe(false);
+    ready.add(1);
+    warm.pump(scene, cam, null, 50);
+    expect(a.layers.isEnabled(0)).toBe(true);
+    expect(warm.busy).toBe(false);
   });
 });

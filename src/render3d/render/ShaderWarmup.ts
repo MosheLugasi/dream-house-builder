@@ -11,15 +11,13 @@ interface Program {
 
 /**
  * Objects queued together: if they wait (hidden) for their shaders, each is shown again as soon as the
- * group's programs and its own textures are ready – not when all the warm-up work is done (assets keep
- * arriving for a minute on a slow connection, and new things would wait all that time).
+ * group has been compiled and its own program and textures are ready – not when all the warm-up work is
+ * done (assets keep arriving for a minute on a slow connection, and new things would wait all that time).
  */
 interface Group {
   objects: THREE.Object3D[];
   /** compile passes still to do (one per light state) */
   jobs: number;
-  /** the newest program created while compiling them (ready once no pending program is that old) */
-  maxProgram: number;
   wait: boolean;
 }
 
@@ -183,7 +181,7 @@ export class ShaderWarmup {
   }
 
   private addGroup(objects: THREE.Object3D[], wait: boolean): Group {
-    const g: Group = { objects, jobs: 1 + this.variants.length, maxProgram: -1, wait };
+    const g: Group = { objects, jobs: 1 + this.variants.length, wait };
     this.groups.push(g);
     this.jobs.push({ group: g, next: 0, variant: null });
     for (const v of this.variants) this.jobs.push({ group: g, next: 0, variant: v });
@@ -224,7 +222,6 @@ export class ShaderWarmup {
       if (!job.variant) this.collectTextures(this.list);
       this.list = [];
       for (const p of programs(r)) if (p.id > before) this.pending.push(p);
-      g.maxProgram = Math.max(g.maxProgram, maxId(r));
     }
     // 2. finish the programs the driver is done with (first use: link check and uniform locations)
     let finished = 0;
@@ -263,19 +260,16 @@ export class ShaderWarmup {
     // 4. show what is ready (everything, once nothing is left to do)
     if (!this.busy) this.release();
     else if (this.groups.length) {
-      let oldest = Infinity;
-      for (const p of this.pending) if (p.id < oldest) oldest = p.id;
+      const compiling = new Set<number>();
+      for (const p of this.pending) compiling.add(p.id);
       this.groups = this.groups.filter((g) => {
-        if (g.jobs > 0 || g.maxProgram >= oldest) return true;
+        if (g.jobs > 0) return true;
         if (!g.wait) return false;
-        if (!this.textures.size) {
-          this.show(g.objects);
-          return false;
-        }
-        // (one by one as their textures are uploaded: a group can hold hundreds of them, a slow device
-        // uploads a few per frame)
+        // one by one as their programs finish and their textures are uploaded (a group can hold
+        // hundreds of objects; without parallel compiling a program is finished per frame)
         g.objects = g.objects.filter((o) => {
-          if (!this.uploaded(o)) return true;
+          if (!this.waiting.has(o)) return false;
+          if (!this.compiled(o, compiling) || !this.uploaded(o)) return true;
           this.show([o]);
           return false;
         });
@@ -294,6 +288,17 @@ export class ShaderWarmup {
         }
       }
     }
+  }
+
+  /** The program its material was last prepared with is ready. */
+  private compiled(o: THREE.Object3D, compiling: Set<number>): boolean {
+    if (!compiling.size) return true;
+    const mats = (o as THREE.Mesh).material;
+    for (const m of Array.isArray(mats) ? mats : [mats]) {
+      const p = (this.renderer.properties.get(m) as { currentProgram?: Program }).currentProgram;
+      if (p && compiling.has(p.id)) return false;
+    }
+    return true;
   }
 
   /** None of the object's textures is still queued for upload. */

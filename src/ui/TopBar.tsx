@@ -5,6 +5,7 @@ import { CHALLENGES, useProgress } from '../game/progress';
 import { hasAvatarCreator } from './GameHud';
 import { MiniGamesButton } from './MiniGameHud';
 import { Icon } from './icons';
+import { OfflineControls } from './OfflinePanel';
 
 const MODES: { mode: Mode; label: string; icon: string }[] = [
   { mode: 'site', label: 'שכונה', icon: 'map' },
@@ -117,6 +118,7 @@ export function TopBar({
             }
           }}
         />
+        <OfflineControls />
         <button className="icon-btn" onClick={onHelp} title="עזרה">
           <Icon name="help" />
         </button>

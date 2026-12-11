@@ -1,0 +1,71 @@
+/* install / offline dialog and the new-version banner (OfflinePanel.tsx) */
+.offline-dialog h3 {
+  margin: 16px 0 4px;
+  font-size: 15px;
+}
+.offline-dialog p {
+  margin: 6px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.offline-net {
+  color: var(--muted);
+}
+.offline-done {
+  color: #2f7d32;
+  font-weight: 600;
+}
+.offline-error {
+  color: #b3261e;
+}
+.offline-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+  font-size: 13px;
+}
+.offline-progress .bar {
+  flex: 1;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.offline-progress .bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s;
+}
+.offline-progress .btn {
+  flex: none;
+}
+.update-banner {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
+  font-size: 14px;
+  font-weight: 600;
+  z-index: 45;
+}
+.update-banner .btn {
+  flex: none;
+}
+/* (the 📲 button makes the top bar a little wider: narrow windows get slimmer mode tabs and gaps) */
+@media (max-width: 1100px) {
+  .topbar .mode-tabs button {
+    padding-inline: 9px;
+  }
+  .app .topbar {
+    gap: 10px;
+  }
+}
