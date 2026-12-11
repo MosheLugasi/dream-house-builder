@@ -7,7 +7,8 @@ import { flightParams, newFlightState, stepFlight, type FlightControls, type Pla
 import { airfieldContent, airfields, hasAirfields, helipadContent, installAirfields, runwayStarts } from '../src/model/airfields';
 import { sampleProject } from '../src/model/neighborhood';
 import { emptyProject } from '../src/model/defaults';
-import { siteDecks, decorateDecks, onDeck } from '../src/render3d/flight/helipads';
+import { siteDecks, decorateDecks, onDeck, carveDeck } from '../src/render3d/flight/helipads';
+import type { WalkBox } from '../src/render3d/WalkController';
 import { flightRange } from '../src/render3d/flight/FlightSystem';
 import { horizonGeometry } from '../src/render3d/flight/Horizon';
 import { vehicleGroupOf } from '../src/game/vehicleMenu';
@@ -181,6 +182,27 @@ describe('airfields and roof helipads', () => {
     const d = decks[0];
     expect(onDeck(d, { x: d.x, y: d.y }, d.top)).toBe(true);
     expect(onDeck(d, { x: d.x, y: d.y }, 0)).toBe(false);
+  });
+
+  it('carves the building box under a roof deck: the walker and helicopters stand on the deck', () => {
+    // the hospital's box: 44 × 26 m, 23.6 m high (a plant room); the deck at one end of its 20 m roof
+    const d = { id: 'pad', x: 10, y: 2, rotation: 0, hw: 5, hd: 5, y0: 20, top: 20.6 };
+    for (const rot of [0, 0.4]) {
+      const boxes: WalkBox[] = [{ id: 'hosp', x: 0, y: 0, hw: 22, hd: 13, rotation: rot, y0: 0, y1: 23.6 }];
+      carveDeck(boxes, { ...d, rotation: rot });
+      const inside = (b: WalkBox, x: number, y: number, h: number) => {
+        const c = Math.cos(b.rotation);
+        const s = Math.sin(b.rotation);
+        const lx = (x - b.x) * c + (y - b.y) * s;
+        const ly = -(x - b.x) * s + (y - b.y) * c;
+        return Math.abs(lx) < b.hw && Math.abs(ly) < b.hd && h > b.y0 && h < b.y1;
+      };
+      // nothing over the deck, the building still solid below it and the rest of the roof still high
+      for (const [x, y] of [[10, 2], [14, 6], [6, -2]]) expect(boxes.some((b) => inside(b, x, y, 21.5)), `${rot} ${x},${y}`).toBe(false);
+      expect(boxes.some((b) => inside(b, 10, 2, 10))).toBe(true);
+      expect(boxes.some((b) => inside(b, -15, 0, 22))).toBe(true);
+      expect(boxes.every((b) => b.id === 'hosp')).toBe(true);
+    }
   });
 });
 
