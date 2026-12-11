@@ -26,6 +26,14 @@ export interface DriveIntent {
   yawGrip: number;
 }
 
+/**
+ * A full tyre model for a body (the player's motor vehicle: `vehicleSim.ts`): changes the planar
+ * velocity of a body heading `yaw` over `h` seconds, before the solver's step.
+ */
+export interface TyreModel {
+  step(v: PlanarVelocity, yaw: number, h: number): void;
+}
+
 /** the player: the arcade controller decides the speed; very grippy, never spins out by itself */
 export const PLAYER_TYRES = { traction: 26, grip: 16, yawGrip: 14 } as const;
 /** street traffic */

@@ -65,6 +65,9 @@ import { useWalk } from '../store/walk';
 import { normalizeLook, type Activity } from './Character';
 
 import { DAY_MOMENTS, momentOf, type TimeOfDay } from './dayMoments';
+import { DriveSystem, isRepairSpot } from './drive/DriveSystem';
+import { groundKindAt } from './drive/ground';
+import { useDriveSettings } from '../store/driveSettings';
 export { DAY_MOMENTS, momentOf, type TimeOfDay };
 
 const EMOTES: Record<string, { activity: Activity; seconds: number; text: string }> = {
@@ -143,6 +146,8 @@ export class Engine {
   private ghost: { catalogId: string; holder: THREE.Group } | null = null;
   private ghostRotation = 0;
   readonly walk: WalkController;
+  /** vehicle damage, tyre marks, repairs */
+  readonly drive: DriveSystem;
   private mode: Mode = 'plan';
   private running = false;
   private raf = 0;
@@ -283,6 +288,18 @@ export class Engine {
     this.scene.add(this.walk.character.root);
     this.walk.onShortcut = (code) => this.shortcut(code);
     this.interactions = new Interactions(this.scene);
+    // driving: damage, tyre marks, repairs (play state, see render3d/drive/)
+    this.drive = new DriveSystem(this.walk, this.interactions.particles);
+    this.scene.add(this.drive.group);
+    this.walk.vehicleCondition = (id) => this.drive.condition(id);
+    this.walk.onRepair = () => this.drive.repair();
+    this.walk.groundKind = (x, z) => {
+      // asphalt on any street at grade, and on bridge decks / ramps (the vehicle rides above the ground there)
+      const rq = this.rq;
+      const onDeck = this.walk.y - rq.groundAt(x, z) > 0.5 && rq.levelsAt(x, z).length > 0;
+      return groundKindAt(useStore.getState().project.site, rq.onRoad(x, z) || onDeck ? 1 : 0, x, z);
+    };
+    this.drive.repairSpots = () => this.repairSpots();
     // lamps are lit by the light manager: after dark by themselves, or when someone flips the switch
     this.interactions.lamps = {
       isOn: (id) => this.lights.isOn(id, this.atmosphere.night),
@@ -372,6 +389,7 @@ export class Engine {
     this.warm.clear();
     this.unsubFinishes();
     this.games.dispose();
+    this.drive.dispose();
     this.stop();
     this.unsub();
     this.unsubLook();
@@ -484,11 +502,18 @@ export class Engine {
     if (this.mode === 'walk') {
       const walk = this.walk;
       walk.night = this.atmosphere.night;
+      walk.driveAssist = useDriveSettings.getState().assist;
       walk.update(dt);
       this.games.update(dt);
       this.stars.update(dt, walk);
       this.summoner.update();
       this.traffic.update(dt, walk, () => audio.play('horn', { volume: 0.45 }), this.summoner.vehicle?.holder.position);
+      this.drive.update(dt, { night: this.atmosphere.night, listener: this.camera.position });
+      if (this.drive.added) {
+        // (dents' scuff overlays, a fallen bumper: their shaders are prepared before they are drawn)
+        this.drive.added = false;
+        this.warmTimer = 0;
+      }
       this.updateHeadlight();
     } else this.controls.update();
     this.particles.update(dt);
@@ -836,7 +861,8 @@ export class Engine {
     const lamp = this.lights.headlight;
     const v = this.walk.currentVehicle;
     const on = !!v && this.atmosphere.night > 0.35 && v.def.vehicle!.kind !== 'scooter';
-    lamp.intensity += ((on ? 260 : 0) - lamp.intensity) * 0.15;
+    // (smashed headlamps: the beam goes dark)
+    lamp.intensity += ((on ? 260 * (1 - 0.9 * this.drive.headlampsOut(v.id)) : 0) - lamp.intensity) * 0.15;
     if (!v) return;
     const phi = v.holder.rotation.y;
     const fx = Math.sin(phi);
@@ -844,6 +870,16 @@ export class Engine {
     const front = v.def.size.d / 2;
     lamp.position.set(v.holder.position.x + fx * front, v.holder.position.y + Math.min(0.9, v.def.size.h * 0.45), v.holder.position.z + fz * front);
     lamp.target.position.set(lamp.position.x + fx * 16, 0, lamp.position.z + fz * 16);
+  }
+
+  /** garages and petrol stations of the neighborhood: a slow drive-by repairs the vehicle */
+  private repairSpots(): Array<{ x: number; y: number }> {
+    const out: Array<{ x: number; y: number }> = [];
+    for (const e of this.props.entries.values()) {
+      const def = getFurniture(e.item.catalogId);
+      if (def && isRepairSpot(def)) out.push({ x: e.item.x, y: e.item.y });
+    }
+    return out;
   }
 
   /** What the floor is made of at a place (for footsteps). */
@@ -1317,6 +1353,7 @@ export class Engine {
 
   private onImpact = (e: ImpactEvent): void => {
     const plan = playCrash(e, this.interactions.particles, this.camera.position);
+    this.drive.onImpact(e, this.camera.position);
     if (plan.shake > 0) this.walk.shakeCamera(plan.shake);
     // a lamp post knocked over goes dark
     if (e.broke && e.kind !== 'player' && getFurniture(this.props.entries.get(e.id)?.item.catalogId ?? '')?.light && !this.brokenLamps.has(e.id)) {
@@ -1455,6 +1492,7 @@ export class Engine {
       this.interactions.particles.setViewport(this.height * this.renderer.getPixelRatio(), this.camera.fov);
     } else {
       this.games.stop();
+      this.drive.reset();
       this.interactions.exitWalk();
       this.walk.disable();
       // play state: the summoned vehicle goes, borrowed cars go back to the traffic

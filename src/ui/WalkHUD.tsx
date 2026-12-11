@@ -240,7 +240,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
             <kbd>1</kbd>–<kbd>5</kbd> – תנועות · <kbd>C</kbd> – לקרוא לחיות · <kbd>P</kbd> – צילום · <kbd>N</kbd> – יום/לילה · <kbd>M</kbd> – שקט
           </div>
           <div>
-            <kbd>B</kbd> – לבחור כלי רכב · ברכב: <kbd>H</kbd> – צופר · <kbd>Q</kbd> – סירנה / מנגינה · <kbd>E</kbd> – לרדת
+            <kbd>B</kbd> – לבחור כלי רכב · ברכב: <kbd>רווח</kbd> – בלם יד · <kbd>H</kbd> – צופר · <kbd>Q</kbd> – סירנה / מנגינה · <kbd>X</kbd> – תיקון · <kbd>E</kbd> – לרדת
           </div>
         </div>
       )}

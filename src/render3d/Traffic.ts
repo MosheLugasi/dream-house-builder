@@ -12,12 +12,15 @@ import type { WalkBox, WalkController, WalkVehicle } from './WalkController';
 import { riderRig } from './vehicleSpots';
 import { TRAFFIC_TYRES, type DriveIntent } from '../physics/drive';
 import type { ImpactEvent, VehicleState, WalkPhysics } from '../physics/types';
+import { dodge } from './drive/dodge';
 
 const wrap = (a: number) => {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
 };
+
+const dodgeStep = { x: 0, y: 0 };
 
 interface Car {
   id: string;
@@ -243,6 +246,7 @@ export class Traffic {
       const body = def.build({ colors });
       const holder = new THREE.Group();
       holder.add(body);
+      holder.userData.body = body;
       holder.rotation.order = 'YXZ';
       this.group.add(holder);
       const hazard = makeHazards(def);
@@ -824,6 +828,13 @@ export class Traffic {
           w.pos.x += Math.sin(w.heading) * step;
           w.pos.y += Math.cos(w.heading) * step;
         }
+      }
+      // the player's vehicle coming: a quick step aside (kid-friendly: nobody is ever run over)
+      const mover = walker.vehicleMover;
+      if (mover && toMe < 20 && dodge(w.pos, mover, dt, dodgeStep)) {
+        w.pos.x += dodgeStep.x;
+        w.pos.y += dodgeStep.y;
+        speed = Math.max(speed, 2.5);
       }
       w.character.root.position.set(w.pos.x, this.walkerY(w), w.pos.y);
       w.character.root.rotation.y = w.heading;
