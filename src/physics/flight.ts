@@ -404,6 +404,15 @@ function approach(cur: number, target: number, rate: number, dt: number): number
 }
 
 /** easy assist: flight-path angle (rad) an aeroplane settles on with the stick let go, by power level */
+/**
+ * Thin air: engines and rotors lose their power high up, a soft ceiling (≈ 800–1000 m) that keeps the
+ * neighborhood in view (and the world's edge below the haze).
+ */
+export const CEILING = { from: 600, to: 1150 } as const;
+export function airPower(y: number): number {
+  return 1 - smoothstep(CEILING.from, CEILING.to, y);
+}
+
 export const EASY_PATH = [-0.1, -0.07, -0.035, 0, 0.05, 0.09] as const;
 
 /** Advance an aeroplane by dt seconds. Returns a touch-down / lift-off event, if any. */
@@ -442,7 +451,7 @@ export function stepPlane(p: PlaneParams, s: FlightState, c: FlightControls, wor
   let fx = 0;
   let fy = -m * GRAVITY;
   let fz = 0;
-  const thrust = p.thrust * s.throttle * thrustFactor(p, Math.max(0, vf));
+  const thrust = p.thrust * s.throttle * thrustFactor(p, Math.max(0, vf)) * airPower(s.p.y);
   fx += f.x * thrust;
   fy += f.y * thrust;
   fz += f.z * thrust;
@@ -681,11 +690,11 @@ export function stepHeli(p: HeliParams, s: FlightState, c: FlightControls, world
     if (vsT < 0) vsT = Math.max(vsT, -0.6 - agl * 0.35);
     if (level === 0 && s.onGround) vsT = -1;
     const need = (m * (GRAVITY + (vsT - s.v.y) * 2.2)) / Math.max(0.5, tiltCos);
-    thrust = clamp(need, 0, 1.45 * W) * s.rpm * s.rpm;
+    thrust = clamp(need, 0, 1.45 * W * airPower(s.p.y)) * s.rpm * s.rpm;
     s.throttle = approach(s.throttle, thrust / (1.3 * W), 4, dt);
   } else {
     s.throttle = approach(s.throttle, COLLECTIVE[level], 2.5, dt);
-    thrust = W * s.throttle * s.rpm * s.rpm * ge;
+    thrust = W * s.throttle * s.rpm * s.rpm * ge * airPower(s.p.y);
   }
 
   // cyclic → disc tilt targets

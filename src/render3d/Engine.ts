@@ -572,7 +572,7 @@ export class Engine {
     if (range) near = range.near;
     const fog = this.scene.fog as THREE.Fog | null;
     if (fog && 'far' in fog) fog.far = range ? range.fog : 620;
-    this.horizon.update(this.camera, range ? range.fog : 0, this.groundSize);
+    this.horizon.update(this.camera, range ? range.fog : this.mode === 'walk' ? 620 : 0, this.groundSize);
     const far = range ? range.far : 1200;
     if (Math.abs(near - this.camera.near) > this.camera.near * 0.2 || far !== this.camera.far) {
       this.camera.near = near;

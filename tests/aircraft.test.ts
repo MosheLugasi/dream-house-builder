@@ -90,6 +90,33 @@ describe('aircraft in the catalog', () => {
   });
 });
 
+describe('thin air', () => {
+  it('stops every aircraft climbing for ever (a soft ceiling near 1 km keeps the town in view)', () => {
+    for (const d of AIRCRAFT) {
+      const spec = d.vehicle!.aircraft!;
+      const p = flightParams(spec);
+      for (const assist of ['easy', 'realistic'] as const) {
+        const s = newFlightState(0, 500, 0, 0);
+        s.onGround = false;
+        if (spec.kind === 'plane') {
+          s.v.z = (p as PlaneParams).vRef;
+          s.throttle = 1;
+          s.rpm = 1;
+          s.gear = (p as PlaneParams).retract ? 0 : 1;
+        } else s.rpm = 1;
+        let top = 0;
+        // full power, and in the realistic mode a pilot holding a gentle climb
+        for (let i = 0; i < 60 * 240; i++) {
+          const pitch = assist === 'realistic' && spec.kind === 'plane' ? (s.alpha < 0.12 ? 0.15 : 0) : 0;
+          stepFlight(p, s, ctl({ power: 5, pitch }), flat, assist, DT);
+          top = Math.max(top, s.p.y);
+        }
+        expect(top, `${d.id} ${assist}`).toBeLessThan(1150);
+      }
+    }
+  });
+});
+
 describe('airfields and roof helipads', () => {
   it('lie outside the ring highway, inside the site, each with a runway, apron, tower, hangar and parked aircraft', () => {
     for (const f of airfields()) {
@@ -175,5 +202,15 @@ describe('the view from the air', () => {
     for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getX(i)) < 799 && Math.abs(pos.getZ(i)) < 799) inside++;
     expect(inside).toBe(0);
     expect(g.index!.count / 3).toBeLessThan(20000);
+    // every face looks up, and the ground 6° below the horizon (where the sky photos end) is covered
+    // from any height the soft ceiling allows, inside the far plane
+    const n = g.getAttribute('normal');
+    for (let i = 0; i < n.count; i++) expect(n.getY(i)).toBeGreaterThan(0.3);
+    g.computeBoundingBox();
+    for (const h of [20, 300, 900, 1150]) {
+      const reach = h / Math.tan((6 * Math.PI) / 180);
+      expect(Math.min(flightRange(h, false).far, g.boundingBox!.max.x), `${h} m`).toBeGreaterThan(Math.min(reach, 800 + 650));
+      if (reach > 1200) expect(flightRange(h, false).far, `${h} m`).toBeGreaterThan(reach * 0.95);
+    }
   });
 });

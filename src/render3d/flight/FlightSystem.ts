@@ -39,6 +39,7 @@ import type { WalkBox, WalkVehicle, WalkWorld } from '../WalkController';
 import { surfaceTop } from '../walkSurfaces';
 import { audio } from '../../audio';
 import { useFlight } from '../../store/flight';
+import { SKIRT } from './Horizon';
 
 /** What the flight system needs from the engine. */
 export interface FlightEnv {
@@ -693,5 +694,7 @@ const smooth = (a: number, b: number, x: number) => {
 export function flightRange(height: number, firstPerson: boolean): { near: number; far: number; fog: number } {
   const k = smooth(12, 320, height);
   const fog = 620 + (2000 - 620) * k;
-  return { near: firstPerson ? 0.1 : 0.1 + 0.9 * smooth(5, 120, height), far: Math.max(1200, fog + 150), fog };
+  // the far plane also reaches the ground 6° below the horizon (where the sky panoramas end; Horizon.SKIRT)
+  const far = Math.max(1200, fog + 150, Math.min(SKIRT - 500, 10 * height + 300));
+  return { near: firstPerson ? 0.1 : 0.1 + 0.9 * smooth(5, 120, height), far, fog };
 }
