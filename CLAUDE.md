@@ -32,6 +32,8 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
   door out). In walk mode decks extend the floors and railings are walk walls.
 - Stairs and vehicles are catalog items (`stair` / `vehicle` on `FurnitureDef`, both `noBake`). Kit `box()` takes the height of
   the box's BOTTOM, not its center.
+- Lifts (`lift` on `FurnitureDef`, `catalog/items/lifts.ts`) stand on one level and serve the levels above up to `item.liftTop`;
+  slab cuts and plan hints in `model/liftPlan.ts`, walk-mode rides in `render3d/Lifts.ts` driving `userData.lift` (play state only).
 - Vehicles in walk mode: every catalog vehicle is in the picker (B / "🚗 כלי רכב", `src/game/vehicleMenu.ts`); summoned and
   borrowed (traffic) vehicles are play state (`WalkVehicle.transient`), never written to `Project`. Mini-games use
   `engine.summonVehicle(catalogId, { at?, heading?, mount? })` / `dismissVehicle()`; spawn / exit spots come from

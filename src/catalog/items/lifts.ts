@@ -327,8 +327,13 @@ function floorRing(k: Kit, L: LiftLayout, m: Mats, y: number, h: number): void {
 }
 
 /** Landing door frame, threshold, indicator housing and the call button plate (front face). */
-function landingTrim(k: Kit, holder: THREE.Object3D, L: LiftLayout, m: Mats, doorH: number): { call: Button; disp: Display } {
+function landingTrim(k: Kit, hi: Kit, holder: THREE.Object3D, L: LiftLayout, m: Mats, doorH: number): { call: Button; disp: Display } {
   const zf = L.d / 2 - PROUD;
+  // (uprights are split where the editor cuts the walls low, like the shaft)
+  const upright = (w: number, h: number, d: number, mat: THREE.Material, x: number, z: number) => {
+    k.box(w, Math.min(LOW, h), d, mat, x, 0, z);
+    if (h > LOW) hi.box(w, h - LOW, d, mat, x, LOW, z);
+  };
   const { x0, x1 } = L.door;
   const fw = 0.05;
   const trim = L.type === 'home' ? m.steel : m.frame;
@@ -336,13 +341,13 @@ function landingTrim(k: Kit, holder: THREE.Object3D, L: LiftLayout, m: Mats, doo
     // (in front of the wall, or around the glass from the pane to the front)
     const td = L.type === 'home' ? PROUD : 0.05;
     const tz = L.d / 2 - td / 2;
-    k.box(fw, doorH + fw, td, trim, x0 - fw / 2, 0, tz);
-    k.box(fw, doorH + fw, td, trim, x1 + fw / 2, 0, tz);
-    k.box(x1 - x0 + 2 * fw, fw, td, trim, 0, doorH, tz);
+    upright(fw, doorH + fw, td, trim, x0 - fw / 2, tz);
+    upright(fw, doorH + fw, td, trim, x1 + fw / 2, tz);
+    hi.box(x1 - x0 + 2 * fw, fw, td, trim, 0, doorH, tz);
     // reveals inside the opening
     const depth = L.type === 'home' ? L.wall : 0.05;
-    k.box(0.01, doorH, depth, trim, x0 + 0.005, 0, L.d / 2 - depth / 2 - PROUD);
-    k.box(0.01, doorH, depth, trim, x1 - 0.005, 0, L.d / 2 - depth / 2 - PROUD);
+    upright(0.01, doorH, depth, trim, x0 + 0.005, L.d / 2 - depth / 2 - PROUD);
+    upright(0.01, doorH, depth, trim, x1 - 0.005, L.d / 2 - depth / 2 - PROUD);
   }
   // threshold
   k.box(x1 - x0, 0.008, L.wall + 0.03, m.steel, 0, 0, L.d / 2 - (L.wall + 0.03) / 2 - PROUD / 2);
@@ -537,7 +542,7 @@ function buildLift(type: LiftType, ctx: BuildContext): THREE.Object3D {
     }
     const land = new THREE.Group();
     land.name = `land-${k}`;
-    const trim = landingTrim(lo, land, L, m, doorH);
+    const trim = landingTrim(lo, hi, land, L, m, doorH);
     let doors: Leaves | null = null;
     let gt: Gate | null = null;
     if (type === 'platform') gt = gate(land, L, m);

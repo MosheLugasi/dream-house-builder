@@ -1,4 +1,4 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import type { FurnitureDef, LiftRuntime } from '../catalog/types';
 import { itemSize } from '../catalog';
 import type { FurnitureItem, Level, Vec2 } from '../model/types';
@@ -346,6 +346,18 @@ export class Lifts {
       onEnd: () => {
         if (this.ride?.occ === occ) this.ride = null;
       },
+    };
+    // the camera: up in a back corner of the cabin, looking down at the rider and the doors
+    const eyeAt = { x: at.x > 0 ? inner.x0 + 0.14 : inner.x1 - 0.14, z: inner.z0 + 0.14 };
+    const eye = new THREE.Vector3();
+    const target = new THREE.Vector3();
+    occ.camera = () => {
+      const y = f.base + m.y;
+      const e = this.plan(f, eyeAt.x, eyeAt.z);
+      const t = this.plan(f, at.x * 0.5, at.z + 0.15);
+      eye.set(e.x, y + Math.min(2.0, f.layout.cabin.h - 0.15 + (f.layout.type === 'platform' ? 0.9 : 0)), e.y);
+      target.set(t.x, y + 1.0, t.y);
+      return { eye, target };
     };
     walk.occupy(occ);
     // pets in the cabin ride along, and so do the ones following the character (they hop in)

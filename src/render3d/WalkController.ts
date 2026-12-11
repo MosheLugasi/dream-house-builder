@@ -199,6 +199,8 @@ export interface Occupation {
   label: string;
   /** shown instead of "<label> · Esc to end" (a lift ride cannot be ended) */
   hint?: string;
+  /** a fixed third-person camera while it lasts (inside a lift cabin): world eye and target; null = the usual one */
+  camera?(): { eye: THREE.Vector3; target: THREE.Vector3 } | null;
 }
 
 /**
@@ -1709,7 +1711,12 @@ export class WalkController {
     } else if (seat) headY = seat.kind === 'lie' ? seat.height + 0.35 : seat.height + ch.eyeHeight * 0.52;
     else if (this.vehicle && this.vehicle.def.vehicle!.rider.pose !== 'stand') headY = this.y + this.vehicle.def.vehicle!.rider.y + ch.eyeHeight * 0.5;
     const head = new THREE.Vector3(this.pos.x, headY, this.pos.y);
-    if (this.firstPerson) {
+    const fixedCam = occ && !this.firstPerson ? (this.occupation?.camera?.() ?? null) : null;
+    if (fixedCam) {
+      this.camera.position.copy(fixedCam.eye);
+      this.camera.lookAt(fixedCam.target);
+      this.camDist = Math.min(this.camDist, fixedCam.eye.distanceTo(fixedCam.target));
+    } else if (this.firstPerson) {
       const look = new THREE.Vector3(fx * Math.cos(this.pitch), -Math.sin(this.pitch), fy * Math.cos(this.pitch));
       this.camera.position.copy(head).addScaledVector(new THREE.Vector3(fx, 0, fy), 0.05);
       this.camera.lookAt(head.clone().add(look));

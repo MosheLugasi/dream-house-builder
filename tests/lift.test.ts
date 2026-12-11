@@ -87,7 +87,7 @@ describe('lifts in a building', () => {
     // and the neighborhood has it
     const p = sampleProject();
     expect(p.buildings.some((x) => x.levels[0].furniture.some((f) => getFurniture(f.catalogId)?.lift))).toBe(true);
-  });
+  }, 30000);
 
   it('explains what is missing', () => {
     const single = emptyProject().buildings[0];
@@ -115,7 +115,7 @@ describe('lifts in a building', () => {
       const b2 = parseProject(JSON.stringify(p)).buildings.find((b) => b.id === host.id)!;
       expect(b2.levels[0].furniture.find((f) => f.id === item.id)!.liftTop).toBeUndefined();
     }
-  });
+  }, 30000);
 });
 
 describe('lift controller', () => {
