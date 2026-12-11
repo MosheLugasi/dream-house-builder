@@ -177,7 +177,7 @@ const HELI_POLICE: AircraftModelDef = {
 const SPEC = {
   trainer: { kind: 'plane', mass: 1050, wing: 16.2, thrust: 2700, vMax: 58, roll: 1.6, pitch: 0.8, yaw: 0.5, wheelbase: 2.6, tailStrike: 0.22 },
   sport: { kind: 'plane', mass: 900, wing: 10.5, thrust: 4300, vMax: 80, roll: 3.2, pitch: 1.3, yaw: 0.8, wheelbase: 2.2, aerobatic: true, tailStrike: 0.2 },
-  jet: { kind: 'plane', mass: 6000, wing: 23, thrust: 21000, vMax: 120, jet: true, flaps: 0.8, roll: 1.3, pitch: 0.55, yaw: 0.35, wheelbase: 5.2, retract: true, tailStrike: 0.2 },
+  jet: { kind: 'plane', mass: 6000, wing: 24, thrust: 25500, vMax: 120, jet: true, flaps: 0.8, roll: 1.3, pitch: 0.55, yaw: 0.35, wheelbase: 5.2, retract: true, tailStrike: 0.2 },
   sea: { kind: 'plane', mass: 1250, wing: 16.2, thrust: 2900, vMax: 52, roll: 1.4, pitch: 0.75, yaw: 0.5, wheelbase: 2.6, floats: true, tailStrike: 0.2 },
   heliLight: { kind: 'helicopter', mass: 620, maxTilt: 0.32, yaw: 1.5, vMax: 45, rotor: 3.85, climb: 5 },
   heliRescue: { kind: 'helicopter', mass: 2800, maxTilt: 0.28, yaw: 1.1, vMax: 65, rotor: 5.1, climb: 6 },

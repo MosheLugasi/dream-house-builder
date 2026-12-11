@@ -507,11 +507,13 @@ export function stepPlane(p: PlaneParams, s: FlightState, c: FlightControls, wor
     // rotation: the elevator lifts the nose once fast enough; the nose falls back without it
     let pitch = att.pitch;
     const pitchUp = c.pitch * p.pitch * clamp((speed - p.vRotate * 0.75) / (p.vRotate * 0.3), 0, 1);
-    // easy: the nose comes up by itself at rotation speed under full power
-    const autoRotate = easy && level >= 4 && speed > p.vRotate && c.pitch >= -0.05;
+    // easy: the nose comes up by itself at rotation speed under full power; realistic: a trimmed aeroplane
+    // lifts its nose by itself too, but only well above the rotation speed (and lazily)
+    const autoRotate = c.pitch >= -0.05 && (easy ? level >= 4 && speed > p.vRotate : level >= 3 && speed > p.vRotate * 1.25);
     const fall = pitch > 0 && c.pitch <= 0.05 && !autoRotate ? -0.35 : 0;
     pitch = clamp(pitch + (pitchUp + fall) * dt, 0, p.tailStrike);
-    if (autoRotate && pitch < p.tailStrike * 0.75) pitch = Math.min(p.tailStrike * 0.75, pitch + 0.15 * dt);
+    const rotateTo = p.tailStrike * (easy ? 0.75 : 0.6);
+    if (autoRotate && pitch < rotateTo) pitch = Math.min(rotateTo, pitch + (easy ? 0.15 : 0.08) * dt);
     const heading = hdg + yawRate * dt;
     quatFromAttitude(heading, pitch, 0, s.q);
     s.rate.x = 0;

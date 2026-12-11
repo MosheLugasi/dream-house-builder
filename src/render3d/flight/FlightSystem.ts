@@ -137,6 +137,8 @@ export class FlightSystem implements FlightHooks {
   private smokeT = 0;
   private damage = 0;
   private autoLanding = false;
+  /** the take-off hint was shown in this run */
+  private rotateTold = false;
   private landedT = 0;
   private outside = false;
   private airborneOnce = false;
@@ -450,6 +452,15 @@ export class FlightSystem implements FlightHooks {
     }
     this.bumpT = Math.max(0, this.bumpT - dt);
     if (event) this.onEvent(event);
+    // a take-off run: say when to pull (once a run)
+    if (!heli && s.onGround) {
+      const ground = Math.hypot(s.v.x, s.v.z);
+      if (ground < 3) this.rotateTold = false;
+      else if (!this.rotateTold && assist === 'realistic' && c.pitch < 0.3 && ground > p.vRotate) {
+        this.rotateTold = true;
+        env.toast('⬇️ מהירות המראה! חץ למטה מרים את האף');
+      }
+    }
 
     // ---- the aircraft object
     const holder = v.holder;

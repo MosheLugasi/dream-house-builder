@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { getFurniture, itemSize } from '../src/catalog';
+import { AIRCRAFT } from '../src/catalog/items/aircraft';
+import { aircraftOf } from '../src/catalog/items/aircraft/rig';
+import { flightParams, newFlightState, stepFlight, type FlightControls, type PlaneParams, type FlightWorld } from '../src/physics/flight';
+import { airfieldContent, airfields, hasAirfields, helipadContent, installAirfields, runwayStarts } from '../src/model/airfields';
+import { sampleProject } from '../src/model/neighborhood';
+import { emptyProject } from '../src/model/defaults';
+import { siteDecks, decorateDecks, onDeck } from '../src/render3d/flight/helipads';
+import { flightRange } from '../src/render3d/flight/FlightSystem';
+import { horizonGeometry } from '../src/render3d/flight/Horizon';
+import { vehicleGroupOf } from '../src/game/vehicleMenu';
+import type { WalkWorld } from '../src/render3d/WalkController';
+
+const flat: FlightWorld = { ground: () => 0 };
+const DT = 1 / 60;
+const ctl = (c: Partial<FlightControls> = {}): FlightControls => ({ pitch: 0, roll: 0, yaw: 0, power: 0, brake: false, ...c });
+
+describe('aircraft in the catalog', () => {
+  it('has four aeroplanes and three helicopters in the "כלי טיס" group', () => {
+    const planes = AIRCRAFT.filter((d) => d.vehicle?.aircraft?.kind === 'plane');
+    const helis = AIRCRAFT.filter((d) => d.vehicle?.aircraft?.kind === 'helicopter');
+    expect(planes.length).toBe(4);
+    expect(helis.length).toBe(3);
+    for (const d of AIRCRAFT) {
+      expect(getFurniture(d.id)?.id).toBe(d.id);
+      expect(d.group).toBe('כלי טיס');
+      expect(vehicleGroupOf(d)).toBe('air');
+      // Rapier leaves them alone: the flight system moves and collides them
+      expect(d.physics?.body).toBe('none');
+      expect(d.vehicle!.cameraDistance!).toBeLessThanOrEqual(18);
+    }
+  });
+
+  it('builds (procedural stand-in in Node) with a rig that poses propellers, surfaces and lamps', () => {
+    for (const d of AIRCRAFT) {
+      const o = d.build!({ size: d.size, colors: Object.fromEntries((d.colors ?? []).map((c) => [c.key, c.default])) } as never) as THREE.Object3D;
+      const rig = aircraftOf(o);
+      expect(rig, d.id).toBeTruthy();
+      const spinner = rig!.kind === 'helicopter' ? 'rotor' : d.vehicle!.aircraft!.kind === 'plane' && (d.vehicle!.aircraft as { jet?: boolean }).jet ? null : 'prop';
+      if (spinner) expect(rig!.part(spinner), `${d.id} ${spinner}`).toBeTruthy();
+      for (const role of rig!.kind === 'plane' ? (['aileronL', 'aileronR', 'elevator', 'rudder'] as const) : (['tailRotor'] as const)) expect(rig!.part(role), `${d.id} ${role}`).toBeTruthy();
+      rig!.set({ rpm: 1, aileron: 1, elevator: -1, rudder: 0.5, flaps: 1, gear: 1, running: true, airborne: true, landingLight: true });
+      // fits its footprint (the catalog size includes the rotor disc of a helicopter)
+      const box = new THREE.Box3().setFromObject(o);
+      const s = itemSize(d, { size: undefined } as never);
+      expect(box.max.x - box.min.x, d.id).toBeLessThan(s.w + 0.6);
+      expect(box.max.z - box.min.z, d.id).toBeLessThan(s.d + 0.6);
+    }
+  });
+
+  it('every aeroplane takes off within the runway and every helicopter hovers, with either assist', () => {
+    const runway = 560 - 60;
+    for (const d of AIRCRAFT) {
+      const spec = d.vehicle!.aircraft!;
+      const p = flightParams(spec);
+      for (const assist of ['easy', 'realistic'] as const) {
+        const s = newFlightState(0, 0, 0, 0);
+        if (spec.kind === 'plane') {
+          let off = -1;
+          for (let i = 0; i < 60 * 60 && off < 0; i++) {
+            // realistic: the pilot pulls once at rotation speed (the hint says so)
+            const pull = assist === 'realistic' && Math.hypot(s.v.x, s.v.z) > (p as PlaneParams).vRotate ? 0.8 : 0;
+            stepFlight(p, s, ctl({ power: 5, pitch: pull }), flat, assist, DT);
+            if (!s.onGround && s.p.y > 1) off = s.p.z;
+          }
+          expect(off, `${d.id} ${assist}`).toBeGreaterThan(0);
+          expect(off, `${d.id} ${assist}`).toBeLessThan(runway);
+        } else {
+          for (let i = 0; i < 60 * 12; i++) stepFlight(p, s, ctl({ power: assist === 'easy' ? 3 : 4 }), flat, assist, DT);
+          expect(s.onGround, `${d.id} ${assist}`).toBe(false);
+          expect(s.p.y, `${d.id} ${assist}`).toBeGreaterThan(1);
+        }
+      }
+    }
+  });
+
+  it('an aeroplane left alone on a realistic take-off run still lifts its nose (lazily) well past rotation speed', () => {
+    const d = getFurniture('plane-trainer')!;
+    const p = flightParams(d.vehicle!.aircraft!);
+    const s = newFlightState(0, 0, 0, 0);
+    let off = -1;
+    for (let i = 0; i < 60 * 60 && off < 0; i++) {
+      stepFlight(p, s, ctl({ power: 5 }), flat, 'realistic', DT);
+      if (!s.onGround && s.p.y > 1) off = s.p.z;
+    }
+    expect(off).toBeGreaterThan(0);
+    expect(off).toBeLessThan(900);
+  });
+});
+
+describe('airfields and roof helipads', () => {
+  it('lie outside the ring highway, inside the site, each with a runway, apron, tower, hangar and parked aircraft', () => {
+    for (const f of airfields()) {
+      const c = airfieldContent(f);
+      const ids = c.props.map((x) => x.catalogId);
+      for (const id of ['airfield-runway', 'airfield-taxiway', 'airfield-apron', 'airfield-tower', 'airfield-hangar', 'airfield-windsock']) expect(ids).toContain(id);
+      expect(c.props.filter((x) => getFurniture(x.catalogId)?.vehicle?.aircraft).length).toBeGreaterThanOrEqual(4);
+      for (const x of c.props) {
+        expect(getFurniture(x.catalogId), x.catalogId).toBeTruthy();
+        expect(Math.abs(x.x)).toBeGreaterThan(452);
+        expect(Math.abs(x.x)).toBeLessThan(650);
+      }
+      for (const a of c.areas) expect(Math.min(Math.abs(a.x0), Math.abs(a.x1))).toBeGreaterThan(452);
+    }
+  });
+
+  it('installs once in the sample city, with helidecks on the tallest tower and the hospital', () => {
+    const p = sampleProject();
+    expect(hasAirfields(p)).toBe(true);
+    expect(p.site.size).toBeGreaterThanOrEqual(650);
+    const before = JSON.stringify(p);
+    expect(installAirfields(p)).toBe(false);
+    expect(JSON.stringify(p)).toBe(before);
+    const decks = p.site.props.filter((f) => f.catalogId === 'helideck');
+    expect(decks.map((f) => f.id).sort()).toEqual(['air-pad-hospital', 'air-pad-tower']);
+    // a helicopter stands on each deck, a sign below it
+    for (const d of decks) {
+      const heli = p.site.props.find((f) => f.id === `${d.id}-heli`)!;
+      const top = d.elevation + itemSize(getFurniture('helideck')!, d).h - 0.3;
+      expect(heli.elevation).toBeCloseTo(top, 2);
+      expect(p.site.props.some((f) => f.id === `${d.id}-sign` && f.elevation === 0)).toBe(true);
+    }
+    const tower = decks.find((f) => f.id === 'air-pad-tower')!;
+    expect(tower.elevation).toBeGreaterThan(40);
+    // an existing project without a city: airfields only, still idempotent
+    const e = emptyProject();
+    expect(installAirfields(e)).toBe(true);
+    expect(helipadContent(e)).toEqual([]);
+    expect(installAirfields(e)).toBe(false);
+  });
+
+  it('starts take-offs at both ends of every runway, facing along it', () => {
+    const p = sampleProject();
+    const starts = runwayStarts(p.site.props);
+    expect(starts.length).toBe(4);
+    for (const s of starts) {
+      // north-south runways: heading 0 (south, +y) or π (north)
+      expect(Math.abs(Math.sin(s.heading))).toBeLessThan(1e-6);
+      expect(Math.sign(Math.cos(s.heading))).toBe(-Math.sign(s.y));
+    }
+  });
+
+  it('turns helidecks into standable decks with a railing, and finds the walker on one', () => {
+    const p = sampleProject();
+    const decks = siteDecks(p.site.props, () => 0);
+    expect(decks.length).toBe(2);
+    for (const d of decks) expect(d.sign).toBeTruthy();
+    const world = { walls: [], surfaces: [], surfaceOwners: new Set<string>() } as unknown as WalkWorld;
+    decorateDecks(world, decks);
+    expect(world.surfaces!.length).toBe(2);
+    expect(world.walls.length).toBe(8);
+    const d = decks[0];
+    expect(onDeck(d, { x: d.x, y: d.y }, d.top)).toBe(true);
+    expect(onDeck(d, { x: d.x, y: d.y }, 0)).toBe(false);
+  });
+});
+
+describe('the view from the air', () => {
+  it('sees farther with height (haze, far plane), keeps the cockpit near plane', () => {
+    const low = flightRange(2, false);
+    const high = flightRange(400, false);
+    expect(low.fog).toBeCloseTo(620, 0);
+    expect(high.fog).toBeGreaterThan(1800);
+    expect(high.far).toBeGreaterThan(high.fog);
+    expect(high.near).toBeGreaterThan(low.near);
+    expect(flightRange(400, true).near).toBe(0.1);
+  });
+
+  it('builds a horizon ring round the ground plane (with a hole for it)', () => {
+    const g = horizonGeometry(800);
+    const pos = g.getAttribute('position');
+    let inside = 0;
+    for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getX(i)) < 799 && Math.abs(pos.getZ(i)) < 799) inside++;
+    expect(inside).toBe(0);
+    expect(g.index!.count / 3).toBeLessThan(20000);
+  });
+});
