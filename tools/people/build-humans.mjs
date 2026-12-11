@@ -9,19 +9,25 @@
 // Meshes: body (with UVs), eyes (MakeHuman high-poly eye proxy), eyelashes, the "skirt" and "hair"
 // helper shells (the runtime cuts clothes and hair out of them), three levels of detail each.
 //
-// usage: node tools/people/build-humans.mjs <mpfb2 src/mpfb/data> <makehuman makehuman/data> <out dir>
+// Faces: MakeHuman's face modifiers (CC0 targets, as re-packed in the npm package "ara3d-data") give the men a
+// stronger jaw, brow ridge, nose and neck, the women a softer jaw, finer nose and fuller lips, the children rounder
+// faces, and every face shape its own features on top of its ethnic mix.
+//
+// usage: node tools/people/build-humans.mjs <mpfb2 src/mpfb/data> <makehuman makehuman/data> <out dir> [ara3d-data assets/targets.pack]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { MeshoptSimplifier } from 'meshoptimizer';
-import { applyTargets, fitProxy, groupVerts, macroTargets, readMhclo, readObj } from './mh.mjs';
+import { PART_GROUPS, applyTargets, fitProxy, groupVerts, macroTargets, packTargets, poolOfBase as poolOfBaseIndex, readMhclo, readObj } from './mh.mjs';
 
-const [, , MPFB, MHDATA, OUT] = process.argv;
+const [, , MPFB, MHDATA, OUT, PACK] = process.argv;
 if (!MPFB || !MHDATA || !OUT) {
-  console.error('usage: node build-humans.mjs <mpfb data> <makehuman data> <out dir>');
+  console.error('usage: node build-humans.mjs <mpfb data> <makehuman data> <out dir> [targets.pack]');
   process.exit(1);
 }
+const packTarget = PACK ? packTargets(PACK) : null;
+if (!packTarget) console.warn('no targets.pack given: the faces are built without the face modifiers');
 await MeshoptSimplifier.ready;
 
 // ---- the game rig (src/render3d/character/builder.ts `B`) ----------------------------------------------------
@@ -74,13 +80,109 @@ const BUILDS = {
   athletic: { muscle: 0.95, weight: 0.42 },
 };
 const BUILD_NAMES = Object.keys(BUILDS);
-/** face shapes: ethnic mixes (the first is the even mix) */
+/** both sides of a left / right face modifier ('eyes/%-eye-scale-incr' → l- and r-) */
+const both = (name, w) => ({ [name.replace('%', 'l')]: w, [name.replace('%', 'r')]: w });
+/** face modifiers of each body type (MakeHuman target name → weight 0..1) */
+const BODY_FACE = {
+  man: {
+    'chin/chin-width-incr': 0.45,
+    'chin/chin-bones-incr': 0.4,
+    'chin/chin-prominent-incr': 0.3,
+    'chin/chin-height-incr': 0.15,
+    'eyebrows/eyebrows-trans-forward': 0.45,
+    'eyebrows/eyebrows-trans-down': 0.25,
+    'forehead/forehead-nubian-decr': 0.25,
+    'nose/nose-scale-horiz-incr': 0.35,
+    'nose/nose-volume-incr': 0.25,
+    'nose/nose-scale-vert-incr': 0.15,
+    'nose/nose-point-width-incr': 0.2,
+    'neck/neck-scale-horiz-incr': 0.4,
+    'neck/neck-scale-depth-incr': 0.2,
+    'mouth/mouth-upperlip-volume-decr': 0.35,
+    'mouth/mouth-lowerlip-volume-decr': 0.15,
+    'mouth/mouth-scale-horiz-incr': 0.1,
+    'head/head-square': 0.35,
+    ...both('cheek/%-cheek-volume-decr', 0.25),
+    ...both('eyes/%-eye-scale-decr', 0.15),
+    ...both('eyes/%-eye-height2-decr', 0.15),
+  },
+  woman: {
+    'chin/chin-width-decr': 0.35,
+    'chin/chin-bones-decr': 0.35,
+    'chin/chin-prominent-decr': 0.1,
+    'eyebrows/eyebrows-trans-up': 0.2,
+    'eyebrows/eyebrows-angle-up': 0.2,
+    'nose/nose-scale-horiz-decr': 0.3,
+    'nose/nose-point-width-decr': 0.35,
+    'nose/nose-scale-vert-decr': 0.1,
+    'nose/nose-volume-decr': 0.15,
+    'mouth/mouth-upperlip-volume-incr': 0.35,
+    'mouth/mouth-lowerlip-volume-incr': 0.3,
+    'mouth/mouth-cupidsbow-incr': 0.35,
+    'neck/neck-scale-horiz-decr': 0.25,
+    'head/head-oval': 0.3,
+    'head/head-age-incr': 0.25,
+    'head/head-fat-decr': 0.35,
+    ...both('cheek/%-cheek-bones-incr', 0.3),
+    ...both('cheek/%-cheek-volume-decr', 0.3),
+    ...both('eyes/%-eye-scale-incr', 0.15),
+    ...both('eyes/%-eye-height2-incr', 0.45),
+  },
+  boy: {
+    'chin/chin-width-incr': 0.15,
+    'eyebrows/eyebrows-trans-forward': 0.15,
+    'nose/nose-scale-horiz-incr': 0.1,
+    'neck/neck-scale-horiz-incr': 0.1,
+    'mouth/mouth-upperlip-volume-decr': 0.15,
+    'head/head-round': 0.2,
+    ...both('cheek/%-cheek-volume-incr', 0.2),
+    ...both('eyes/%-eye-height2-incr', 0.2),
+  },
+  girl: {
+    'chin/chin-width-decr': 0.2,
+    'nose/nose-point-width-decr': 0.25,
+    'nose/nose-scale-horiz-decr': 0.1,
+    'mouth/mouth-upperlip-volume-incr': 0.3,
+    'mouth/mouth-lowerlip-volume-incr': 0.25,
+    'eyebrows/eyebrows-trans-up': 0.1,
+    'head/head-oval': 0.2,
+    ...both('cheek/%-cheek-volume-incr', 0.2),
+    ...both('eyes/%-eye-scale-incr', 0.1),
+    ...both('eyes/%-eye-height2-incr', 0.35),
+  },
+};
+/** face shapes: an ethnic mix (the first is the even mix) and the individual's own features */
 const FACES = [
-  { african: 1, asian: 1, caucasian: 1 },
-  { african: 0.72, asian: 0.08, caucasian: 0.2 },
-  { african: 0.08, asian: 0.72, caucasian: 0.2 },
-  { african: 0.1, asian: 0.1, caucasian: 0.8 },
+  { eth: { african: 1, asian: 1, caucasian: 1 }, mods: {} },
+  {
+    eth: { african: 0.72, asian: 0.08, caucasian: 0.2 },
+    mods: { 'head/head-round': 0.3, 'nose/nose-flaring-incr': 0.2, 'mouth/mouth-scale-horiz-incr': 0.2, 'chin/chin-height-decr': 0.2, ...both('eyes/%-eye-trans-out', 0.15) },
+  },
+  {
+    eth: { african: 0.08, asian: 0.72, caucasian: 0.2 },
+    mods: { 'head/head-oval': 0.35, 'nose/nose-point-up': 0.25, 'chin/chin-prominent-decr': 0.2, 'mouth/mouth-scale-horiz-decr': 0.15, ...both('cheek/%-cheek-bones-incr', 0.25) },
+  },
+  {
+    eth: { african: 0.1, asian: 0.1, caucasian: 0.8 },
+    mods: { 'head/head-rectangular': 0.35, 'nose/nose-hump-incr': 0.4, 'nose/nose-scale-vert-incr': 0.25, 'chin/chin-prominent-incr': 0.25, 'mouth/mouth-upperlip-volume-decr': 0.15, ...both('eyes/%-eye-height2-decr', 0.15) },
+  },
+  {
+    eth: { african: 0.3, asian: 0.2, caucasian: 0.5 },
+    mods: { 'head/head-triangular': 0.35, 'nose/nose-greek-incr': 0.3, 'nose/nose-point-down': 0.25, 'chin/chin-cleft-incr': 0.4, 'mouth/mouth-lowerlip-volume-incr': 0.25, ...both('eyes/%-eye-scale-incr', 0.1), ...both('eyes/%-eye-corner2-up', 0.25) },
+  },
+  {
+    eth: { african: 0.15, asian: 0.15, caucasian: 0.7 },
+    mods: { 'head/head-square': 0.3, 'nose/nose-curve-concave': 0.3, 'nose/nose-point-up': 0.2, 'chin/chin-width-incr': 0.2, 'eyebrows/eyebrows-angle-down': 0.3, ...both('eyes/%-eye-bag-incr', 0.3), ...both('cheek/%-cheek-volume-incr', 0.2) },
+  },
 ];
+
+/** face modifier targets (summed weights of the body type's and the face's) */
+function faceTargets(bodyName, faceIdx) {
+  if (!packTarget) return [];
+  const w = { ...BODY_FACE[bodyName] };
+  for (const [n, x] of Object.entries(FACES[faceIdx].mods)) w[n] = (w[n] ?? 0) + x;
+  return Object.entries(w).map(([n, x]) => [packTarget(n), x]);
+}
 
 // ---- source data ------------------------------------------------------------------------------------------------
 const obj = readObj(join(MPFB, '3dobjs', 'base.obj'));
@@ -100,25 +202,7 @@ const jointCenter = (pos, name) => {
 const meanJ = (pos, names) => names.map((n) => jointCenter(pos, n)).reduce((a, b) => a.add(b), new THREE.Vector3()).multiplyScalar(1 / names.length);
 
 // ---- the vertex pool: base mesh vertices used by any part + the eye proxy's vertices ------------------------------
-const LASH_GROUPS = ['helper-l-eyelashes-1', 'helper-l-eyelashes-2', 'helper-r-eyelashes-1', 'helper-r-eyelashes-2'];
-const PART_GROUPS = {
-  body: ['body'],
-  lashes: LASH_GROUPS,
-  skirt: ['helper-skirt'],
-  hair: ['helper-hair'],
-};
-const poolOfBase = new Int32Array(NBASE).fill(-1);
-const poolBase = [];
-for (const gs of Object.values(PART_GROUPS)) {
-  for (const g of gs) {
-    for (const v of groups.get(g)) {
-      if (poolOfBase[v] < 0) {
-        poolOfBase[v] = poolBase.length;
-        poolBase.push(v);
-      }
-    }
-  }
-}
+const { map: poolOfBase, list: poolBase } = poolOfBaseIndex(obj, groups);
 const NEYE = eyeClo.refs.length;
 const NPOOL = poolBase.length + NEYE;
 const EYE0 = poolBase.length;
@@ -313,9 +397,9 @@ function repose(pos, tf) {
   return out;
 }
 
-/** Pool positions for macro settings (the original A pose). */
-function poolPositions(macro) {
-  const pos = applyTargets(obj.v, macroTargets(MPFB, macro));
+/** Pool positions for macro settings + face modifiers (the original A pose). */
+function poolPositions(macro, face = []) {
+  const pos = applyTargets(obj.v, [...macroTargets(MPFB, macro), ...face]);
   const eyes = fitProxy(eyeClo, pos);
   const out = new Float64Array(NPOOL * 3);
   poolBase.forEach((v, p) => out.set([pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2]], p * 3));
@@ -338,9 +422,9 @@ function variant(bodyName, buildName, faceIdx, norm) {
     weight: kid && buildName === 'heavy' ? 0.82 : build.weight,
     height: 0.5,
     proportions: body.proportions,
-    ...FACES[faceIdx],
+    ...FACES[faceIdx].eth,
   };
-  const { pool, full } = poolPositions(macro);
+  const { pool, full } = poolPositions(macro, faceTargets(bodyName, faceIdx));
   const J = rigJoints(full);
   const tf = reposeTransforms(J);
   const rest = repose(pool, tf);
@@ -605,15 +689,17 @@ for (const bodyName of Object.keys(BODIES)) {
     entry.builds[buildName] = b;
     console.log(bodyName, buildName, 'H', spec.H.toFixed(3), 'hipY', spec.hipY.toFixed(3), 'shoulderX', spec.shoulderX.toFixed(3), 'arm', spec.upperArm.toFixed(3), spec.foreArm.toFixed(3), 'hand', spec.hand.toFixed(3), 'foot', spec.footLen.toFixed(3));
   }
-  // face shapes: head-region deltas over the regular build (normalised like it)
+  // face shapes: head-region deltas over the regular build (normalised like it), around the head joint (a face
+  // shape whose ethnic mix is shorter or taller must not move the head on the neck)
   for (let f = 1; f < FACES.length; f++) {
     const v = variant(bodyName, 'regular', f, regular.norm);
     let mx = 0;
     const dd = new Float32Array(NPOOL * 3);
+    const shift = [0, 1, 2].map((c) => v.joints[B.head * 3 + c] - regular.joints[B.head * 3 + c]);
     for (let p = 0; p < NPOOL; p++) {
       const w = Math.min(1, weightOf(p, B.head) + weightOf(p, B.lid) + 0.35 * weightOf(p, B.neck));
       for (let c = 0; c < 3; c++) {
-        dd[p * 3 + c] = (v.P[p * 3 + c] - regular.P[p * 3 + c]) * w;
+        dd[p * 3 + c] = (v.P[p * 3 + c] - regular.P[p * 3 + c] - shift[c]) * w;
         mx = Math.max(mx, Math.abs(dd[p * 3 + c]));
       }
     }

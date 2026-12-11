@@ -657,6 +657,140 @@ export function buildCap(b: Builder, h: HeadCtx): void {
   }
 }
 
+/** A shell over the scalp: rows from just under the top down to `line(th)`, `off(th, y)` out from the skull. */
+function shell(
+  b: Builder,
+  h: HeadCtx,
+  line: (th: number) => number,
+  off: (th: number, y: number) => number,
+  col: (th: number, t: number) => RGB,
+  ts: number[],
+): number[][] {
+  const N = 28;
+  const C: [number, number, number] = [0, 0.5, ZC];
+  const rows: number[][] = [];
+  for (const t of ts) {
+    const row: number[] = [];
+    for (let j = 0; j <= N; j++) {
+      const th = Math.PI + (j / N) * Math.PI * 2;
+      const yl = line(th);
+      const y = yl + (0.995 - yl) * Math.cos((t * Math.PI) / 2);
+      const p = h.scalp(th, y);
+      const d = [p[0] - C[0], (p[1] - C[1]) * 1.25, p[2] - C[2]];
+      const l = Math.hypot(d[0], d[1], d[2]) || 1;
+      const o = off(th, y);
+      const a = h.abs([p[0] + (d[0] / l) * o, p[1] + (d[1] / l) * o, p[2] + (d[2] / l) * o]);
+      row.push(b.v(a[0], a[1], a[2], HEAD, col(th, t)));
+    }
+    b.seam(row[0], row[N]);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** the edge of a headscarf: across the forehead at the hairline, over the ears, down to the nape */
+const SCARF_LINE: [number, number][] = [[0, 0.79], [0.55, 0.76], [1.1, 0.62], [1.57, 0.44], [2.3, 0.2], [Math.PI, 0.12]];
+const scarfLineY = (th: number): number => {
+  const a = Math.abs(Math.atan2(Math.sin(th), Math.cos(th)));
+  for (let i = 1; i < SCARF_LINE.length; i++) {
+    const [a1, y1] = SCARF_LINE[i];
+    const [a0, y0] = SCARF_LINE[i - 1];
+    if (a <= a1) return lerp(y0, y1, (a - a0) / (a1 - a0));
+  }
+  return SCARF_LINE[SCARF_LINE.length - 1][1];
+};
+
+/**
+ * Headscarf (mitpachat): covers all the hair (the hair is not built under it), its edge across the forehead and
+ * over the ears, gathered into a full shape at the back of the head with a knot at the nape.
+ */
+export function buildHeadscarf(b: Builder, h: HeadCtx): void {
+  const back = (th: number) => Math.max(0, -Math.cos(th));
+  // the gathered hair inside: fuller at the back, between the crown and the nape
+  const off = (th: number, y: number) =>
+    0.05 + 0.02 * smooth(0.6, 0.95, y) + 0.24 * Math.pow(back(th), 1.4) * Math.exp(-Math.pow((y - 0.55) / 0.24, 2));
+  // soft folds: darker in the grooves
+  const col = (th: number, t: number): RGB => {
+    const f = 0.9 + 0.1 * Math.cos(th * 7 + t * 2.5);
+    return [f, f, f];
+  };
+  const rows = shell(b, h, scarfLineY, off, col, [0.08, 0.2, 0.32, 0.44, 0.56, 0.68, 0.8, 0.9, 1.0]);
+  // a rolled hem: out and back in along the edge
+  const hem = shell(b, h, (th) => scarfLineY(th) - 0.012, (th, y) => off(th, y) + 0.014, () => [0.82, 0.82, 0.82], [1.0]);
+  const tuck = shell(b, h, (th) => scarfLineY(th) + 0.006, () => 0.006, () => [0.6, 0.6, 0.6], [1.0]);
+  b.loft('accent', [...rows, ...hem, ...tuck]);
+  b.cap('accent', rows[0], h.abs([0, 1.0 + 0.07, ZC - 0.01]), HEAD);
+  // the knot at the nape
+  const kc = h.scalp(Math.PI, 0.3);
+  const kr = [0.0, 0.075, 0.1, 0.075, 0.0];
+  const ky = [0.1, 0.07, 0.0, -0.07, -0.1];
+  const knot = kr.map((r, i) =>
+    b.ring(10, { c: h.abs([kc[0], kc[1] + ky[i], kc[2] - 0.11]), rx: Math.max(0.0005, r * h.u), w: HEAD, col: [0.85, 0.85, 0.85] }),
+  );
+  b.loft('accent', knot);
+}
+
+/** Kippah: a small round cap on the crown, a little towards the back. `hair`: how far the hair stands off the skull. */
+export function buildKippah(b: Builder, h: HeadCtx, hair: number): void {
+  // (tilted: its centre a little behind the top of the head)
+  const line = (th: number) => 0.925 + 0.04 * Math.cos(th);
+  const off = () => 0.012 + hair;
+  const rows = shell(b, h, line, off, (_th, t) => (t > 0.85 ? [0.7, 0.7, 0.7] : WHITE), [0.25, 0.55, 0.85, 1.0]);
+  b.loft('accent', rows);
+  b.cap('accent', rows[0], h.abs([0, 1.0 + off() * 0.8, ZC - 0.06]), HEAD);
+}
+
+/** the band of a brimmed hat: level all around, a little lower at the back */
+export const hatLineY = (th: number) => lerp(0.66, 0.77, (Math.cos(th) + 1) / 2);
+
+/** Brimmed hat: a crown standing above the head with a band, and a brim turned up a little at the sides. */
+export function buildHat(b: Builder, h: HeadCtx): void {
+  const N = 28;
+  const C: [number, number, number] = [0, 0.5, ZC];
+  const base: [number, number, number][] = [];
+  for (let j = 0; j <= N; j++) {
+    const th = Math.PI + (j / N) * Math.PI * 2;
+    const p = h.scalp(th, hatLineY(th));
+    const d = [p[0] - C[0], 0, p[2] - C[2]];
+    const l = Math.hypot(d[0], d[2]) || 1;
+    base.push([p[0] + (d[0] / l) * 0.05, p[1], p[2] + (d[2] / l) * 0.05]);
+  }
+  const ring = (f: (p: [number, number, number], th: number) => [number, number, number], col: RGB): number[] => {
+    const row = base.map((p, j) => {
+      const th = Math.PI + (j / N) * Math.PI * 2;
+      const a = h.abs(f(p, th));
+      return b.v(a[0], a[1], a[2], HEAD, col);
+    });
+    b.seam(row[0], row[N]);
+    return row;
+  };
+  // crown: straight-ish walls tapering to a rounded top (rows from the top down)
+  const top = 1.13;
+  const wall = (k: number, y: number, col: RGB) =>
+    ring((p) => [C[0] + (p[0] - C[0]) * k, y, C[2] + (p[2] - C[2]) * k - 0.02 * (1 - k)], col);
+  const crown = [wall(0.6, top + 0.01, WHITE), wall(0.86, top, WHITE), wall(0.93, top - 0.08, WHITE)];
+  const band0 = ring((p) => [p[0] * 0.985, p[1] + 0.1, p[2] * 0.985 + C[2] * 0.015], [0.35, 0.35, 0.35]);
+  const band1 = ring((p) => [p[0], p[1] + 0.012, p[2]], [0.35, 0.35, 0.35]);
+  const bandTop = ring((p) => [p[0] * 0.985, p[1] + 0.1, p[2] * 0.985 + C[2] * 0.015], WHITE);
+  b.loft('accent', [...crown, bandTop]);
+  b.loft('accent', [band0, band1]);
+  b.cap('accent', crown[0], h.abs([0, top + 0.02, ZC - 0.02]), HEAD);
+  // brim: out from the band, the sides turned up, the front and back a little down
+  const brim = (k: number, lift: number, col: RGB) =>
+    ring((p, th) => {
+      const out = 0.24 * k;
+      const d = [p[0] - C[0], p[2] - C[2]];
+      const l = Math.hypot(d[0], d[1]) || 1;
+      const side = Math.pow(Math.sin(th), 2);
+      return [p[0] + (d[0] / l) * out, p[1] + lift + out * (0.3 * side - 0.12 * (1 - side)), p[2] + (d[1] / l) * out];
+    }, col);
+  const upper = [brim(0, 0.012, WHITE), brim(0.5, 0.012, WHITE), brim(1, 0.012, WHITE)];
+  const lower = [brim(0, -0.006, [0.7, 0.7, 0.7]), brim(0.5, -0.006, [0.7, 0.7, 0.7]), brim(1, -0.006, [0.7, 0.7, 0.7])];
+  b.sheet('accent', upper, [0, 1, 0]);
+  b.sheet('accent', lower, [0, -1, 0]);
+  b.loft('accent', [upper[2], lower[2]]);
+}
+
 /** A ribbon bow. `o` origin, `r` right, `up`, `n` forward axes (unit, meters space); `size` in meters. */
 export function buildBow(
   b: Builder,

@@ -1,4 +1,4 @@
-import type { Accessory, BodyBuildStyle, BodyType, BottomStyle, CharacterLook, HairStyle, TopStyle } from '../characterTypes';
+import type { Accessory, BodyBuildStyle, BodyType, BottomStyle, CharacterLook, HairStyle, ShoeStyle, TopStyle } from '../characterTypes';
 
 /** A choice in the character creator: stable id + Hebrew label. */
 export interface Option<T extends string> {
@@ -21,17 +21,23 @@ export const BUILD_OPTIONS: Option<BodyBuildStyle>[] = [
   { id: 'athletic', label: 'ספורטיבי' },
 ];
 
-/** Face shapes of the realistic body (`CharacterLook.face` 0..3). */
-export const FACE_OPTIONS: Option<'0' | '1' | '2' | '3'>[] = [
+/** Face shapes of the realistic body (`CharacterLook.face` 0..5; men's faces 1, 3 and 5 carry stubble or a beard). */
+export const FACE_OPTIONS: Option<'0' | '1' | '2' | '3' | '4' | '5'>[] = [
   { id: '0', label: 'א' },
   { id: '1', label: 'ב' },
   { id: '2', label: 'ג' },
   { id: '3', label: 'ד' },
+  { id: '4', label: 'ה' },
+  { id: '5', label: 'ו' },
 ];
+/** number of face shapes */
+export const FACE_COUNT = FACE_OPTIONS.length;
 
 export const HAIR_STYLE_OPTIONS: Option<HairStyle>[] = [
   { id: 'ponytail', label: 'קוקו' },
   { id: 'short', label: 'קצר' },
+  { id: 'bob', label: 'קארה' },
+  { id: 'buzz', label: 'קצוץ' },
   { id: 'long', label: 'ארוך' },
   { id: 'bun', label: 'פקעת' },
   { id: 'curly', label: 'מתולתל' },
@@ -39,18 +45,34 @@ export const HAIR_STYLE_OPTIONS: Option<HairStyle>[] = [
   { id: 'bald', label: 'קירח' },
 ];
 
+/**
+ * Every outfit is modest, for every body: tops close at the base of the neck (front and back) and cover the
+ * shoulders and the midriff; trousers are long and the skirt and the dress reach mid-calf. Girls and women wear
+ * sleeves to the elbow or longer (no 'tshirt' for them: `topStyleOptions`). Nothing shorter is offered
+ * (tests/modesty.test.ts).
+ */
 export const TOP_STYLE_OPTIONS: Option<TopStyle>[] = [
   { id: 'tshirt', label: 'חולצה קצרה' },
+  { id: 'blouse', label: 'חולצה בשרוול 3/4' },
   { id: 'longsleeve', label: 'חולצה ארוכה' },
   { id: 'hoodie', label: 'קפוצ׳ון' },
-  { id: 'dress', label: 'שמלה' },
+  { id: 'dress', label: 'שמלה ארוכה' },
 ];
 
 export const BOTTOM_STYLE_OPTIONS: Option<BottomStyle>[] = [
-  { id: 'pants', label: 'מכנסיים' },
-  { id: 'shorts', label: 'מכנסיים קצרים' },
-  { id: 'skirt', label: 'חצאית' },
+  { id: 'pants', label: 'מכנסיים ארוכים' },
+  { id: 'skirt', label: 'חצאית ארוכה' },
 ];
+
+export const SHOE_STYLE_OPTIONS: Option<ShoeStyle>[] = [
+  { id: 'sneakers', label: 'נעלי ספורט' },
+  { id: 'flats', label: 'נעליים שטוחות' },
+  { id: 'sandals', label: 'סנדלים' },
+];
+const SHOE_STYLES = SHOE_STYLE_OPTIONS.map((o) => o.id);
+/** the look's shoes: its own choice, else flats under a skirt or a dress and sneakers with trousers */
+export const shoeStyleOf = (l: CharacterLook): ShoeStyle =>
+  l.shoeStyle && SHOE_STYLES.includes(l.shoeStyle) ? l.shoeStyle : l.topStyle === 'dress' || l.bottomStyle === 'skirt' ? 'flats' : 'sneakers';
 
 export const ACCESSORY_OPTIONS: Option<Accessory>[] = [
   { id: 'none', label: 'בלי' },
@@ -58,7 +80,16 @@ export const ACCESSORY_OPTIONS: Option<Accessory>[] = [
   { id: 'cap', label: 'כובע מצחייה' },
   { id: 'backpack', label: 'תיק גב' },
   { id: 'bow', label: 'סרט' },
+  { id: 'headscarf', label: 'מטפחת' },
+  { id: 'kippah', label: 'כיפה' },
+  { id: 'hat', label: 'כובע' },
 ];
+
+/** accessories drawn in the accessory colour */
+export const COLORED_ACCESSORIES: readonly Accessory[] = ['cap', 'backpack', 'bow', 'headscarf', 'kippah', 'hat'];
+/** colours a kippah / a hat is usually seen in */
+const KIPPAH_COLORS = ['#3a3a3c', '#1f2a44', '#f4f4f2', '#3d7fc4', '#2a2a2a'];
+const HAT_COLORS = ['#3a3a3c', '#8a6a4a', '#f4f4f2', '#2f3a4a', '#c9b48a'];
 
 /** Realistic skin tones, light → dark. */
 export const SKIN_TONES: string[] = ['#f3d0b6', '#edc3a2', '#e8b996', '#dba57e', '#c98d62', '#a56c43', '#7e5030', '#56351f'];
@@ -74,6 +105,31 @@ export const BOTTOM_COLORS: string[] = ['#3f5f8a', '#2c3550', '#6f8fb5', '#3a3a3
 export const SHOE_COLORS: string[] = ['#f4f4f2', '#3a3a3c', '#e24a3b', '#3d7fc4', '#f2b33d', '#7cc47f', '#e884b0', '#8a6a4a'];
 
 export const ACCESSORY_COLORS: string[] = ['#d9483b', '#3d7fc4', '#f2b33d', '#7cc47f', '#e884b0', '#8a5fc0', '#3a3a3c', '#f4f4f2'];
+
+const isFemale = (body: BodyType) => body === 'girl' || body === 'woman';
+/** the tops offered to a body: girls and women only with sleeves to the elbow or longer */
+const TOPS_FEMALE: readonly TopStyle[] = ['blouse', 'longsleeve', 'hoodie', 'dress'];
+const TOPS_MALE: readonly TopStyle[] = ['tshirt', 'longsleeve', 'hoodie', 'dress', 'blouse'];
+const BOTTOM_STYLES: readonly BottomStyle[] = ['pants', 'skirt'];
+
+/** The top styles the creator offers to a body (girls and women: no short sleeves). */
+export function topStyleOptions(body: BodyType): Option<TopStyle>[] {
+  return isFemale(body) ? TOP_STYLE_OPTIONS.filter((o) => o.id !== 'tshirt') : TOP_STYLE_OPTIONS.filter((o) => o.id !== 'blouse');
+}
+
+/**
+ * The modest equivalent of any look (saved looks may name styles that are no longer offered): shorts become long
+ * trousers, a girl's or woman's short sleeves sleeves to below the elbow, unknown tops / bottoms the plain ones.
+ * Returns the same object when nothing changes.
+ */
+export function modestLook<T extends CharacterLook>(look: T): T {
+  const tops = isFemale(look.body) ? TOPS_FEMALE : TOPS_MALE;
+  const topOk = tops.includes(look.topStyle);
+  const bottomOk = BOTTOM_STYLES.includes(look.bottomStyle);
+  if (topOk && bottomOk) return look;
+  const top: TopStyle = topOk ? look.topStyle : isFemale(look.body) ? (look.topStyle === 'tshirt' ? 'blouse' : 'longsleeve') : 'tshirt';
+  return { ...look, topStyle: top, bottomStyle: bottomOk ? look.bottomStyle : 'pants' };
+}
 
 /** Small deterministic PRNG (mulberry32). */
 function prng(seed: number): () => number {
@@ -109,16 +165,25 @@ export function randomLook(seed?: number): CharacterLook {
     ? weighted<HairStyle>([['ponytail', 3], ['long', 3], ['bun', 2], ['braids', body === 'girl' ? 3 : 1], ['curly', 2], ['short', 1]])
     : weighted<HairStyle>([['short', 6], ['curly', 2], ['bald', body === 'man' ? 1.5 : 0.1], ['long', 0.5]]);
   const topStyle = fem
-    ? weighted<TopStyle>([['tshirt', 3], ['longsleeve', 2], ['hoodie', 2], ['dress', 3]])
+    ? weighted<TopStyle>([['blouse', 3], ['longsleeve', 2], ['hoodie', 2], ['dress', 3]])
     : weighted<TopStyle>([['tshirt', 4], ['longsleeve', 2], ['hoodie', 3]]);
-  const bottomStyle = fem
-    ? weighted<BottomStyle>([['pants', 3], ['shorts', 2], ['skirt', 2]])
-    : weighted<BottomStyle>([['pants', 4], ['shorts', 3]]);
+  // (one draw for both, as before: the other choices of a seed stay what they were)
+  const bottomStyle = fem ? weighted<BottomStyle>([['pants', 3], ['skirt', 4]]) : weighted<BottomStyle>([['pants', 1]]);
   // natural hair colours mostly; the fun ones are rare
   const hair = r() < 0.06 ? pick(HAIR_COLORS.slice(10)) : pick(HAIR_COLORS.slice(0, body === 'woman' || body === 'man' ? 10 : 8));
   const skin = pick(SKIN_TONES);
   const dark = SKIN_TONES.indexOf(skin) >= 5;
-  const accessory = weighted<Accessory>([['none', 5], ['glasses', 1.5], ['cap', 1.5], ['backpack', body === 'girl' || body === 'boy' ? 2 : 0.7], ['bow', fem ? 1.2 : 0]]);
+  const male = body === 'man' || body === 'boy';
+  const accessory = weighted<Accessory>([
+    ['none', 5],
+    ['glasses', 1.5],
+    ['cap', 1.5],
+    ['backpack', body === 'girl' || body === 'boy' ? 2 : 0.7],
+    ['bow', fem ? 1.2 : 0],
+    ['headscarf', body === 'woman' ? 1.4 : 0],
+    ['kippah', male ? 1.4 : 0],
+    ['hat', body === 'woman' || body === 'man' ? 0.6 : 0.2],
+  ]);
   const look: CharacterLook = {
     body,
     skin,
@@ -132,9 +197,12 @@ export function randomLook(seed?: number): CharacterLook {
     accessory,
     eyes: dark ? pick(EYE_COLORS.slice(0, 3)) : pick(EYE_COLORS),
   };
-  if (accessory === 'cap' || accessory === 'backpack' || accessory === 'bow') look.accessoryColor = pick(ACCESSORY_COLORS);
+  if (COLORED_ACCESSORIES.includes(accessory))
+    look.accessoryColor = pick(accessory === 'kippah' ? KIPPAH_COLORS : accessory === 'hat' ? HAT_COLORS : ACCESSORY_COLORS);
   // (drawn last: the choices above stay what they were for a seed)
   look.build = weighted<BodyBuildStyle>([['regular', 5], ['slim', 2], ['heavy', 1.5], ['athletic', 1.5]]);
-  look.face = Math.floor(r() * 4);
+  look.face = Math.floor(r() * FACE_COUNT);
+  const skirtLike = look.topStyle === 'dress' || look.bottomStyle === 'skirt';
+  look.shoeStyle = weighted<ShoeStyle>(skirtLike ? [['flats', 5], ['sandals', 2.5], ['sneakers', 2.5]] : [['sneakers', 6], ['flats', fem ? 1.5 : 0.5], ['sandals', 1.5]]);
   return look;
 }

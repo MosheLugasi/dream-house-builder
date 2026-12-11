@@ -42,7 +42,8 @@ function startWorker(): Worker | null {
       pending.clear();
     };
     const bytes = data.raw.slice();
-    w.postMessage({ type: 'init', bytes }, [bytes.buffer]);
+    const hair = data.hair?.raw.slice();
+    w.postMessage({ type: 'init', bytes, hair }, hair ? [bytes.buffer, hair.buffer] : [bytes.buffer]);
     worker = w;
   } catch {
     worker = null;

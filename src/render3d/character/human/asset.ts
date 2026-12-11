@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { assetTier, assetUrl, hasDom, loadTexture } from '../../../assets/loader';
 import { HumanData } from './data';
+import { HairData, type HairProxyName } from './hairData';
 
 export interface HumanTextures {
   /** skin detail (linear RGB around 0.5 = ×1; tinted by the skin colour) */
@@ -23,6 +24,10 @@ export interface HumanTextures {
   denim: THREE.Texture | null;
   fleece: THREE.Texture | null;
 }
+
+/** hair card textures (grey shading + coverage; tinted by the hair colour), per hair style */
+export const hairTextures: Partial<Record<HairProxyName, THREE.Texture>> = {};
+const HAIR_STYLES: HairProxyName[] = ['short-m', 'short-f', 'buzz', 'bob', 'long', 'ponytail', 'braid', 'afro', 'bun'];
 
 let data: HumanData | null = null;
 let loading: Promise<HumanData | null> | null = null;
@@ -108,11 +113,27 @@ export function preloadHumans(): Promise<HumanData | null> {
             .catch(() => undefined),
         ),
       );
+      // the hair cards are optional: without them the procedural hair is used
+      const hair = fetch(assetUrl('people/hair.bin'))
+        .then(async (r) => (r.ok ? new HairData(await gunzip(await r.arrayBuffer())) : null))
+        .catch(() => null);
+      const hairTexs = Promise.all(
+        HAIR_STYLES.map((name) =>
+          loadTexture(peoplePath(`people/hair-${name}.webp`), { srgb: true, anisotropy: 4 })
+            .then((t) => {
+              t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+              t.needsUpdate = true;
+              hairTextures[name] = t;
+            })
+            .catch(() => undefined),
+        ),
+      );
       const res = await fetch(assetUrl('people/humans.bin'));
       if (!res.ok) throw new Error(`humans.bin: ${res.status}`);
       const bytes = await gunzip(await res.arrayBuffer());
       const d = new HumanData(bytes);
-      await texs;
+      d.hair = await hair;
+      await Promise.all([texs, hairTexs]);
       installHumanData(d);
       return d;
     } catch (err) {
