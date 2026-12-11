@@ -102,6 +102,8 @@ async function renderOne(id: string): Promise<string | null> {
   const dir = new THREE.Vector3(...(extra?.dir ?? [0.62, 0.52, 0.78])).normalize();
   c.camera.position.copy(center).addScaledVector(dir, dist);
   c.camera.lookAt(center);
+  // vehicles (long ones reach the corners of the bounding sphere's view): fit the box itself, with a margin
+  if (def?.vehicle) fitBox(c.camera, box, dir, 0.84);
   try {
     await c.renderer.compileAsync(c.scene, c.camera);
     c.renderer.render(c.scene, c.camera);
@@ -113,6 +115,50 @@ async function renderOne(id: string): Promise<string | null> {
     c.slot.clear();
     if (extra) obj.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
   }
+}
+
+/**
+ * Point `camera` along -`dir` so that the corners of `box` fill `fill` of the view (centred on them):
+ * the distance where every corner fits, then the view moved onto the middle of the projected corners.
+ */
+function fitBox(camera: THREE.PerspectiveCamera, box: THREE.Box3, dir: THREE.Vector3, fill: number): void {
+  const f = dir.clone().negate();
+  const r = new THREE.Vector3().crossVectors(f, camera.up).normalize();
+  const u = new THREE.Vector3().crossVectors(r, f);
+  const t = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * fill;
+  const center = box.getCenter(new THREE.Vector3());
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i < 8; i++) {
+    const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(center);
+    pts.push(new THREE.Vector3(p.dot(r), p.dot(u), p.dot(f)));
+  }
+  let target = center.clone();
+  let d = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    d = 0;
+    for (const p of pts) d = Math.max(d, Math.abs(p.x) / t - p.z, Math.abs(p.y) / t - p.z);
+    // re-centre on the projected corners (then fit again around the new centre)
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    for (const p of pts) {
+      const k = 1 / (d + p.z);
+      x0 = Math.min(x0, p.x * k);
+      x1 = Math.max(x1, p.x * k);
+      y0 = Math.min(y0, p.y * k);
+      y1 = Math.max(y1, p.y * k);
+    }
+    const sx = ((x0 + x1) / 2) * d;
+    const sy = ((y0 + y1) / 2) * d;
+    target = target.addScaledVector(r, sx).addScaledVector(u, sy);
+    for (const p of pts) {
+      p.x -= sx;
+      p.y -= sy;
+    }
+  }
+  camera.position.copy(target).addScaledVector(dir, d);
+  camera.lookAt(target);
 }
 
 function pump(): void {

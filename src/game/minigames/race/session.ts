@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getFurniture, resolveColors } from '../../../catalog';
+import { paceOf } from '../../../physics/vehicleSim';
 import { GANTRY_LIGHTS } from '../../../catalog/items/_gameARace';
 import type { WalkBox } from '../../../render3d/WalkController';
 import type { MiniGameContext, MiniGameSession } from '../types';
@@ -48,13 +49,26 @@ const CHOICES: Choice[] = [
     kind: 'car',
     key: 'Digit1',
     label: '🚗 מכונית מירוץ',
-    catalogId: 'car-compact',
+    catalogId: 'race-gt',
     colorKey: 'body',
     playerColor: '#f2c230',
     drive: { vmax: 20, accel: 5.2, brake: 9, grip: 9.5 },
     laneMax: 1.8,
     width: 1.05,
     rows: [-5.5, -13],
+    side: 1.5,
+  },
+  {
+    kind: 'car',
+    key: 'Digit4',
+    label: '🏎️ פורמולה',
+    catalogId: 'race-formula',
+    colorKey: 'body',
+    playerColor: '#f2c230',
+    drive: { vmax: 23, accel: 6.4, brake: 10.5, grip: 11.5 },
+    laneMax: 1.8,
+    width: 1.0,
+    rows: [-6, -14],
     side: 1.5,
   },
   {
@@ -164,8 +178,8 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
 
   // ---- choosing a vehicle ----------------------------------------------------------------------
   ctx.ui.set({
-    lines: ['בחרו כלי למירוץ:', `1 – ${CHOICES[0].label}`, `2 – ${CHOICES[1].label}`, `3 – ${CHOICES[2].label}`],
-    hint: 'מקשים 1 / 2 / 3 – או לעלות (E) על כלי שחונה בפיטס',
+    lines: ['בחרו כלי למירוץ:', ...[...CHOICES].sort((a, b) => a.key.localeCompare(b.key)).map((c) => `${c.key.slice(5)} – ${c.label}`)],
+    hint: 'מקשים 1 / 2 / 3 / 4 – או לעלות (E) על כלי שחונה בפיטס',
     timer: null,
   });
   ctx.ui.banner('🏁 בחרו כלי למירוץ!', 2200);
@@ -183,6 +197,11 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
   };
 
   const setup = (c: Choice) => {
+    // a motor vehicle races with its real performance and the rivals get one just as quick (vehicleSim#paceOf);
+    // the pedalled and kicked ones keep the game's numbers
+    const motor = c.kind === 'car';
+    const base = getFurniture(c.catalogId);
+    if (motor && base) choice = c = { ...c, drive: { ...paceOf(base) } };
     const p = ctx.project();
     const net = roadNet(p.site.roads);
     const sign = p.site.props.find((f) => f.catalogId === 'game-sign-race');
@@ -210,7 +229,7 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
     // the grid: three rivals and the player at the back
     const C = circuit;
     const slot = (k: number) => ({ s: c.rows[k >> 1], lat: k % 2 ? c.side : -c.side });
-    const tune = { maxSpeed: c.drive.vmax, acceleration: c.drive.accel };
+    const tune = motor ? undefined : { maxSpeed: c.drive.vmax, acceleration: c.drive.accel };
     RIVALS.forEach((r, n) => {
       const v = makeVehicle(ctx, `mg-race-ai-${n}`, c.catalogId, { [c.colorKey]: r.color }, tune);
       if (!v) return;
@@ -699,7 +718,7 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
         const v = ctx.walk.currentVehicle;
         if (v && !v.id.startsWith('mg-race')) {
           const k = v.def.vehicle?.kind;
-          const c = CHOICES.find((x) => x.kind === (k === 'bus' || k === 'other' || k === 'truck' || k === 'quad' || k === 'motorcycle' ? 'car' : k));
+          const c = CHOICES.find((x) => x.catalogId === v.def.id) ?? CHOICES.find((x) => x.kind === (k === 'bus' || k === 'other' || k === 'truck' || k === 'quad' || k === 'motorcycle' ? 'car' : k));
           if (c) choose(c);
         }
         return;

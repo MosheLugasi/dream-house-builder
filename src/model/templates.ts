@@ -200,7 +200,7 @@ function twoStoreyHouse(): Building {
   L.put('sofa-corner', 1.6, 6.3, FACE.N);
   L.put('rug', 2.4, 4.6);
   L.put('coffee-table', 2.4, 4.7);
-  L.put('tv-console', 3.2, 0.36);
+  L.put('tv-console', 2.9, 0.36);
   L.put('dining-table', 4.2, 2.6, FACE.W);
   for (const y of [2.05, 2.6, 3.15]) {
     L.put('dining-chair', 3.47, y, FACE.E);
@@ -208,6 +208,8 @@ function twoStoreyHouse(): Building {
   }
   L.put('plant-large', 0.8, 0.9);
   L.put('pendant-lamp', 4.2, 2.6);
+  // a home lift in the corner by the kitchen wall, up to the parents' bedroom
+  L.put('lift-home', 5.165, 0.835, FACE.W);
   L.put('ceiling-light', 2.4, 5.4);
   // kitchen along the top wall
   for (const [id, x] of [['fridge', 6.6], ['kitchen-base', 7.3], ['kitchen-sink', 8.0], ['kitchen-stove', 8.7], ['kitchen-drawers', 9.3]] as const) {
@@ -248,9 +250,9 @@ function twoStoreyHouse(): Building {
   // balconies: glass in front of the kids' room (its window becomes a sliding door), a French one at the parents'
   U.balcony(ubottom, 'glass', 7.0, { width: 4.2, depth: 1.5 });
   U.balcony(uleft, 'juliet', 6.0, { width: 1.7 });
-  U.put('bed-double', 3, 1.19, FACE.S);
-  U.put('nightstand', 1.75, 0.33);
-  U.put('nightstand', 4.25, 0.33);
+  U.put('bed-double', 2.7, 1.19, FACE.S);
+  U.put('nightstand', 1.45, 0.33);
+  U.put('nightstand', 3.95, 0.33);
   U.put('wardrobe', 3.6, 3.62, FACE.N);
   U.put('ceiling-light', 3, 2.2);
   U.put('bunk-bed', 1.19, 4.58, FACE.E);

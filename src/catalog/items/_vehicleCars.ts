@@ -401,7 +401,7 @@ function familyStatic(c: Colors): THREE.Object3D {
 
 /** Photographic four-door family sedan (see public/assets/CREDITS.md). */
 const SEDAN_SEAT = { hipX: 0.39, hipZ: 0.26, seatY: 0.48 };
-const SEDAN: CarModel = {
+export const SEDAN: CarModel = {
   file: 'sedan',
   wheelX: 0.77,
   zf: 1.343,
@@ -418,6 +418,11 @@ const SEDAN: CarModel = {
     rearBench(k, seat, 1.4, -0.62, 0.48, 0.23);
   },
 };
+
+/** A vehicle on the photographic sedan (`model`: `SEDAN` or a variant of it with extras). */
+export function sedanCar(id: string, c: Colors, model: CarModel, size: { w: number; d: number; h: number }): THREE.Group {
+  return modelCar(id, c, model, { key: 'car-family', statics: () => familyStatic(c), wheel: FAMILY_WHEEL, rimMat: VM.alloy() }, size);
+}
 
 export const carFamily: FurnitureDef = {
   id: 'car-family',
@@ -438,8 +443,7 @@ export const carFamily: FurnitureDef = {
     cameraDistance: 7.5,
     prompt: 'לנהוג במכונית',
   },
-  build: ({ colors: c }) =>
-    modelCar('car-family', c, SEDAN, { key: 'car-family', statics: () => familyStatic(c), wheel: FAMILY_WHEEL, rimMat: VM.alloy() }, carFamily.size),
+  build: ({ colors: c }) => sedanCar('car-family', c, SEDAN, carFamily.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
       carPlan(ctx, c.body, 1.92, 4.6, { cowl: 1.28, roofF: 0.6, roofR: -0.8, tail: -1.3, zf: SEDAN.zf, zr: SEDAN.zr, wheelR: SEDAN.radius, rf: 0.34, rr: 0.24 });

@@ -610,6 +610,7 @@ export class PhysicsWorld implements WalkPhysics {
       prev.sim = null;
       prev.air = null;
       prev.body.enableCcd(!prev.profile.planar);
+      prev.body.setLinearDamping(prev.profile.linearDamping);
       if (!prev.profile.planar) {
         // two-wheelers become ordinary props again (they can fall over)
         prev.body.setEnabledTranslations(true, true, true, true);
@@ -625,6 +626,9 @@ export class PhysicsWorld implements WalkPhysics {
     rec.driven = true;
     rec.displaced = true;
     rec.body.enableCcd(true);
+    // the driver's model has its own air drag and rolling resistance: the body's damping (0.05/s, 2.5 m/s²
+    // of extra braking at 180 km/h) would keep it from its real acceleration and top speed
+    rec.body.setLinearDamping(0);
     if (!rec.profile.planar) {
       // ridden two-wheelers stay upright like the cars
       const p = rec.body.translation();

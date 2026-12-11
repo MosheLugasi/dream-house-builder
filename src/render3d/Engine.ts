@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Realism, snapToShadowTexels } from './render/Realism';
 import { needsUpload, ShaderWarmup } from './render/ShaderWarmup';
+import { warmVehicles } from './vehicleWarmup';
 import { FrameGovernor, NEUTRAL_STEP, startLevelFor } from './render/AdaptiveQuality';
 import { benchmarkGpu, collectDeviceInfo, deviceTier, type DeviceTier } from './render/deviceTier';
 import { loadAutoLevel, saveAutoLevel, useQualityInfo, type Quality } from '../store/quality';
@@ -58,6 +59,7 @@ import { VehicleSummoner } from './VehicleSummoner';
 import { findSpawnSpot } from './vehicleSpots';
 import { useVehicles, type VehicleRequest } from '../store/vehicles';
 import { Interactions } from './Interactions';
+import { Lifts } from './Lifts';
 import { itemEvents } from './ItemLayer';
 import { PlotEdges } from './plotEdges';
 import { sound } from '../audio/sound';
@@ -68,6 +70,7 @@ import { DAY_MOMENTS, momentOf, type TimeOfDay } from './dayMoments';
 import { DriveSystem, isRepairSpot } from './drive/DriveSystem';
 import { groundKindAt } from './drive/ground';
 import { useDriveSettings } from '../store/driveSettings';
+import { gameTicks } from './gameTicks';
 export { DAY_MOMENTS, momentOf, type TimeOfDay };
 
 const EMOTES: Record<string, { activity: Activity; seconds: number; text: string }> = {
@@ -106,6 +109,8 @@ export class Engine {
   private clockTimer = 0;
   private lampKey: unknown[] = [];
   readonly interactions: Interactions;
+  /** lifts in walk mode: cabins, landing doors, rides (render3d/Lifts.ts) */
+  readonly lifts = new Lifts();
   readonly games: MiniGames;
   private photoPending = false;
   private particles = new Particles();
@@ -164,11 +169,15 @@ export class Engine {
   private walkProject: unknown = null;
   private nearBuildings = new Set<string>();
   private nearTimer = 0;
+  /** CPU ms per walk-mode game tick (smoothed) */
+  private tickMs = 0;
   private pendingSpawn: { start: Vec2; y: number; yaw: number } | null = null;
   private windowGlow = -1;
   /** compiles shaders ahead of the frames that need them (see render/ShaderWarmup.ts) */
   readonly warm: ShaderWarmup;
   private warmTimer = 0;
+  /** the catalog vehicles' shaders were queued (once walking, when the warm-up is idle) */
+  private vehiclesWarm = false;
   /** the post-processing passes have drawn once (their own shaders are compiled) */
   private passesWarm = false;
   private preparing = false;
@@ -288,6 +297,8 @@ export class Engine {
     this.scene.add(this.walk.character.root);
     this.walk.onShortcut = (code) => this.shortcut(code);
     this.interactions = new Interactions(this.scene);
+    this.lifts.pets = this.interactions;
+    this.interactions.extraChoices = (busy) => this.lifts.choices(busy);
     // driving: damage, tyre marks, repairs (play state, see render3d/drive/)
     this.drive = new DriveSystem(this.walk, this.interactions.particles);
     this.scene.add(this.drive.group);
@@ -334,9 +345,13 @@ export class Engine {
       add: (entry) => {
         const def = getFurniture(entry.item.catalogId);
         if (def) this.interactions.register(entry.item, def, entry.holder, (entry.holder.userData.body as THREE.Object3D) ?? entry.holder, null);
+        if (def?.lift) this.lifts.register(entry.item, def, entry.holder);
       },
       move: (entry) => this.interactions.updateItem(entry.item),
-      remove: (id) => this.interactions.unregister(id),
+      remove: (id) => {
+        this.interactions.unregister(id);
+        this.lifts.unregister(id);
+      },
     };
 
     const el = renderer.domElement;
@@ -481,6 +496,8 @@ export class Engine {
   private frame(): void {
     this.clock.update();
     const dt = this.clock.getDelta();
+    const ticks = this.mode === 'walk' ? gameTicks(dt, this.tickMs) : { n: 1, h: dt };
+    let tickCpu = 0;
     if (this.mode === 'walk') {
       this.nearTimer -= dt;
       if (this.nearTimer <= 0) {
@@ -503,12 +520,19 @@ export class Engine {
       const walk = this.walk;
       walk.night = this.atmosphere.night;
       walk.driveAssist = useDriveSettings.getState().assist;
-      walk.update(dt);
-      this.games.update(dt);
-      this.stars.update(dt, walk);
-      this.summoner.update();
-      this.traffic.update(dt, walk, () => audio.play('horn', { volume: 0.45 }), this.summoner.vehicle?.holder.position);
-      this.drive.update(dt, { night: this.atmosphere.night, listener: this.camera.position });
+      // a long frame (a slow machine) runs as several game ticks: game time keeps pace with real time
+      const t0 = performance.now();
+      for (let i = 0; i < ticks.n; i++) {
+        // (the lifts first: a rider's tick reads where the cabin is now)
+        this.lifts.update(ticks.h);
+        walk.update(ticks.h);
+        this.games.update(ticks.h);
+        this.stars.update(ticks.h, walk);
+        this.summoner.update();
+        this.traffic.update(ticks.h, walk, () => audio.play('horn', { volume: 0.45 }), this.summoner.vehicle?.holder.position);
+        this.drive.update(ticks.h, { night: this.atmosphere.night, listener: this.camera.position });
+      }
+      tickCpu = performance.now() - t0;
       if (this.drive.added) {
         // (dents' scuff overlays, a fallen bumper: their shaders are prepared before they are drawn)
         this.drive.added = false;
@@ -528,7 +552,13 @@ export class Engine {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
-    this.interactions.update(dt, this.mode === 'walk' ? this.walk.character.root.position : null);
+    const t1 = performance.now();
+    for (let i = 0; i < ticks.n; i++) this.interactions.update(ticks.h, this.mode === 'walk' ? this.walk.character.root.position : null);
+    if (this.mode === 'walk') {
+      // what a tick costs lately (gameTicks keeps the ticks within a share of the frame)
+      const per = (tickCpu + performance.now() - t1) / ticks.n;
+      this.tickMs = this.tickMs > 0 ? this.tickMs * 0.8 + per * 0.2 : per;
+    }
     this.updateSun();
     const walking = this.mode === 'walk';
     const lampLight = walking ? this.lights.brightnessAt(this.walk.character.root.position, this.atmosphere.night) : 0;
@@ -542,6 +572,10 @@ export class Engine {
       this.warm.scan(this.scene);
     }
     this.warm.pump(this.scene, this.camera, this.realism.sceneTarget(), this.warm.holding ? 14 : 5);
+    if (walking && !this.vehiclesWarm && !this.warm.busy) {
+      this.vehiclesWarm = true;
+      warmVehicles(this.warm);
+    }
     const holding = this.warm.holding;
     if (holding !== this.preparing) {
       this.preparing = holding;
@@ -775,6 +809,8 @@ export class Engine {
   }
 
   private shortcut(code: string): boolean {
+    // standing in a lift: the numbers choose floors
+    if (this.lifts.key(code)) return true;
     if (EMOTES[code]) {
       this.emote(code);
       return true;
@@ -1201,9 +1237,11 @@ export class Engine {
   private buildWalkWorld(): WalkWorld {
     const { project } = useStore.getState();
     const world = emptyWorld();
+    this.lifts.beginWorld();
     const roads = this.roads;
     const rq = this.rq;
     world.groundAt = (x, y) => rq.groundAt(x, y);
+    world.half = project.site.size;
     world.items = [];
     // sidewalks are raised: props standing on them rest on these (physics)
     world.raised = [];
@@ -1221,6 +1259,7 @@ export class Engine {
     world.surfaceAt = (x, y, feetY) => this.surfaceAt(x, y, feetY);
     world.occluders = [this.buildingsGroup];
 
+    let liftDecks: Array<{ level: number; poly: Vec2[] }> = [];
     const addItem = (
       f: FurnitureItem,
       origin: Pick<Building, 'x' | 'y' | 'rotation'>,
@@ -1243,6 +1282,12 @@ export class Engine {
       if (!ridden) world.seats.push(...seatsOf(def, p.x, p.y, rot, floorY, f.elevation, f.id, placedSeats(def, f, anchors)));
       // pets walk around and balls roll: they are not fixed obstacles
       if (def.actions?.some((a) => a.kind === 'pet' || a.kind === 'ball')) return;
+      if (def.lift) {
+        // the shaft, its landing doors, and the cabin floor on the upper floors it serves
+        const at = home ? home.levels.findIndex((l) => l.furniture.includes(f)) : -1;
+        liftDecks.push(...this.lifts.addToWorld(world, f, def, p, rot, floorY, at >= 0 ? home!.levels : null, Math.max(0, at)));
+        return;
+      }
       if (def.stair && rise !== null) {
         world.stairs.push({ x: p.x, y: p.y, rotation: rot, w: def.size.w, d: def.size.d, type: def.stair.type, y0: floorY, y1: floorY + rise });
         const bars = stairBarriers(def.stair.type, def.size.w, def.size.d);
@@ -1275,6 +1320,7 @@ export class Engine {
     for (const b of project.buildings) {
       const bv = this.buildings.get(b.id);
       const floors: WalkWorld['floors'][number] = { levels: [] };
+      liftDecks = [];
       b.levels.forEach((lvl, i) => {
         const y = levelElevation(b, i);
         const top = i === b.levels.length - 1;
@@ -1293,6 +1339,7 @@ export class Engine {
         const decks = deck.floors.map((poly) => poly.map((p) => toSite(b, p)));
         floors.levels.push({ y, rooms: getGraph(lvl.walls).rooms.map((r) => r.polygon.map((p) => toSite(b, p))), ...(decks.length ? { decks } : {}) });
       });
+      for (const d of liftDecks) if (floors.levels[d.level]) (floors.levels[d.level].decks ??= []).push(d.poly);
       world.floors.push(floors);
     }
     const origin = { x: 0, y: 0, rotation: 0 };
@@ -1488,12 +1535,14 @@ export class Engine {
       this.camera.fov = 62;
       this.camera.updateProjectionMatrix();
       this.interactions.enterWalk(this.walk, this.walk.world);
+      this.lifts.enterWalk(this.walk);
       this.startPhysics();
       this.interactions.particles.setViewport(this.height * this.renderer.getPixelRatio(), this.camera.fov);
     } else {
       this.games.stop();
       this.drive.reset();
       this.interactions.exitWalk();
+      this.lifts.exitWalk();
       this.walk.disable();
       // play state: the summoned vehicle goes, borrowed cars go back to the traffic
       this.summoner.clear(this.walk.world);

@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import type { Engine } from '../render3d/Engine';
 import { DAY_MOMENTS, momentOf } from '../render3d/dayMoments';
 import { audio } from '../audio';
+import { DriveGauges, useDriving } from './DriveGauges';
 import { WalkExtras } from './GameHud';
 import { MiniGamesButton } from './MiniGameHud';
 import { VehiclesButton } from './VehiclePicker';
+import { LiftPanel } from './LiftPanel';
 import { useStore } from '../store/store';
 import { useWalk } from '../store/walk';
 import { sound } from '../audio/sound';
@@ -136,6 +138,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
   const setMode = useStore((s) => s.setMode);
   const [helpOpen, setHelpOpen] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
+  const driving = useDriving(engine);
   useEffect(() => {
     if (!flash) return;
     setFlashOn(true);
@@ -179,7 +182,8 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
       </div>
       {score > 0 && <div className="score">⭐ {score}</div>}
 
-      {!instrument && (
+      {driving && <DriveGauges engine={engine} />}
+      {!instrument && !driving && (
         <div className="emote-bar">
           {EMOTES.map((e) => (
             <button key={e.code} title={`${e.label} (${e.key})`} onClick={() => engine?.emote(e.code)}>
@@ -215,6 +219,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
       )}
 
       <InstrumentPanel engine={engine} />
+      <LiftPanel />
 
       <div className="toasts">
         {toasts.map((t) => (
@@ -238,6 +243,9 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
           </div>
           <div>
             <kbd>1</kbd>–<kbd>5</kbd> – תנועות · <kbd>C</kbd> – לקרוא לחיות · <kbd>P</kbd> – צילום · <kbd>N</kbd> – יום/לילה · <kbd>M</kbd> – שקט
+          </div>
+          <div>
+            מעלית: <kbd>E</kbd> ליד הדלת – להזמין · בפנים <kbd>0</kbd>–<kbd>9</kbd> – לבחור קומה
           </div>
           <div>
             <kbd>B</kbd> – לבחור כלי רכב · ברכב: <kbd>רווח</kbd> – בלם יד · <kbd>H</kbd> – צופר · <kbd>Q</kbd> – סירנה / מנגינה · <kbd>X</kbd> – תיקון · <kbd>E</kbd> – לרדת
