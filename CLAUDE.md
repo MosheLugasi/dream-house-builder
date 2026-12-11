@@ -59,9 +59,8 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
 - Quality: "auto" (default) starts by the device tier (`render3d/render/deviceTier.ts`) and steps down / carefully back up via
   `render3d/render/AdaptiveQuality.ts` (resolution first); the idle editor draws less often. Downloads follow the network tier
   (`src/assets/tiers.ts`): every new texture needs a `*-lo.webp` half-size copy (`loader.ts#tieredPath`).
-- Streaming: every asset goes through the download queue (`assets/downloads.ts` priorities; preloads use `PRIORITY.ahead`, parked
-  on slow links) and a downloaded model is swapped in with `applySoon(fn, placeOf(root))` (frame budget, nearest first), never
-  straight from a promise. Offline / installable: `src/pwa/` (the build writes `sw.js`; the dev server has no worker).
+- Streaming: fetch assets via `loader.ts` (queue in `assets/downloads.ts`; preloads `PRIORITY.ahead`), swap models in with
+  `applySoon(fn, placeOf(root))`, never straight from a promise. Offline / installable: `src/pwa/` (build writes `sw.js`).
 - Streets: grid cells `Site.roads` + the optional network `Site.streets` (curves, junctions, roundabouts, bridges); every consumer
   reads both through `model/roads/query.ts#roadQuery(site)` (ground, lanes, walk decks). 3D `render3d/roads/`, editing `model/roads/edit.ts`.
 - Neighborhood mini-games: `src/game/minigames/` (contract `types.ts`, one folder per game, venues installed into plots by
