@@ -39,6 +39,7 @@ import { STRUCTURE } from './items/structure';
 import { PLAYGROUND } from './items/playground';
 import { STREET } from './items/street';
 import { PUBLIC } from './items/public';
+import { CITY } from './items/city';
 import { VEHICLES } from './items/vehicles';
 import { REAL_PETS } from './items/realpets';
 
@@ -219,6 +220,7 @@ const RAW: FurnitureDef[] = [
   ...PLAYGROUND,
   ...STREET,
   ...PUBLIC,
+  ...CITY,
   ...VEHICLES,
   ...GAME_SIGNS,
   ...GAME_ITEMS_A,
