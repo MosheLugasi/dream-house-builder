@@ -1,8 +1,9 @@
 # Asset credits and licences
 
 Every file under `public/assets/` was downloaded once, converted for the web and committed; nothing is fetched
-from the network at runtime. All files are **CC0 1.0** (public domain dedication) except the plant models,
-which are **CC BY 4.0** and need the attribution below wherever the game is published.
+from the network at runtime. All files are **CC0 1.0** (public domain dedication) except the oak and bush
+models (`plants/oak*.glb`, `plants/bush*.glb`), which are **CC BY 4.0** and need the attribution below wherever
+the game is published.
 
 Conversion tools (not shipped): glTF-Transform (meshopt, quantization, WebP), Pillow (resizing, WebP, colour
 grading), three.js `FBXLoader` / `GLTFExporter` (FBX → glTF), a small RGBE script (HDRI 2k → 1k).
@@ -36,11 +37,41 @@ materials), meshopt-compressed.
 to glTF, textures resized to 1024 px WebP, meshopt-compressed. Obtained through the npm package
 `com.mavrodiev.asset-library` 1.4.0 (its `Third Party Notices.md` lists the same source and licence).
 
+## Generated plants – `plants/` (CC0)
+
+Made for this game by an offline generator (space-colonisation branching, bark tubes, leaf cards on the twigs,
+three levels of detail; `-lo` copies have the two lighter levels and half-size textures). Only the photographs
+are third-party: leaf / twig / flower photos cut out of the Poly Haven atlases below, composed into twig cards
+(1024 px RGBA WebP, colour-graded), and bark photos (512 px WebP colour + normal map). Hedge and flower-bed
+plantings are generated the same way from the same leaf cards.
+
+| File | Leaves / flowers from | Bark from | Licence |
+|---|---|---|---|
+| `olive.glb` (עץ זית) | "Shrub 02" – https://polyhaven.com/a/shrub_02 (Rico Cilliers) | "Bark Willow 02" – https://polyhaven.com/a/bark_willow_02 (Charlotte Baglioni) | CC0 1.0 |
+| `lemon.glb` (עץ לימון) | "Island Tree 01" – https://polyhaven.com/a/island_tree_01 (Rob Tuytel, Rico Cilliers) | "Chinese Hackberry Bark" – https://polyhaven.com/a/chinese_hackberry_bark (Charlotte Baglioni) | CC0 1.0 |
+| `ficus.glb` (עץ פיקוס), `hedge.glb` (גדר חיה), `ficus-potted.glb` (עציץ גדול) | "Island Tree 03" – https://polyhaven.com/a/island_tree_03 (Rob Tuytel, Rico Cilliers) | "Chinese Hackberry Bark" (as above) | CC0 1.0 |
+| `pine.glb` (אורן ירושלים) | "Pine Tree 01" – https://polyhaven.com/a/pine_tree_01 (Rob Tuytel, Rico Cilliers) | "Pine Bark" – https://polyhaven.com/a/pine_bark (Dimitrios Savva) | CC0 1.0 |
+| `cypress.glb` (ברוש) | "Fir Tree 01" – https://polyhaven.com/a/fir_tree_01 (Rob Tuytel, Rico Cilliers) | "Japanese Cedar Bark" – https://polyhaven.com/a/japanese_cedar_bark (Charlotte Baglioni) | CC0 1.0 |
+| `flowers.glb` (ערוגת פרחים) | "Flower Gazania" – https://polyhaven.com/a/flower_gazania (James Ray Cock, Jenelle van Heerden); petals made neutral so the game can colour them | – | CC0 1.0 |
+
+`oak-lo.glb` and `bush-lo.glb` are the CC BY models above with their textures halved (512 px).
+
+## Furniture – `furniture/` (CC0)
+
+Poly Haven models, joined per material, simplified with meshoptimizer, textures (colour, normal, AO / roughness /
+metalness) resized to 1024 px WebP (`-lo`: 512 px and half the triangles), meshopt-compressed. The game stretches
+them to the item's size and tints them by the item's colours.
+
+| File | Source | Author | Licence |
+|---|---|---|---|
+| `sideboard.glb` (מזנון) | "Modern Wooden Cabinet" – https://polyhaven.com/a/modern_wooden_cabinet | Patrik Pangerl | CC0 1.0 |
+
 ## Texture sets – `textures/` (CC0)
 
 Each set is `color.webp` (1024, ambient occlusion lightly baked in), `normal.webp` (1024, OpenGL convention) and
 `rough.webp` (512), each with a half-resolution `*-lo.webp` copy (made here with Pillow, same licence) for slow
-connections. Sources marked (M) came through the npm package `com.mavrodiev.asset-library` 1.4.0 (which
+connections. Sources marked (D) were downloaded directly from Poly Haven (2k maps; normal maps of the
+fine-grained ground sets are 512 px). Sources marked (M) came through the npm package `com.mavrodiev.asset-library` 1.4.0 (which
 lists their origin and licence), (P) through https://github.com/mohammedemara48-code/police-command
 (`public/textures/`, CC0).
 
@@ -48,10 +79,15 @@ lists their origin and licence), (P) through https://github.com/mohammedemara48-
 |---|---|---|---|
 | `asphalt` | asphalt | Poly Haven "Clean Asphalt" – https://polyhaven.com/a/clean_asphalt (M) | CC0 1.0 |
 | `grass` | grass (re-graded greener) | Poly Haven "Leafy Grass", Charlotte Baglioni – https://polyhaven.com/a/leafy_grass (M) | CC0 1.0 |
-| `sand` | sand | Poly Haven "Coast Sand 01", Rob Tuytel – https://polyhaven.com/a/coast_sand_01 (M) | CC0 1.0 |
-| `gravel` | gravel | Poly Haven "Rocky Trail", Amal Kumar – https://polyhaven.com/a/rocky_trail (M) | CC0 1.0 |
+| `sand` | sand (colour matched) | Poly Haven "Playground Sand", eye-candy.xyz – https://polyhaven.com/a/playground_sand (D) | CC0 1.0 |
+| `gravel` | gravel | Poly Haven "Gravel Floor 02", Dimitrios Savva, Jenelle van Heerden – https://polyhaven.com/a/gravel_floor_02 (D) | CC0 1.0 |
 | `sandstone-blocks` | jerusalem-stone (colour matched) | Poly Haven "Sandstone Blocks 05" – https://polyhaven.com/a/sandstone_blocks_05 (P) | CC0 1.0 |
-| `paving-stones` | pavers | ambientCG PavingStones038 – https://ambientcg.com/view?id=PavingStones038 (M) | CC0 1.0 |
+| `paving-stones` | pavers (sidewalks; graded to a light grey) | Poly Haven "Concrete Pavers 02", Amal Kumar – https://polyhaven.com/a/concrete_pavers_02 (D) | CC0 1.0 |
+| `cobblestone` | cobblestone | Poly Haven "Cobblestone Square", Rob Tuytel – https://polyhaven.com/a/cobblestone_square (D) | CC0 1.0 |
+| `soil` | soil | Poly Haven "Brown Mud Dry", Rob Tuytel – https://polyhaven.com/a/brown_mud_dry (D) | CC0 1.0 |
+| `grass-dry` | grass-dry (colour matched) | Poly Haven "Withered Grass", Charlotte Baglioni – https://polyhaven.com/a/withered_grass (D) | CC0 1.0 |
+| `park-path` | park-path (colour matched) | Poly Haven "Stony Dirt Path", eye-candy.xyz – https://polyhaven.com/a/stony_dirt_path (D) | CC0 1.0 |
+| `pebbles` | pebbles | Poly Haven "River Small Rocks", Rob Tuytel, Rico Cilliers – https://polyhaven.com/a/river_small_rocks (D) | CC0 1.0 |
 | `brick-red` | brick-red | ambientCG Bricks051 – https://ambientcg.com/view?id=Bricks051 (M) | CC0 1.0 |
 | `brick-white` | brick-white | ambientCG Bricks060 – https://ambientcg.com/view?id=Bricks060 (M) | CC0 1.0 |
 | `plaster` | stucco-white, stucco-sand (neutral grey, tinted per finish) | Poly Haven "Plaster Grey 04" – https://polyhaven.com/a/plaster_grey_04 (M) | CC0 1.0 |
@@ -64,6 +100,20 @@ lists their origin and licence), (P) through https://github.com/mohammedemara48-
 | `kit/wood` | `M.wood` (neutral grey detail, tinted by the material colour) | ambientCG Wood048 – https://ambientcg.com/view?id=Wood048 (M) | CC0 1.0 |
 | `kit/fabric` | `M.fabric` (the same) | ambientCG Fabric019 – https://ambientcg.com/view?id=Fabric019 (M) | CC0 1.0 |
 | `kit/marble` | `M.marble` (the same) | ambientCG Marble012 – https://ambientcg.com/view?id=Marble012 (M) | CC0 1.0 |
+
+## Visible sky – `sky/` (CC0)
+
+Panoramas of the visible sky (`render3d/render/PhotoSky.ts`), made from the 4k HDRIs below: the upper
+hemisphere down to 6° below the horizon, the photographed sun and its glare taken out (a radial glare profile
+divided out, the disc filled by diffusion – the game draws its own sun), lightly sharpened, scaled into 8-bit
+sRGB WebP at 4096 × 1024 (`*-lo.webp`: 2048 × 512). The night sky keeps its moon.
+
+| File | Source | Author | Licence |
+|---|---|---|---|
+| `day.webp` | "Kloofendal 48d Partly Cloudy (Pure Sky)" – https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | Greg Zaal (photo), Jarod Guest (sky edits), Poly Haven | CC0 1.0 |
+| `dusk.webp` | "Kloppenheim 06 (Pure Sky)" – https://polyhaven.com/a/kloppenheim_06_puresky | Greg Zaal (photo), Jarod Guest (sky edits), Poly Haven | CC0 1.0 |
+| `night.webp` | "Kloppenheim 02 (Pure Sky)" – https://polyhaven.com/a/kloppenheim_02_puresky | Greg Zaal (photo), Jarod Guest (sky edits), Poly Haven | CC0 1.0 |
+| `overcast.webp` | "Kloofendal Overcast (Pure Sky)" – https://polyhaven.com/a/kloofendal_overcast_puresky | Greg Zaal, Poly Haven | CC0 1.0 |
 
 ## HDRIs – `hdri/` (CC0)
 

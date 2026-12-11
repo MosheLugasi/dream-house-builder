@@ -2,8 +2,74 @@ import * as THREE from 'three';
 import type { FurnitureDef } from '../types';
 import { D, INK_SOFT, Kit, LINE_THIN, M, PAL, darken, extrudeZ, leafGeo, lighten, mix, rng, smoothProfile, sym, tint, type V3 } from '../kit';
 import { pot, slot } from './_parts';
+import { modelPlant, type PlantSpec } from './_modelPlants';
 
 /* ------------------------------------------------------------------ plants */
+
+/** generated weeping fig (twig cards, see public/assets/CREDITS.md) growing from the procedural pot */
+const POTTED_FICUS: PlantSpec = { file: 'ficus-potted', leaves: '#3f6f3a', anchorBase: true, overhang: 1.12, wind: 0.15, lodDistance: 18 };
+
+/** the procedural fig (until the model has loaded, and in Node): leaves and stems above the pot's soil */
+function plantLargeFoliage(c: Record<string, string>, soilY: number): THREE.Object3D {
+  const k = new Kit();
+  const r = rng(41);
+  const bark = M.bark('#6b5443');
+  // gently curving trunk with two side branches
+  const trunk: V3[] = [
+    [0, soilY - 0.02, 0],
+    [0.02, 0.6, 0.015],
+    [-0.025, 0.95, -0.01],
+    [0.01, 1.3, 0.02],
+    [0, 1.5, 0],
+  ];
+  k.tube(trunk, 0.02, bark, { seg: 16, radial: 6 });
+  const branches: V3[][] = [
+    [
+      [0.01, 0.8, 0.01],
+      [0.11, 0.98, 0.05],
+      [0.17, 1.2, 0.08],
+    ],
+    [
+      [-0.02, 0.95, -0.01],
+      [-0.12, 1.1, -0.07],
+      [-0.16, 1.32, -0.1],
+    ],
+  ];
+  for (const b of branches) k.tube(b, 0.011, bark, { seg: 8, radial: 5 });
+  const mats = [M.leaf(c.leaves), M.leaf(lighten(c.leaves, 0.12)), M.leaf(darken(c.leaves, 0.15))];
+  const at = (pts: V3[], t: number): THREE.Vector3 => {
+    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
+    return curve.getPoint(t);
+  };
+  const addLeaf = (p: THREE.Vector3, yaw: number, pitch: number, len: number) => {
+    const g = leafGeo(len * 1.3, len * 0.8, { fold: 0.2, droop: 0.24, seg: 5, tipBias: 0.5 });
+    const m = k.geo(g, mats[Math.floor(r() * mats.length)]);
+    m.rotation.order = 'YXZ';
+    m.rotation.set(-pitch, yaw, (r() - 0.5) * 0.3);
+    // short petiole offset so the leaf starts just off the stem
+    m.position.set(p.x + Math.sin(yaw) * 0.015, p.y, p.z + Math.cos(yaw) * 0.015);
+  };
+  const golden = 2.39996;
+  // leaves along the upper trunk
+  for (let i = 0; i < 26; i++) {
+    const t = 0.3 + (i / 25) * 0.7;
+    const p = at(trunk, t);
+    addLeaf(p, i * golden, 0.25 + t * 0.55 + r() * 0.15, 0.3 - t * 0.06 + r() * 0.05);
+  }
+  // crown tuft
+  for (let i = 0; i < 4; i++) addLeaf(new THREE.Vector3(0, 1.5, 0), i * 1.6 + 0.4, 1.0 + r() * 0.25, 0.22);
+  // leaves on the branches
+  branches.forEach((b, bi) => {
+    for (let i = 0; i < 6; i++) {
+      const t = 0.35 + (i / 5) * 0.65;
+      addLeaf(at(b, t), i * golden + bi * 1.3, 0.35 + t * 0.5 + r() * 0.15, 0.27 - t * 0.05);
+    }
+  });
+  k.g.position.y = -soilY;
+  const g = new THREE.Group();
+  g.add(k.g);
+  return g;
+}
 
 const plantLarge: FurnitureDef = {
   id: 'plant-large',
@@ -11,62 +77,13 @@ const plantLarge: FurnitureDef = {
   category: 'decor',
   size: { w: 0.86, d: 0.86, h: 1.76 },
   colors: [slot('pot', 'עציץ', PAL.white), slot('leaves', 'עלים', '#3f6f3a')],
+  noBake: true,
   build: ({ colors: c }) => {
     const k = new Kit();
-    const r = rng(41);
     const soilY = pot(k, 0.21, 0.16, 0.38, M.ceramic(c.pot));
-    const bark = M.bark('#6b5443');
-    // gently curving trunk with two side branches
-    const trunk: V3[] = [
-      [0, soilY - 0.02, 0],
-      [0.02, 0.6, 0.015],
-      [-0.025, 0.95, -0.01],
-      [0.01, 1.3, 0.02],
-      [0, 1.5, 0],
-    ];
-    k.tube(trunk, 0.02, bark, { seg: 16, radial: 6 });
-    const branches: V3[][] = [
-      [
-        [0.01, 0.8, 0.01],
-        [0.11, 0.98, 0.05],
-        [0.17, 1.2, 0.08],
-      ],
-      [
-        [-0.02, 0.95, -0.01],
-        [-0.12, 1.1, -0.07],
-        [-0.16, 1.32, -0.1],
-      ],
-    ];
-    for (const b of branches) k.tube(b, 0.011, bark, { seg: 8, radial: 5 });
-    const mats = [M.leaf(c.leaves), M.leaf(lighten(c.leaves, 0.12)), M.leaf(darken(c.leaves, 0.15))];
-    const at = (pts: V3[], t: number): THREE.Vector3 => {
-      const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
-      return curve.getPoint(t);
-    };
-    const addLeaf = (p: THREE.Vector3, yaw: number, pitch: number, len: number) => {
-      const g = leafGeo(len * 1.3, len * 0.8, { fold: 0.2, droop: 0.24, seg: 5, tipBias: 0.5 });
-      const m = k.geo(g, mats[Math.floor(r() * mats.length)]);
-      m.rotation.order = 'YXZ';
-      m.rotation.set(-pitch, yaw, (r() - 0.5) * 0.3);
-      // short petiole offset so the leaf starts just off the stem
-      m.position.set(p.x + Math.sin(yaw) * 0.015, p.y, p.z + Math.cos(yaw) * 0.015);
-    };
-    const golden = 2.39996;
-    // leaves along the upper trunk
-    for (let i = 0; i < 26; i++) {
-      const t = 0.3 + (i / 25) * 0.7;
-      const p = at(trunk, t);
-      addLeaf(p, i * golden, 0.25 + t * 0.55 + r() * 0.15, 0.3 - t * 0.06 + r() * 0.05);
-    }
-    // crown tuft
-    for (let i = 0; i < 4; i++) addLeaf(new THREE.Vector3(0, 1.5, 0), i * 1.6 + 0.4, 1.0 + r() * 0.25, 0.22);
-    // leaves on the branches
-    branches.forEach((b, bi) => {
-      for (let i = 0; i < 6; i++) {
-        const t = 0.35 + (i / 5) * 0.65;
-        addLeaf(at(b, t), i * golden + bi * 1.3, 0.35 + t * 0.5 + r() * 0.15, 0.27 - t * 0.05);
-      }
-    });
+    const plant = modelPlant('plant-large', c, POTTED_FICUS, { w: 0.86, d: 0.86, h: 1.76 - soilY }, () => plantLargeFoliage(c, soilY));
+    plant.position.y = soilY;
+    k.g.add(plant);
     return k.g;
   },
   draw2d: (ctx, c) =>

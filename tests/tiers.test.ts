@@ -100,7 +100,11 @@ describe('asset tier', () => {
     expect(tieredPath('textures/kit/wood/normal.webp', 'lite')).toBe('textures/kit/wood/normal-lo.webp');
     expect(tieredPath('vehicles/sedan.glb', 'lite')).toBe('vehicles/sedan-lo.glb');
     expect(tieredPath('vehicles/sedan-lo.glb', 'lite')).toBe('vehicles/sedan-lo.glb');
-    expect(tieredPath('plants/oak.glb', 'lite')).toBe('plants/oak.glb');
+    expect(tieredPath('plants/oak.glb', 'lite')).toBe('plants/oak-lo.glb');
+    expect(tieredPath('plants/olive/bark.webp', 'lite')).toBe('plants/olive/bark-lo.webp');
+    expect(tieredPath('sky/day.webp', 'lite')).toBe('sky/day-lo.webp');
+    expect(tieredPath('sky/day.webp', 'standard')).toBe('sky/day.webp');
+    expect(tieredPath('furniture/sofa-lo.glb', 'lite')).toBe('furniture/sofa-lo.glb');
     expect(tieredPath('textures/grass/color.webp', 'standard')).toBe('textures/grass/color.webp');
     expect(tieredPath('hdri/a.hdr', 'full')).toBe('hdri/a.hdr');
   });

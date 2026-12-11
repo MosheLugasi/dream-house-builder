@@ -1,11 +1,13 @@
 /**
  * Photographic plant models (glTF with bark / leaf-card textures, `public/assets/plants/`; credits and
- * licences in `public/assets/CREDITS.md`). Same pattern as the cars: `build()` returns at once with the
+ * licences in `public/assets/CREDITS.md`), also used for a few photographic furniture models
+ * (`public/assets/furniture/`, `fitBox`). Same pattern as the cars: `build()` returns at once with the
  * procedural plant (always in Node / tests), the shared parsed model replaces it when it has loaded.
  * Geometry and textures are shared by every instance; the colour slots tint the leaf / bark textures.
  */
 import * as THREE from 'three';
 import { hasDom, loadGLB, whenIdle } from '../../assets/loader';
+import { addWind } from '../../render3d/effects';
 import { staticPart } from './_vehicleParts';
 
 type Colors = Record<string, string>;
@@ -18,16 +20,21 @@ interface Level {
 interface PlantModel {
   lod0: Level[];
   lod1: Level[];
+  /** far level (a few big leaf cards), optional */
+  lod2: Level[];
   box: THREE.Box3;
 }
 
 const models = new Map<string, PlantModel>();
 const pending = new Map<string, Promise<PlantModel>>();
 
+/** `file` is relative to `plants/` unless it names its folder (`furniture/sideboard`) */
+export const modelPath = (file: string): string => `${file.includes('/') ? file : `plants/${file}`}.glb`;
+
 function loadPlant(file: string): Promise<PlantModel> {
   let p = pending.get(file);
   if (!p) {
-    p = loadGLB(`plants/${file}.glb`).then((g) => {
+    p = loadGLB(modelPath(file)).then((g) => {
       g.scene.updateMatrixWorld(true);
       const level = (name: string): Level[] => {
         const out: Level[] = [];
@@ -40,13 +47,15 @@ function loadPlant(file: string): Promise<PlantModel> {
       const lod0 = level('LOD0');
       if (!lod0.length) throw new Error(`plant ${file}: no LOD0`);
       const lod1 = level('LOD1');
+      const lod2 = level('LOD2');
       const box = new THREE.Box3().setFromObject(g.scene.getObjectByName('LOD0')!, true);
-      // leaf cards lack the light that passes through real leaves: lift them a little
-      for (const l of lod0.concat(lod1)) if (l.mat.alphaTest > 0 && !l.mat.userData.lifted) {
+      // leaf cards lack the light that passes through real leaves: lift them a little (the generated
+      // trees have it in their textures: `extras.lifted`)
+      for (const l of lod0.concat(lod1, lod2)) if (l.mat.alphaTest > 0 && !l.mat.userData.lifted) {
         l.mat.color.multiplyScalar(1.3);
         l.mat.userData.lifted = true;
       }
-      const res = { lod0, lod1: lod1.length ? lod1 : lod0, box };
+      const res = { lod0, lod1: lod1.length ? lod1 : lod0, lod2, box };
       models.set(file, res);
       return res;
     });
@@ -56,7 +65,14 @@ function loadPlant(file: string): Promise<PlantModel> {
   return p;
 }
 
+const used = new Set<string>();
+/** model files the plant items have asked for (tests check that each is committed with its `-lo` copy) */
+export function usedPlantFiles(): string[] {
+  return [...used];
+}
+
 export function preloadPlants(files: string[]): void {
+  files.forEach((f) => used.add(f));
   whenIdle(() => files.forEach((f) => void loadPlant(f).catch(() => undefined)));
 }
 
@@ -73,6 +89,8 @@ export interface PlantSpec {
   /** default colours of the colour slots: the model's own textures look like this */
   leaves: string;
   trunk?: string;
+  /** other materials tinted by a colour slot: material name → [slot, the model's own colour] */
+  tints?: Record<string, [string, string]>;
   /** copies making up the item (a bush clump); default one centred copy */
   copies?: PlantCopy[];
   /** distance at which the lighter level takes over, m */
@@ -84,6 +102,14 @@ export interface PlantSpec {
   overhang?: number;
   /** extra horizontal stretch of every copy (a squat bush from an upright one) */
   stretch?: number;
+  /** keep the model's origin (the trunk) on the footprint centre instead of centring its bounding box */
+  anchorBase?: boolean;
+  /** furniture: scale each axis so that the model fills the item's box exactly (resizing then stretches it like any item) */
+  fitBox?: boolean;
+  /** the leaves sway in the wind (`addWind` amount; the model's height unit is the metre) */
+  wind?: number;
+  /** false: leaf cards cast no shadow (a hedge's solid core does; saves the cards' fill in the shadow map) */
+  cardShadows?: boolean;
 }
 
 const tinted = new Map<string, THREE.MeshStandardMaterial>();
@@ -103,15 +129,33 @@ function tintMat(base: THREE.MeshStandardMaterial, want: string | undefined, def
   return m;
 }
 
+const windy = new Map<string, THREE.MeshStandardMaterial>();
+/** a swaying copy of a leaf material, cached per material and amount */
+function windMat(base: THREE.MeshStandardMaterial, amount: number | undefined): THREE.MeshStandardMaterial {
+  if (!amount) return base;
+  const key = `${base.uuid}|${amount}`;
+  let m = windy.get(key);
+  if (!m) {
+    m = addWind(base.clone(), amount);
+    windy.set(key, m);
+  }
+  return m;
+}
+
 function levelGroup(lv: Level[], c: Colors, spec: PlantSpec): THREE.Group {
   const g = new THREE.Group();
   for (const l of lv) {
     const isLeaf = l.mat.name === 'leaves' || l.mat.alphaTest > 0;
-    const mat = isLeaf ? tintMat(l.mat, c.leaves, spec.leaves) : tintMat(l.mat, c.trunk, spec.trunk);
+    const own = spec.tints?.[l.mat.name];
+    const mat = own
+      ? windMat(tintMat(l.mat, c[own[0]], own[1]), l.mat.alphaTest > 0 ? spec.wind : undefined)
+      : isLeaf
+          ? windMat(tintMat(l.mat, c.leaves, spec.leaves), spec.wind)
+          : tintMat(l.mat, c.trunk, spec.trunk);
     const m = new THREE.Mesh(l.geo, mat);
     m.matrixAutoUpdate = false;
     m.matrix.copy(l.matrix);
-    m.castShadow = true;
+    m.castShadow = spec.cardShadows !== false || !(l.mat.alphaTest > 0);
     m.receiveShadow = true;
     g.add(m);
   }
@@ -122,13 +166,29 @@ function attach(root: THREE.Group, m: PlantModel, c: Colors, spec: PlantSpec, si
   const copies = spec.copies ?? [{ x: 0, z: 0, rot: 0, scale: 1 }];
   const sz = m.box.getSize(new THREE.Vector3());
   const ctr = m.box.getCenter(new THREE.Vector3());
+  if (spec.anchorBase) {
+    // the trunk stays on the centre: the widest reach from it counts
+    ctr.x = ctr.z = 0;
+    sz.x = 2 * Math.max(-m.box.min.x, m.box.max.x);
+    sz.z = 2 * Math.max(-m.box.min.z, m.box.max.z);
+  }
   // fit the model (centred on its footprint) into the item's size; copies scale relative to that
+  if (spec.fitBox) {
+    const lod = new THREE.LOD();
+    lod.addLevel(levelGroup(m.lod0, c, spec), 0);
+    lod.addLevel(levelGroup(m.lod1, c, spec), spec.lodDistance ?? 30);
+    lod.scale.set(size.w / sz.x, size.h / sz.y, size.d / sz.z);
+    lod.position.set(-ctr.x * lod.scale.x, -m.box.min.y * lod.scale.y, -ctr.z * lod.scale.z);
+    root.add(lod);
+    return;
+  }
   const st = spec.stretch ?? 1;
   const fit = Math.min(size.h / sz.y, (spec.overhang ?? 1) * Math.min(size.w / (sz.x * st), size.d / (sz.z * st))) * 0.98;
   for (const cp of copies) {
     const lod = new THREE.LOD();
     lod.addLevel(levelGroup(m.lod0, c, spec), 0);
     lod.addLevel(levelGroup(m.lod1, c, spec), spec.lodDistance ?? 30);
+    if (m.lod2.length) lod.addLevel(levelGroup(m.lod2, c, spec), (spec.lodDistance ?? 30) * 2.4);
     const s = fit * cp.scale;
     const holder = new THREE.Group();
     holder.add(lod);
@@ -158,6 +218,7 @@ function attach(root: THREE.Group, m: PlantModel, c: Colors, spec: PlantSpec, si
 export function modelPlant(id: string, c: Colors, spec: PlantSpec, size: { w: number; d: number; h: number }, fallback: () => THREE.Object3D): THREE.Group {
   const root = new THREE.Group();
   root.name = id;
+  used.add(spec.file);
   const ready = models.get(spec.file);
   if (ready) {
     attach(root, ready, c, spec, size);
