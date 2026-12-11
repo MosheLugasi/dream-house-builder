@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FURNITURE, resolveColors } from '../src/catalog';
-import type { FurnitureDef, VehiclePart } from '../src/catalog/types';
+import type { FurnitureDef, VehiclePart, WheelPart } from '../src/catalog/types';
 import { useCarModel } from '../src/catalog/items/_vehicleModels';
 import { FLAT_UV, PALETTE } from '../src/catalog/items/_vehicleParts';
 
@@ -45,6 +45,32 @@ function standIn(): THREE.Group {
   return root;
 }
 
+/** a motorcycle model scene: `body`, `steer` (fork, bars, head lamp) and the front / rear wheel templates */
+function motoStandIn(): THREE.Group {
+  const root = new THREE.Group();
+  const [body, steer, wheel, wheelRear] = ['body', 'steer', 'wheel', 'wheelRear'].map((n) => {
+    const g = new THREE.Group();
+    g.name = n;
+    root.add(g);
+    return g;
+  });
+  const box = (parent: THREE.Object3D, mat: string, size: [number, number, number], at: [number, number, number], part?: VehiclePart) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(...size), new THREE.MeshStandardMaterial({ name: mat }));
+    m.position.set(...at);
+    if (part) m.userData.vehiclePart = part;
+    parent.add(m);
+  };
+  box(body, 'Paint', [0.3, 0.4, 1.2], [0, 0.7, 0], 'body');
+  box(body, 'seat', [0.25, 0.1, 0.5], [0, 0.9, -0.3], 'interior');
+  box(body, 'Taillight', [0.1, 0.05, 0.03], [0, 0.9, -0.95], 'light-rear');
+  box(steer, 'chrome', [0.2, 0.6, 0.1], [0, 0.7, 0.6], 'trim');
+  box(steer, 'glass', [0.25, 0.2, 0.02], [0, 1.05, 0.7], 'glass');
+  box(steer, 'Headlight', [0.12, 0.12, 0.04], [0, 0.9, 0.8], 'light-front');
+  box(wheel, 'rubber', [0.12, 0.6, 0.6], [0, 0, 0]);
+  box(wheelRear, 'rubber', [0.18, 0.64, 0.64], [0, 0, 0]);
+  return root;
+}
+
 /** the meshes drawn at one level of detail (the level's own and the extras drawn at every distance) */
 function drawn(root: THREE.Object3D, level: 0 | 1): THREE.Mesh[] {
   const lod = root.getObjectByName('model') as THREE.LOD;
@@ -61,9 +87,12 @@ function drawn(root: THREE.Object3D, level: 0 | 1): THREE.Mesh[] {
 const tagged = (list: THREE.Mesh[], part: VehiclePart) => list.filter((m) => m.userData.vehiclePart === part);
 
 describe('merged vehicle meshes', () => {
-  beforeAll(() => useCarModel('sedan', standIn(), standIn()));
+  beforeAll(() => {
+    for (const file of ['sedan', 'formula', 'gtrace', 'jeep', 'garbage']) useCarModel(file, standIn(), standIn());
+    useCarModel('motosport', motoStandIn(), motoStandIn());
+  });
 
-  it.each(['car-family', 'car-taxi', 'car-police'])('%s: a dozen draw calls near, half a dozen far', (id) => {
+  it.each(['car-family', 'car-taxi', 'car-police', 'race-formula', 'race-gt', 'car-jeep', 'garbage-truck'])('%s: a dozen draw calls near, half a dozen far', (id) => {
     const root = build(def(id));
     expect((root.getObjectByName('model') as THREE.LOD).isLOD).toBe(true);
     expect(drawn(root, 0).length).toBeLessThanOrEqual(12);
@@ -118,6 +147,18 @@ describe('merged vehicle meshes', () => {
     for (let i = 0; i < 16; i++) expect(got.elements[i]).toBeCloseTo(want.elements[i], 5);
   });
 
+  it('race cars: the formula car has a rain light, both carry start numbers near', () => {
+    const formula = drawn(build(def('race-formula')), 0);
+    const rain = formula.find((m) => m.name === 'extras-tail')!;
+    expect(rain.userData.vehiclePart).toBe('light-rear');
+    expect((rain.material as THREE.Material).userData.instanceOwned).toBe(true);
+    for (const id of ['race-formula', 'race-gt']) {
+      const root = build(def(id));
+      expect(drawn(root, 0).some((m) => !Array.isArray(m.material) && m.material.userData.label), id).toBe(true);
+      expect(drawn(root, 1).some((m) => !Array.isArray(m.material) && m.material.userData.label), id).toBe(false);
+    }
+  });
+
   it('police: the light bar is this car’s own beacons, the lettering near only, the stripe in the palette', () => {
     const root = build(def('car-police'));
     const near = drawn(root, 0);
@@ -130,8 +171,52 @@ describe('merged vehicle meshes', () => {
     expect(labels(far)).toHaveLength(0);
     // the blue stripe: a custom texel of the body palette
     const mat = tagged(near, 'body')[0].material as THREE.MeshPhysicalMaterial;
-    const data = mat.map!.image.data as Uint8Array;
+    const data = (mat.map!.image as { data: Uint8Array }).data;
     const custom = Array.from({ length: 8 }, (_, i) => Array.from(data.slice((PALETTE.length + i) * 4, (PALETTE.length + i) * 4 + 3)).join());
     expect(custom).toContain([0x1f, 0x4f, 0xa8].join());
+  });
+
+  it('garbage truck: a tandem rear axle, six wheels in two instanced meshes', () => {
+    const root = build(def('garbage-truck'));
+    expect((root.userData.wheels as WheelPart[]).length).toBe(6);
+    const wheels = tagged(drawn(root, 0), 'wheel') as THREE.InstancedMesh[];
+    expect(wheels.reduce((n, m) => n + m.count, 0)).toBe(6);
+  });
+
+  it('motorcycles: the model replaces the procedural bike, its steering group turns with the bars', () => {
+    const root = build(def('moto-sport'));
+    expect(root.userData.model).toBe('motosport');
+    const wheels = root.userData.wheels as WheelPart[];
+    const steer = wheels[0].steer!;
+    expect(steer.name).toBe('steer');
+    // the model's levels: the body on the root, the steering group under `steer`, a wheel in each spin node
+    expect(steer.children.filter((c) => c !== wheels[0].spin).map((c) => c.name)).toEqual(['model']);
+    for (const w of wheels) expect(w.spin.children.map((c) => c.name)).toEqual(['model']);
+    const near: THREE.Mesh[] = [];
+    const visit = (o: THREE.Object3D): void => {
+      if ((o as THREE.LOD).isLOD) return visit((o as THREE.LOD).levels[0].object);
+      if ((o as THREE.Mesh).isMesh) near.push(o as THREE.Mesh);
+      o.children.forEach(visit);
+    };
+    visit(root);
+    expect(near.length).toBeLessThanOrEqual(8);
+    const under = (m: THREE.Object3D, p: THREE.Object3D) => {
+      for (let o: THREE.Object3D | null = m; o; o = o.parent) if (o === p) return true;
+      return false;
+    };
+    // the head lamp and the screen turn with the bars, the tail lamp does not; each lamp is this bike's own
+    const head = tagged(near, 'light-front');
+    const tail = tagged(near, 'light-rear');
+    expect(head).toHaveLength(1);
+    expect(tail).toHaveLength(1);
+    expect(under(head[0], steer)).toBe(true);
+    expect(under(tail[0], steer)).toBe(false);
+    expect(under(tagged(near, 'glass')[0], steer)).toBe(true);
+    expect((head[0].material as THREE.Material).userData.instanceOwned).toBe(true);
+    // the steering group sits where the model put it while the bars point straight ahead
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(head[0]);
+    expect(box.getCenter(new THREE.Vector3()).z).toBeCloseTo(0.8, 3);
+    expect(box.getCenter(new THREE.Vector3()).y).toBeCloseTo(0.9, 3);
   });
 });

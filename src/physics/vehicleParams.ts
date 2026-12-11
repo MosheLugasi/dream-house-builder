@@ -11,7 +11,7 @@ import type { FurnitureDef, VehicleSpec } from '../catalog/types';
  * at the catalog top speed, and the peak torque gives the launch acceleration.
  */
 
-export type VehicleClass = 'car' | 'sport' | 'kart' | 'suv' | 'van' | 'bus' | 'truck' | 'tractor' | 'quad' | 'moto' | 'cart';
+export type VehicleClass = 'car' | 'sport' | 'race' | 'kart' | 'suv' | 'van' | 'bus' | 'truck' | 'tractor' | 'quad' | 'moto' | 'cart';
 export type Drivetrain = 'fwd' | 'rwd' | 'awd';
 
 export interface VehicleParams {
@@ -118,6 +118,8 @@ export function vehicleClass(def: Pick<FurnitureDef, 'id' | 'size' | 'physics'> 
       break;
   }
   if (v.engine === 'kart' || /kart/.test(def.id)) return 'kart';
+  // race cars (formula, GT): slick tyres and wings, a high-revving engine, quick gear changes
+  if (/^race-/.test(def.id)) return 'race';
   if (v.engine === 'sport') return 'sport';
   if (v.engine === 'electric' && v.maxSpeed <= 9) return 'cart';
   if (/jeep|pickup|suv|4x4/.test(def.id) || def.size.h > 1.72) return 'suv';
@@ -164,6 +166,7 @@ interface ClassTune {
 const TUNE: Record<VehicleClass, ClassTune> = {
   car: { mass: 1250, drive: 'fwd', front: 0.6, cg: 0.52, wheel: 0.31, area: 2.1, cd: 0.32, rolling: 0.013, mu: 1.0, slide: 0.8, peakSlip: 0.13, loadSens: 0.1, offroad: 0, rollFront: 0.58, gears: 4, spread: 2.3, idle: 850, redline: 6300, shift: 0.24, launch: 1.75, brake: 1.05, steerRate: 2.4, springHz: 1.5, damping: 0.42, pitchGain: 0.0085, rollGain: 0.011, yaw: 1, trackShare: 0.84 },
   sport: { mass: 1350, drive: 'rwd', front: 0.5, cg: 0.46, wheel: 0.33, area: 1.95, cd: 0.3, rolling: 0.012, mu: 1.12, slide: 0.78, peakSlip: 0.11, loadSens: 0.08, offroad: 0, rollFront: 0.52, gears: 5, spread: 2.5, idle: 950, redline: 7600, shift: 0.13, launch: 1.7, brake: 1.15, steerRate: 3.0, springHz: 1.9, damping: 0.5, pitchGain: 0.0055, rollGain: 0.0065, yaw: 0.95, trackShare: 0.86 },
+  race: { mass: 1000, drive: 'rwd', front: 0.45, cg: 0.34, wheel: 0.35, area: 1.7, cd: 0.7, rolling: 0.012, mu: 1.42, slide: 0.76, peakSlip: 0.09, loadSens: 0.06, offroad: 0, rollFront: 0.5, gears: 6, spread: 2.6, idle: 1300, redline: 9500, shift: 0.07, launch: 1.6, brake: 1.5, steerRate: 3.6, springHz: 2.8, damping: 0.6, pitchGain: 0.0025, rollGain: 0.003, yaw: 0.85, trackShare: 0.86 },
   kart: { mass: 190, drive: 'rwd', front: 0.42, cg: 0.26, wheel: 0.14, area: 0.6, cd: 0.8, rolling: 0.016, mu: 1.1, slide: 0.8, peakSlip: 0.09, loadSens: 0.04, offroad: 0, rollFront: 0.5, gears: 0, spread: 1, idle: 1900, redline: 9000, shift: 0, launch: 1.25, brake: 1.0, steerRate: 6, springHz: 5, damping: 0.7, pitchGain: 0.0015, rollGain: 0.0018, yaw: 0.7, trackShare: 0.9 },
   suv: { mass: 1950, drive: 'awd', front: 0.55, cg: 0.72, wheel: 0.38, area: 2.8, cd: 0.42, rolling: 0.014, mu: 0.96, slide: 0.8, peakSlip: 0.14, loadSens: 0.12, offroad: 0.55, rollFront: 0.6, gears: 4, spread: 2.4, idle: 800, redline: 5800, shift: 0.28, launch: 1.75, brake: 0.95, steerRate: 2.1, springHz: 1.25, damping: 0.38, pitchGain: 0.012, rollGain: 0.017, yaw: 1, trackShare: 0.84 },
   van: { mass: 3100, drive: 'rwd', front: 0.55, cg: 0.95, wheel: 0.4, area: 4.4, cd: 0.45, rolling: 0.014, mu: 0.92, slide: 0.8, peakSlip: 0.15, loadSens: 0.12, offroad: 0, rollFront: 0.6, gears: 4, spread: 2.4, idle: 750, redline: 4600, shift: 0.32, launch: 1.75, brake: 0.85, steerRate: 1.7, springHz: 1.2, damping: 0.36, pitchGain: 0.012, rollGain: 0.02, yaw: 1.05, trackShare: 0.84 },

@@ -46,6 +46,8 @@ export interface CarModel {
   /** rear axle when it differs: ±x of the (outer) rear wheels, rear tyre radius */
   wheelXRear?: number;
   radiusRear?: number;
+  /** z of a second rear axle (tandem trucks; same wheels as the rear axle) */
+  zr2?: number;
   plates: PlateSpot[];
   plateText: string;
   /** procedural cabin (seats, steering wheel, dash, floor) in model coordinates – for models without one */
@@ -82,6 +84,8 @@ interface ModelParts {
   body: Part[];
   wheel: Part[];
   wheelRear: Part[];
+  /** motorcycles: what turns with the handlebar (fork, bars, nose), in model coordinates */
+  steer: Part[];
 }
 interface Loaded {
   hi: ModelParts;
@@ -106,7 +110,7 @@ function partsOf(scene: THREE.Object3D): ModelParts {
     });
     return out;
   };
-  return { body: collect('body'), wheel: collect('wheel'), wheelRear: collect('wheelRear') };
+  return { body: collect('body'), wheel: collect('wheel'), wheelRear: collect('wheelRear'), steer: collect('steer') };
 }
 
 /** Load (once) both levels of detail of a vehicle model. */
@@ -183,7 +187,7 @@ function levelKey(model: CarModel): string {
 /** colours for building geometry whose materials are dropped anyway */
 const ANY_COLORS = new Proxy({}, { get: () => '#808080' }) as Colors;
 
-function levelOf(src: ModelParts, model: CarModel, hi: boolean): Level {
+function levelOf(src: ModelParts, model: Pick<CarModel, 'interior' | 'plates' | 'plateText'>, hi: boolean): Level {
   const body: THREE.BufferGeometry[] = [];
   const bf: THREE.BufferGeometry[] = [];
   const br: THREE.BufferGeometry[] = [];
@@ -539,14 +543,14 @@ function guessPart(root: THREE.Object3D, m: THREE.Mesh, box: THREE.Box3): Vehicl
 /** distance (m) at which the light level of detail takes over, by vehicle length */
 const lodDistance = (length: number) => Math.max(24, length * 4);
 
-function paintColor(model: CarModel, name: string, c: Colors): string {
+function paintColor(model: Pick<CarModel, 'paints'>, name: string, c: Colors): string {
   const v = model.paints?.[name];
   if (!v) return c.body ?? '#9aa0a6';
   return c[v] ?? v;
 }
 
 /** the vehicle's merged body material (shared by all vehicles painted alike) */
-function bodyMaterial(model: CarModel, c: Colors, custom?: readonly SlotLook[]): THREE.MeshPhysicalMaterial {
+function bodyMaterial(model: Pick<CarModel, 'paints'>, c: Colors, custom?: readonly SlotLook[]): THREE.MeshPhysicalMaterial {
   return VM.body(c.body ?? '#9aa0a6', c.seats ?? '#3e4148', paintColor(model, 'Paint2', c), paintColor(model, 'Paint3', c), custom);
 }
 
@@ -601,7 +605,8 @@ function wheelMesh(geo: THREE.BufferGeometry, mat: THREE.Material, b: Build, whi
   im.onBeforeRender = sync;
   // culled as a whole (the instances move a little: steering, springs)
   const r = Math.max(model.radius, model.radiusRear ?? 0);
-  im.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, r, (model.zf + model.zr) / 2), Math.hypot(Math.max(model.wheelX, model.wheelXRear ?? 0) + 0.3, (model.zf - model.zr) / 2 + r) + 0.2);
+  const zr = Math.min(model.zr, model.zr2 ?? model.zr);
+  im.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, r, (model.zf + zr) / 2), Math.hypot(Math.max(model.wheelX, model.wheelXRear ?? 0) + 0.3, (model.zf - zr) / 2 + r) + 0.2);
   return im;
 }
 
@@ -629,9 +634,10 @@ function levelGroup(L: Level, b: Build, model: CarModel, c: Colors, x: Extras | 
   add(L.beaconA, b.lamps.beaconA ?? VM.tailUnit(), 'trim', false, 'beaconA');
   add(L.beaconB, b.lamps.beaconB ?? VM.amber(), 'trim', false, 'beaconB');
   add(L.plates, VM.plate(model.plateText), 'trim', false, 'plates');
+  const rear = model.zr2 === undefined ? [2, 3] : [2, 3, 4, 5];
   if (L.wheelRear) {
-    g.add(wheelMesh(L.wheel, paint, b, [0, 1], model), wheelMesh(L.wheelRear, paint, b, [2, 3], model));
-  } else g.add(wheelMesh(L.wheel, paint, b, [0, 1, 2, 3], model));
+    g.add(wheelMesh(L.wheel, paint, b, [0, 1], model), wheelMesh(L.wheelRear, paint, b, rear, model));
+  } else g.add(wheelMesh(L.wheel, paint, b, [0, 1, ...rear], model));
   if (near && x?.labels) g.add(tagVehicleParts(x.labels.clone(true)));
   // the lamp hook must run whichever level of detail is drawn
   const target = body ?? g.children[0];
@@ -860,6 +866,7 @@ export function modelCar(id: string, c: Colors, model: CarModel, fb: CarFallback
     [xr, model.zr, rr, false],
     [-xr, model.zr, rr, false],
   ];
+  if (model.zr2 !== undefined) at.push([xr, model.zr2, rr, false], [-xr, model.zr2, rr, false]);
   for (const [x, z, r, steer] of at) {
     const spin = new THREE.Group();
     wheels.push(mountWheel(root, spin, r, x, z, steer));
@@ -920,6 +927,144 @@ export function modelCar(id: string, c: Colors, model: CarModel, fb: CarFallback
   return root;
 }
 
+/* ------------------------------------------------------------------ motorcycles */
+
+/**
+ * A photographic motorcycle (GLB with `body`, `steer` and the two wheel templates `wheel` / `wheelRear`,
+ * see `tools/assets/process-vehicle.mjs`). It replaces the procedural bike of the same rig once loaded.
+ */
+export interface MotoModel {
+  file: string;
+  plates: PlateSpot[];
+  plateText: string;
+  /** colours of the extra paint materials (`Paint2`, `Paint3`): a colour slot name or a colour */
+  paints?: Record<string, string>;
+}
+
+/** The parts of a procedural bike that the model takes over (see `buildMoto`). */
+export interface MotoRig {
+  root: THREE.Group;
+  /** steering node and the inverse of its axis frame (vehicle -> steer coordinates) */
+  steer: THREE.Object3D;
+  inv: THREE.Matrix4;
+  front: THREE.Object3D;
+  rear: THREE.Object3D;
+  /** procedural pieces to remove (body, front, lamp lenses, wheel meshes) */
+  fallback: THREE.Object3D[];
+  lamps: VehicleLamps;
+  hook: THREE.Object3D['onBeforeRender'];
+  length: number;
+}
+
+interface MotoLevel {
+  body: Level;
+  steer: Level;
+}
+const motoCache = new Map<string, { hi: MotoLevel; lo: MotoLevel | null }>();
+
+function motoLevels(model: MotoModel, m: Loaded): { hi: MotoLevel; lo: MotoLevel | null } {
+  const key = `${model.file}|${model.plateText}|${JSON.stringify(model.plates)}`;
+  let l = motoCache.get(key);
+  if (!l) {
+    const one = (src: ModelParts, hi: boolean): MotoLevel => ({
+      body: levelOf(src, model, hi),
+      steer: levelOf({ ...src, body: src.steer }, { plates: [], plateText: '' }, hi),
+    });
+    l = { hi: one(m.hi, true), lo: m.lo ? one(m.lo, false) : null };
+    motoCache.set(key, l);
+  }
+  return l;
+}
+
+/** One level of a bike's body or steering group: palette body (bumpers included), glass, lamps, plate. */
+function motoGroup(L: Level, rig: MotoRig, paint: THREE.Material, model: MotoModel): THREE.Group {
+  const g = new THREE.Group();
+  const add = (geo: THREE.BufferGeometry | null, mat: THREE.Material | THREE.Material[], part: VehiclePart, cast: boolean, name: string): THREE.Mesh | null => {
+    if (!geo) return null;
+    const m = new THREE.Mesh(geo, mat);
+    m.castShadow = cast;
+    m.receiveShadow = true;
+    m.name = name;
+    m.userData.vehiclePart = part;
+    g.add(m);
+    return m;
+  };
+  const parts = [L.body, L.bumperFront, L.bumperRear].filter((x): x is THREE.BufferGeometry => !!x);
+  const body = add(parts.length > 1 ? mergePalette(parts) : (parts[0] ?? null), paint, 'body', true, 'Paint');
+  add(L.glass, VM.carGlass(), 'glass', false, 'glass');
+  add(L.head, rig.lamps.head, 'light-front', false, 'Headlight');
+  const rearMats = L.rearMats.map((k) => (k === 'tail' ? rig.lamps.tail : rig.lamps.reverse));
+  add(L.rear, rearMats.length > 1 ? rearMats : rearMats[0], 'light-rear', false, 'Taillight');
+  add(L.plates, VM.plate(model.plateText), 'trim', false, 'plates');
+  // the lamp hook must run whichever level of detail is drawn (as for the cars)
+  if (body) body.onBeforeRender = rig.hook;
+  return g;
+}
+
+/** hi / lo of one node of the bike (an LOD when the model has a far level) */
+function motoNode(parts: Array<THREE.Object3D | null>, length: number): THREE.Object3D {
+  const [hi, lo] = parts;
+  if (!lo) return hi!;
+  const lod = new THREE.LOD();
+  lod.addLevel(hi!, 0);
+  lod.addLevel(lo, lodDistance(length));
+  return lod;
+}
+
+function wheelOnly(geo: THREE.BufferGeometry, paint: THREE.Material): THREE.Mesh {
+  const m = new THREE.Mesh(geo, paint);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  m.name = 'wheel';
+  m.userData.vehiclePart = 'wheel';
+  return m;
+}
+
+function attachMoto(rig: MotoRig, m: Loaded, model: MotoModel, c: Colors): void {
+  const lv = motoLevels(model, m);
+  const paint = bodyMaterial(model, c);
+  for (const f of rig.fallback) f.removeFromParent();
+  const levels = [lv.hi, lv.lo];
+  const body = motoNode(levels.map((L) => (L ? motoGroup(L.body, rig, paint, model) : null)), rig.length);
+  body.name = 'model';
+  rig.root.add(body);
+  const steer = motoNode(
+    levels.map((L) => {
+      if (!L) return null;
+      const g = motoGroup(L.steer, rig, paint, model);
+      g.applyMatrix4(rig.inv);
+      return g;
+    }),
+    rig.length,
+  );
+  steer.name = 'model';
+  rig.steer.add(steer);
+  for (const [spin, rear] of [
+    [rig.front, false],
+    [rig.rear, true],
+  ] as const) {
+    const w = motoNode(levels.map((L) => (L ? wheelOnly((rear && L.body.wheelRear) || L.body.wheel, paint) : null)), rig.length);
+    w.name = 'model';
+    spin.add(w);
+  }
+  rig.root.userData.model = model.file;
+}
+
+/** Swap a procedural bike for its model: now when loaded already, else once it has loaded (with a DOM). */
+export function modelMoto(rig: MotoRig, model: MotoModel, c: Colors): void {
+  const ready = loaded.get(model.file);
+  if (ready) {
+    attachMoto(rig, ready, model, c);
+    rig.root.userData.ready = Promise.resolve();
+    return;
+  }
+  rig.root.userData.ready = hasDom
+    ? loadCarModel(model.file)
+        .then((m) => attachMoto(rig, m, model, c))
+        .catch(() => undefined)
+    : Promise.resolve();
+}
+
 /* ------------------------------------------------------------------ cabins */
 
 /** A front seat pair, the steering wheel on the left (+X) and a floor pan. */
@@ -946,4 +1091,25 @@ export function rearBench(k: Kit, seatMat: THREE.Material, w: number, z: number,
 /** Seat material of the cabins (fabric in the `seats` colour). */
 export function seatFabric(c: Colors): THREE.Material {
   return M.fabric(c.seats ?? '#3e4148', 14);
+}
+
+/* ------------------------------------------------------------------ shader warm-up */
+
+/**
+ * One small mesh per shader the merged photographic vehicles draw with (they are not in the scene): the
+ * palette body (also instanced: the wheels), glass, the lamp lenses (head / tail / reversing / beacon) and
+ * a number plate. Compiled ahead (`ShaderWarmup.prepare`), a summoned car does not wait for its shaders;
+ * every colour set shares these programs.
+ */
+export function vehicleWarmKit(): THREE.Object3D[] {
+  const geo = paletteGeometry(new THREE.BoxGeometry(0.1, 0.1, 0.1), null, 'Paint');
+  const body = VM.body('#808080');
+  const lamps = vehicleLamps(['#ff2a2a', '#2a5cff']);
+  const out: THREE.Object3D[] = [new THREE.Mesh(geo, body), new THREE.InstancedMesh(geo, body, 1), new THREE.Mesh(geo, VM.carGlass())];
+  for (const m of [lamps.head, lamps.tail, lamps.reverse, lamps.beaconA!]) out.push(new THREE.Mesh(geo, m));
+  const plateMat = VM.plate('12-345-67');
+  out.push(new THREE.Mesh(geo, plateMat));
+  // lit signs (taxi roof sign): a label with an emissive map
+  out.push(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: plateMat.map, emissive: 0xffffff, emissiveMap: plateMat.map })));
+  return out;
 }

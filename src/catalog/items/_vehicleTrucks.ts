@@ -59,7 +59,7 @@ function labelMat(text: string, bg: string, fg: string, aspect: number, glow = f
 }
 
 /** A flat sign `w` x `h` with `text`, facing +Z turned by `rotY`, centred at (x, y, z). */
-function label(k: Kit, text: string, w: number, h: number, bg: string, fg: string, x: number, y: number, z: number, rotY = 0, glow = false): THREE.Mesh {
+export function label(k: Kit, text: string, w: number, h: number, bg: string, fg: string, x: number, y: number, z: number, rotY = 0, glow = false): THREE.Mesh {
   const m = k.add(new THREE.Mesh(new THREE.PlaneGeometry(w, h), labelMat(text, bg, fg, w / h, glow)), x, y, z);
   m.rotation.y = rotY;
   m.castShadow = false;
@@ -91,7 +91,7 @@ function driver(x: number, z: number, seatY: number, wheel: [number, number, num
 }
 
 /** Driver of a model vehicle: seat cushion [x, top, centre z] and the steering wheel (centre, radius). */
-function modelDriver(seat: [number, number, number], wheel: [number, number, number], r: number): VehicleSpec['rider'] {
+export function modelDriver(seat: [number, number, number], wheel: [number, number, number], r: number): VehicleSpec['rider'] {
   return { x: seat[0], y: seat[1], z: seat[2] - 0.08, pose: 'sit', hands: { x: r * 0.92, y: wheel[1], z: wheel[2] - 0.01 } };
 }
 
@@ -277,12 +277,23 @@ function jeepStatic(c: Colors): THREE.Object3D {
   return k.g;
 }
 
+/** photographic open utility jeep: grille, round lamps, rear spare wheel (procedural jeep above while it loads) */
+const JEEP_MODEL: CarModel = {
+  file: 'jeep',
+  wheelX: 0.67,
+  zf: 1.025,
+  zr: -0.995,
+  radius: 0.36,
+  plates: [{ dir: 'rear', y: 0.66, z: -1.515, w: 0.36, h: 0.08 }],
+  plateText: '71-204-38',
+};
+
 export const carJeep: FurnitureDef = {
   id: 'car-jeep',
   name: "ג'יפ שטח",
   category: 'vehicle',
   tags: ["ג'יפ", 'שטח', 'ספארי', 'מכונית'],
-  size: { w: 1.98, d: 4.58, h: 1.78 },
+  size: { w: 1.64, d: 3.31, h: 1.85 },
   resize: false,
   colors: [slot('body', 'צבע הרכב', '#d9b24a'), slot('seats', 'ריפוד', '#3b3c40')],
   noBake: true,
@@ -291,28 +302,17 @@ export const carJeep: FurnitureDef = {
     engine: 'petrol',
     maxSpeed: 12,
     acceleration: 3,
-    wheelbase: JEEP.zf - JEEP.zr,
+    wheelbase: JEEP_MODEL.zf - JEEP_MODEL.zr,
     maxSteer: 0.55,
     radius: 1.3,
-    rider: driver(JEEP.hipX, JEEP.hipZ, JEEP.seat, JEEP.wheel),
-    cameraDistance: 7,
+    rider: modelDriver([0.27, 0.89, -0.165], [0.28, 1.15, 0.035], 0.182),
+    cameraDistance: 6.5,
     prompt: "לנהוג בג'יפ",
   },
-  build: ({ colors: c }) =>
-    assembleCar({
-      id: 'car-jeep',
-      colors: c,
-      statics: () => jeepStatic(c),
-      wheels: wheels4(JEEP.x, JEEP.zf, JEEP.zr, JEEP_WHEEL, M.paint('#3a3c40', 0.4)),
-      lamps: (k, l) => {
-        for (const s of [-1, 1]) {
-          lens(k, l.head, s * 0.6, 0.98, 2.035, 0.18, 0.18, 0.03, 'front');
-          lens(k, l.tail, s * 0.78, 0.92, -2.025, 0.08, 0.14, 0.015, 'rear');
-        }
-      },
-    }),
+  build: ({ colors: c }) => modelCar('car-jeep', c, JEEP_MODEL, { key: 'car-jeep', statics: () => jeepStatic(c), wheel: JEEP_WHEEL, rimMat: M.paint('#3a3c40', 0.4) }, carJeep.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
+      ctx.scale(0.94, 0.81);
       plan(ctx, c.body, 1.74, -2.05, 2.05, [[0.96, 0.84]], [
         [0.8, JEEP.zf, 0.39],
         [-0.8, JEEP.zf, 0.39],
@@ -1055,12 +1055,28 @@ function garbageStatic(c: Colors): THREE.Object3D {
   return k.g;
 }
 
+/** photographic refuse collection truck: white cab, green compactor body, tandem rear axle */
+const GARBAGE_MODEL: CarModel = {
+  file: 'garbage',
+  wheelX: 1.075,
+  zf: 3.163,
+  zr: -1.437,
+  zr2: -2.787,
+  radius: 0.5,
+  plates: [
+    { dir: 'front', y: 1.06, z: 4.275, w: 0.46, h: 0.1 },
+    { dir: 'rear', y: 0.825, z: -3.575, w: 0.46, h: 0.1 },
+  ],
+  plateText: '62-118-73',
+  paints: { Paint2: 'trim' },
+};
+
 export const garbageTruck: FurnitureDef = {
   id: 'garbage-truck',
   name: 'משאית זבל',
   category: 'vehicle',
   tags: ['משאית', 'זבל', 'אשפה', 'מחזור', 'ניקיון'],
-  size: { w: 2.92, d: 8.44, h: 3.14 },
+  size: { w: 2.97, d: 8.68, h: 3.22 },
   resize: false,
   colors: [slot('body', 'צבע', '#2f8a3c'), slot('trim', 'תא נהג', '#f4f4f0'), slot('seats', 'ריפוד', '#2b2d31')],
   noBake: true,
@@ -1069,34 +1085,20 @@ export const garbageTruck: FurnitureDef = {
     engine: 'truck',
     maxSpeed: 10,
     acceleration: 1.9,
-    wheelbase: GARBAGE.zf - (GARBAGE.zr + GARBAGE.zr2) / 2,
+    wheelbase: GARBAGE_MODEL.zf - (GARBAGE_MODEL.zr + GARBAGE_MODEL.zr2!) / 2,
     maxSteer: 0.45,
     radius: 2.4,
-    rider: driver(TRUCK_SEAT.hipX, GARBAGE.front - 0.72, TRUCK_SEAT.seat, TRUCK_SEAT.wheel),
+    rider: modelDriver([0.58, 1.5, 2.62], [0.58, 1.745, 3.433], 0.156),
     cameraDistance: 13,
     prompt: 'לנהוג במשאית הזבל',
   },
-  build: ({ colors: c }) =>
-    assembleCar({
-      id: 'garbage-truck',
-      colors: c,
-      statics: () => garbageStatic(c),
-      wheels: wheels4(GARBAGE.x, GARBAGE.zf, GARBAGE.zr, TRUCK_WHEEL, M.paint('#e8e8e6', 0.5), GARBAGE.zr2),
-      lamps: (k, l) => {
-        for (const s of [-1, 1]) {
-          lens(k, l.head, s * 0.88, 0.95, GARBAGE.front + 0.03, 0.26, 0.18, 0.03, 'front');
-          lens(k, l.tail, s * 1.05, 0.95, GARBAGE.end + 0.03, 0.14, 0.3, 0.02, 'rear');
-        }
-        // amber work light on the cab roof
-        k.rbox(0.2, 0.14, 0.2, 0.06, VM.amber(), 0, GARBAGE.roof - 0.02, GARBAGE.front - 0.6);
-      },
-    }),
+  build: ({ colors: c }) => modelCar('garbage-truck', c, GARBAGE_MODEL, { key: 'garbage-truck', statics: () => garbageStatic(c), wheel: TRUCK_WHEEL, rimMat: M.paint('#e8e8e6', 0.5) }, garbageTruck.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
-      const G = GARBAGE;
-      for (const z of [G.zf, G.zr, G.zr2]) for (const s of [-1, 1]) D.rr(ctx, s * G.x, z, 0.3, 1.0, 0.06, '#3b3d42', null);
-      D.rr(ctx, 0, (G.front + G.rear) / 2, 2.4, G.front - G.rear, 0.18, tint(c.trim, 0.1), INK, LINE_THIN);
-      D.rr(ctx, 0, (G.rear + G.end) / 2, 2.44, G.rear - G.end, 0.2, tint(c.body, 0.2), INK, LINE_THIN);
+      const G = GARBAGE_MODEL;
+      for (const z of [G.zf, G.zr, G.zr2!]) for (const s of [-1, 1]) D.rr(ctx, s * G.wheelX, z, 0.3, 1.0, 0.06, '#3b3d42', null);
+      D.rr(ctx, 0, 3.07, 2.3, 2.42, 0.18, tint(c.trim, 0.1), INK, LINE_THIN);
+      D.rr(ctx, 0, -0.9, 2.56, 5.6, 0.2, tint(c.body, 0.2), INK, LINE_THIN);
     }),
 };
 
@@ -1209,4 +1211,4 @@ export const cityBus: FurnitureDef = {
 
 export const TRUCKS: FurnitureDef[] = [carPickup, carJeep, carSports, carTaxi, carPolice, golfCart, goKart, ambulance, iceCreamTruck, fireTruck, garbageTruck, cityBus];
 
-preloadCarModels(['roadster', 'pickup', 'ambulance', 'panelvan', 'firetruck', 'citybus']);
+preloadCarModels(['roadster', 'pickup', 'jeep', 'ambulance', 'panelvan', 'firetruck', 'garbage', 'citybus']);

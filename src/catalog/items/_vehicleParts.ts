@@ -140,7 +140,7 @@ export const FLAT_UV = 4 / 128;
  * (colour; clear coat / roughness / metalness), picked by the geometry's `uv`. A whole car body – paint,
  * chrome, rubber, plastics, cabin – is then one mesh with one material: one draw call.
  */
-export const PALETTE = ['Paint', 'Paint2', 'Paint3', 'plastic', 'rubber', 'chrome', 'steel', 'brass', 'brushed', 'interior', 'seat', 'softtop', 'white', 'amber', 'marker', 'glass', 'Reverse', 'Headlight', 'Taillight', 'beaconA', 'beaconB', 'red', 'blue', 'yellow', 'lens'] as const;
+export const PALETTE = ['Paint', 'Paint2', 'Paint3', 'plastic', 'rubber', 'chrome', 'steel', 'brass', 'brushed', 'interior', 'seat', 'softtop', 'white', 'amber', 'marker', 'glass', 'Reverse', 'Headlight', 'Taillight', 'beaconA', 'beaconB', 'red', 'blue', 'yellow', 'lens', 'carbon', 'gunmetal'] as const;
 export type PaletteSlot = (typeof PALETTE)[number];
 const PALETTE_W = 64;
 /** texels after the named slots: free-form looks of one colour set (`VM.body(..., custom)`) */
@@ -229,6 +229,10 @@ function slotLook(slot: PaletteSlot, c: PaletteColors): SlotLook {
       return ['#1f4fa8', 0.6, 0.3, 0];
     case 'yellow':
       return ['#f2c21a', 0.6, 0.35, 0];
+    case 'carbon':
+      return ['#1c1d21', 1, 0.3, 0.3];
+    case 'gunmetal':
+      return ['#3b3e44', 0.3, 0.3, 0.85];
     default:
       return ['#16171a', 0, 0.58, 0];
   }
