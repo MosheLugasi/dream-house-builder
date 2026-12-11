@@ -110,7 +110,8 @@ export function vehicleClass(def: Pick<FurnitureDef, 'id' | 'size' | 'physics'> 
     case 'bus':
       return def.size.d < 7 ? 'van' : 'bus';
     case 'truck':
-      return def.size.d < 7 && (def.physics?.mass ?? 0) < 5000 ? 'van' : 'truck';
+      // light lorries (an ambulance box on a van chassis, up to ~8 m) drive like vans
+      return def.size.d < 8 && (def.physics?.mass ?? 0) < 5000 ? 'van' : 'truck';
     case 'other':
       return 'tractor';
     default:
