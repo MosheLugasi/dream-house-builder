@@ -192,6 +192,22 @@ function eyeMaterial(look: CharacterLook): THREE.Material {
 const LASH_LENGTH: Record<CharacterLook['body'], number> = { woman: 1.0, girl: 0.9, man: 0.6, boy: 0.68 };
 
 /**
+ * Alpha-tested cards drawn with alpha-to-coverage: the colour replaces what is behind (where the coverage lets it),
+ * the stored alpha only grows. (Written as is, a strand's alpha < 1 left see-through pixels in an opaque frame: the
+ * page's white showed through as a pale outline around the hair and the lashes.)
+ */
+function coverageBlending(m: THREE.Material): void {
+  m.alphaToCoverage = true;
+  m.blending = THREE.CustomBlending;
+  m.blendEquation = THREE.AddEquation;
+  m.blendSrc = THREE.OneFactor;
+  m.blendDst = THREE.ZeroFactor;
+  m.blendEquationAlpha = THREE.MaxEquation;
+  m.blendSrcAlpha = THREE.OneFactor;
+  m.blendDstAlpha = THREE.OneFactor;
+}
+
+/**
  * Hair cards: alpha-tested (alpha-to-coverage where the canvas is multisampled), the coverage kept up in the
  * smaller mip levels (distant hair does not thin out), lit from soft normals on both sides, and a strand highlight
  * (Kajiya-Kay: a sharp white lobe and a wider one in the hair's colour, the strands assumed to run down from the
@@ -207,7 +223,7 @@ function hairMaterial(look: CharacterLook, style: HairProxyName): THREE.Material
   }
   m.map = tex;
   m.alphaTest = 0.5;
-  m.alphaToCoverage = true;
+  coverageBlending(m);
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('void main() {', 'varying vec3 vHairUp;\nvoid main() {')
@@ -281,7 +297,7 @@ function create(name: string, look: CharacterLook): THREE.Material {
       if (tx.lashes) {
         m.map = tx.lashes;
         m.alphaTest = 0.35;
-        m.alphaToCoverage = true;
+        coverageBlending(m);
         const len = { value: LASH_LENGTH[look.body] };
         m.onBeforeCompile = (sh) => {
           sh.uniforms.lashLength = len;
