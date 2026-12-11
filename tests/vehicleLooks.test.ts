@@ -42,7 +42,8 @@ describe('vehicle parts', () => {
       seen.add(o.userData.vehiclePart as string);
     });
     expect(meshes).toBeGreaterThan(0);
-    expect(seen.has('wheel'), def.id).toBe(true);
+    // (aircraft roll on a landing gear their rig animates: no WheelParts)
+    expect(seen.has('wheel') || !!def.vehicle?.aircraft, def.id).toBe(true);
   });
 
   it('wheel meshes sit under the wheel spin nodes, nothing else is tagged as a wheel', () => {

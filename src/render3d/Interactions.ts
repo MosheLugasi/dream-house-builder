@@ -238,6 +238,8 @@ export class Interactions {
   onSleep: () => void = () => {};
   /** the player wants to play a neighborhood mini-game (start sign) */
   onMiniGame: (id: string) => void = () => {};
+  /** more choices next to the walker from elsewhere (e.g. the lift up to a roof helipad: render3d/flight/helipads.ts) */
+  extraChoices: (() => Choice[]) | null = null;
   /** who decides whether a lamp is lit (the engine's light manager: night-time or a flipped switch) */
   lamps: { isOn(id: string): boolean; toggle(id: string): boolean } | null = null;
   /** a ball crossed a goal line */
@@ -653,6 +655,7 @@ export class Interactions {
     }
     const p = walk.pos;
     if (vehicle) out.push({ id: 'vehicle', label: vehicle.label, icon: vehicle.icon, run: vehicle.run });
+    if (this.extraChoices) out.push(...this.extraChoices());
     const seat = walk.nearestSeat();
     if (seat) out.push({ id: `seat:${seat.pos.x.toFixed(2)},${seat.pos.y.toFixed(2)}`, label: `${seat.kind === 'lie' ? 'לשכב' : 'לשבת'} · ${seat.name}`, icon: seat.kind === 'lie' ? ICON.lie! : ICON.sit!, run: () => walk.sitOn(seat) });
     const cands: Array<{ d: number; c: Choice }> = [];

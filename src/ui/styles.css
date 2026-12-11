@@ -1834,3 +1834,98 @@ kbd {
 .mg-combo {
   top: 200px;
 }
+
+/* ---- flight instruments (ui/FlightHud.tsx) ---- */
+.flight-hud {
+  position: absolute;
+  bottom: 14px;
+  inset-inline-start: 14px;
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-areas: 'att num' 'pow pow' 'st st';
+  gap: 6px 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 16px;
+  background: rgba(24, 28, 34, 0.72);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  pointer-events: auto;
+}
+.fh-attitude {
+  grid-area: att;
+  width: 96px;
+  height: 96px;
+}
+.fh-numbers {
+  grid-area: num;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 4px 12px;
+}
+.fh-numbers div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.05;
+}
+.fh-numbers strong {
+  font: 700 22px ui-monospace, monospace;
+}
+.fh-numbers strong.fh-small {
+  font-size: 15px;
+  white-space: nowrap;
+}
+.fh-numbers span {
+  font-size: 11px;
+  opacity: 0.8;
+}
+.fh-arrow {
+  display: inline-block;
+}
+.fh-power {
+  grid-area: pow;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.fh-label {
+  font-size: 12px;
+  opacity: 0.85;
+  margin-inline-end: 2px;
+}
+.fh-power button {
+  width: 30px;
+  height: 30px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: 700 15px ui-monospace, monospace;
+  cursor: pointer;
+}
+.fh-power button.hover {
+  border-color: #7fd3ff;
+}
+.fh-power button.on {
+  background: #ffb020;
+  border-color: #ffd36b;
+  color: #222;
+}
+.fh-status {
+  grid-area: st;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+.fh-status:empty {
+  display: none;
+}
+.fh-warn {
+  color: #ffd36b;
+  font-weight: 700;
+}
+.fh-damage {
+  color: #ffb3a0;
+}

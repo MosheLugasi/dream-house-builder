@@ -304,6 +304,7 @@ export function riderRig(spec: VehicleSpec): VehicleRig | undefined {
 export function vehicleIcon(def: { id: string; vehicle?: VehicleSpec }): string {
   const v = def.vehicle;
   if (!v) return '🚲';
+  if (v.aircraft) return v.aircraft.kind === 'helicopter' ? '🚁' : '✈️';
   if (v.special === 'police') return v.kind === 'motorcycle' ? '🏍️' : '🚓';
   if (v.special === 'ambulance') return '🚑';
   if (v.special === 'fire') return '🚒';

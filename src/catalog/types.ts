@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import type { AircraftSpec } from '../physics/flight';
 
 /**
  * Furniture catalog contract.
@@ -267,6 +268,13 @@ export interface VehicleSpec {
   exitSide?: 1 | -1;
   /** Optional: can hop / jump (Space) like the bicycles (dirt bikes) */
   hop?: boolean;
+  /**
+   * Optional: an aircraft (kind 'other'): flown by `render3d/flight/` with the flight model of
+   * `physics/flight.ts` (arrows = pitch / roll, 1–5 = power, Z / X = yaw) instead of driven. The object
+   * animates its propellers / rotors, control surfaces, gear and lights through `userData.aircraft`
+   * (`AircraftRuntime` in `catalog/items/aircraft/rig.ts`).
+   */
+  aircraft?: AircraftSpec;
 }
 
 /** Engine sound characters (`VehicleSpec.engine`). */

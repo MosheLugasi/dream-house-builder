@@ -49,7 +49,8 @@ describe('vehicle catalog', () => {
     // builds without a DOM, with wheels that spin
     const obj = def.build({ colors: resolveColors(def) });
     const wheels = (obj.userData.wheels ?? []) as WheelPart[];
-    expect(wheels.length, 'wheels').toBeGreaterThanOrEqual(def.id === 'skateboard-ride' ? 2 : v.kind === 'bicycle' || v.kind === 'scooter' || v.kind === 'motorcycle' ? 2 : 3);
+    // (aircraft roll on their landing gear, animated by their own rig: tests/aircraft.test.ts)
+    if (!v.aircraft) expect(wheels.length, 'wheels').toBeGreaterThanOrEqual(def.id === 'skateboard-ride' ? 2 : v.kind === 'bicycle' || v.kind === 'scooter' || v.kind === 'motorcycle' ? 2 : 3);
     for (const w of wheels) {
       expect(w.spin).toBeInstanceOf(THREE.Object3D);
       expect(w.radius).toBeGreaterThan(0);

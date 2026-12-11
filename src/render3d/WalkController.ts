@@ -14,6 +14,7 @@ import type { VehicleState, WalkItem, WalkPhysics } from '../physics/types';
 import { PLAYER_TYRES, type DriveIntent } from '../physics/drive';
 import type { BeaconRuntime } from '../catalog/types';
 import { findExitSpot, hornOf, leans, pedalled, riderRig, specialLoop, vehicleIcon, wallBetween } from './vehicleSpots';
+import type { FlightHooks } from './flight/FlightSystem';
 import { MotorDriver, type DriveAssist } from './drive/MotorDriver';
 import type { Mover } from './drive/dodge';
 import type { GroundKind } from '../physics/vehicleParams';
@@ -432,6 +433,8 @@ export class WalkController {
   vehicleCondition: ((id: string) => { power: number; pull: number; damage: number } | null) | null = null;
   /** X while driving: repair the vehicle */
   onRepair: (() => void) | null = null;
+  /** aeroplanes and helicopters are flown by the flight system (render3d/flight/), not driven */
+  flight: FlightHooks | null = null;
   private skip = new Set<string>();
   private skipKey: unknown[] = [];
 
@@ -633,6 +636,7 @@ export class WalkController {
 
   /** "🔧 תיקון" while driving a damaged vehicle (also X) */
   repairAction(): { label: string; icon: string; run: () => void } | null {
+    if (this.flight?.active) return this.flight.repairAction();
     const v = this.vehicle;
     if (!v || !this.onRepair || (this.vehicleCondition?.(v.id)?.damage ?? 0) <= 0.04) return null;
     return { label: 'תיקון', icon: '🔧', run: () => this.onRepair?.() };
@@ -659,7 +663,9 @@ export class WalkController {
       return;
     }
     if (this.vehicle) {
-      this.dismount();
+      // flying: E lands first (the pilot gets out once the aircraft stands)
+      if (this.flight?.active && !this.flight.canExit()) this.flight.autoLand();
+      else this.dismount();
       return;
     }
     if (this.seat) {
@@ -696,6 +702,7 @@ export class WalkController {
 
   /** what E does with vehicles right now (for the action buttons) */
   vehicleAction(): { label: string; icon: string; run: () => void } | null {
+    if (this.vehicle && this.flight?.active && !this.flight.canExit()) return this.flight.action();
     if (this.vehicle) return { label: 'לרדת מהרכב', icon: vehicleIcon(this.vehicle.def), run: () => this.dismount() };
     if (this.seat || this.occupation) return null;
     const v = this.nearestVehicle();
@@ -890,6 +897,14 @@ export class WalkController {
     v.holder.rotation.set(0, heading, 0);
     this.yaw = heading + Math.PI;
     this.vWritten.x = NaN;
+    if (this.flight?.owns(v)) {
+      // an aircraft: no driving simulation, no rigid body (the flight system flies it)
+      this.motor?.restore();
+      this.motor = null;
+      this.flight.mount(v);
+      audio.play('door-close', { volume: 0.7 });
+      return;
+    }
     this.motor?.restore();
     this.motor = MotorDriver.for(v.def);
     this.motor?.reset(0, heading);
@@ -901,6 +916,7 @@ export class WalkController {
     const v = this.vehicle;
     if (!v) return;
     this.toggleSpecial(false);
+    if (this.flight?.active) this.flight.dismount();
     this.vehicle = null;
     this.motor?.restore();
     this.motor = null;
@@ -980,6 +996,10 @@ export class WalkController {
   }
 
   private updateVehicle(dt: number): void {
+    if (this.flight?.active) {
+      this.flyAircraft(dt);
+      return;
+    }
     const v = this.vehicle!;
     const spec = v.def.vehicle!;
     const k = this.keys;
@@ -1247,6 +1267,22 @@ export class WalkController {
     this.vWritten.speed = this.vSpeed;
   }
 
+  /** one frame of an aeroplane / helicopter: the flight system moves it, the pilot goes along */
+  private flyAircraft(dt: number): void {
+    const v = this.vehicle!;
+    this.flight!.update(dt, this.keys);
+    if (this.vehicle !== v) return;
+    const h = v.holder;
+    this.velocity.x = (h.position.x - this.pos.x) / Math.max(dt, 1e-3);
+    this.velocity.y = (h.position.z - this.pos.y) / Math.max(dt, 1e-3);
+    this.pos = { x: h.position.x, y: h.position.z };
+    this.y = h.position.y;
+    this.facing = h.rotation.y;
+    this.speed = 0;
+    this.surfaceUnder = null;
+    this.vSpeed = Math.hypot(this.velocity.x, this.velocity.y);
+  }
+
   /** Advance the physics once per frame (the vehicle update does it between its intent and read-back). */
   private stepPhysics(dt: number): void {
     if (this.stepped || !this.physics) return;
@@ -1345,6 +1381,18 @@ export class WalkController {
     if (e.code === 'KeyV') {
       if (!e.repeat) this.onToggleFirstPerson();
       return;
+    }
+    if (this.vehicle && this.flight?.active) {
+      // flying: 0–5 power, R level; Z / X yaw, Space brakes and the arrows are held keys
+      if (this.flight.key(e.code, e.repeat)) {
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'KeyX' || e.code === 'KeyZ' || e.code === 'Space' || e.code.startsWith('Arrow')) {
+        e.preventDefault();
+        this.keys.add(e.code);
+        return;
+      }
     }
     if (e.code === 'Space') {
       e.preventDefault();
@@ -1662,6 +1710,8 @@ export class WalkController {
     ch.root.rotation.x = occ?.tilt ?? 0;
     // the rider leans with a bike
     ch.root.rotation.z = this.vehicle ? this.vehicle.holder.rotation.z : 0;
+    // (in an aircraft the pilot pitches and banks with it)
+    if (this.vehicle && this.flight?.active) this.flight.placeRider(ch.root);
     ch.lift = occ ? (occ.lift ?? 0) : this.jumpLift;
     const animSpeed = occ ? (occ.speed ?? 0) : this.jumpLift > 0 ? 0 : this.vehicle && this.vehicle.def.vehicle!.rider.pose === 'stand' ? 0 : this.speed;
     ch.update(dt, animSpeed);
@@ -1707,7 +1757,13 @@ export class WalkController {
     } else if (seat) headY = seat.kind === 'lie' ? seat.height + 0.35 : seat.height + ch.eyeHeight * 0.52;
     else if (this.vehicle && this.vehicle.def.vehicle!.rider.pose !== 'stand') headY = this.y + this.vehicle.def.vehicle!.rider.y + ch.eyeHeight * 0.5;
     const head = new THREE.Vector3(this.pos.x, headY, this.pos.y);
-    if (this.firstPerson) {
+    if (this.vehicle && this.flight?.active) {
+      // the chase camera of the aircraft (the mouse still orbits it)
+      const view = { yaw: this.yaw, pitch: this.pitch, distance: this.distance, dragging: this.dragging, firstPerson: this.firstPerson };
+      this.flight.camera(this.camera, dt, view);
+      this.yaw = view.yaw;
+      this.pitch = view.pitch;
+    } else if (this.firstPerson) {
       const look = new THREE.Vector3(fx * Math.cos(this.pitch), -Math.sin(this.pitch), fy * Math.cos(this.pitch));
       this.camera.position.copy(head).addScaledVector(new THREE.Vector3(fx, 0, fy), 0.05);
       this.camera.lookAt(head.clone().add(look));
@@ -1755,6 +1811,7 @@ export class WalkController {
     else if (this.pendingMount && !this.vehicle) hint = 'רגע… הנהג/ת יוצא/ת מהרכב';
     else if (this.onChoose && !this.vehicle) hint = '';
     // (short: it must fit one line between the action buttons and the emotes)
+    else if (this.vehicle && this.flight?.active) hint = this.flight.hint();
     else if (this.vehicle) {
       const hand = this.motor?.handbrake ? (this.motor.p.twoWheels ? ' · רווח בלם אחורי' : ' · רווח בלם יד') : '';
       // (the repair is offered as an action button: "🔧 תיקון", also X)

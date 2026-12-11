@@ -1,7 +1,7 @@
 import type { FurnitureDef } from '../catalog/types';
 
 /** The groups of the vehicle picker (walk mode "🚗 כלי רכב", B), in display order. */
-export type VehicleGroupId = 'cycles' | 'motos' | 'cars' | 'heavy' | 'special';
+export type VehicleGroupId = 'cycles' | 'motos' | 'cars' | 'heavy' | 'special' | 'air';
 
 export interface VehicleGroup {
   id: VehicleGroupId;
@@ -15,6 +15,7 @@ export const VEHICLE_GROUPS: readonly VehicleGroup[] = [
   { id: 'cars', label: 'מכוניות', icon: '🚗' },
   { id: 'heavy', label: 'משאיות ואוטובוסים', icon: '🚌' },
   { id: 'special', label: 'רכבי חירום ומיוחדים', icon: '🚒' },
+  { id: 'air', label: 'כלי טיס', icon: '✈️' },
 ];
 
 /** small odd ones out that go with the special vehicles rather than with the cars */
@@ -24,6 +25,8 @@ const SPECIAL_IDS = /golf|kart|tractor/;
 export function vehicleGroupOf(def: FurnitureDef): VehicleGroupId | null {
   const v = def.vehicle;
   if (!v) return null;
+  // aeroplanes and helicopters (kind 'other' + the flight model)
+  if (v.aircraft) return 'air';
   switch (v.kind) {
     case 'bicycle':
     case 'scooter':

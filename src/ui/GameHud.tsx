@@ -124,7 +124,8 @@ export function WalkExtras() {
     const t = setInterval(() => {
       const e = engine();
       if (!e) return;
-      const speed = e.walk.driving ? Math.abs(e.walk.vehicleSpeed) * 3.6 : -1;
+      // (aircraft have their own instruments: ui/FlightHud.tsx)
+      const speed = e.walk.driving && !e.flight.active ? Math.abs(e.walk.vehicleSpeed) * 3.6 : -1;
       const total = e.starCount().total;
       setInfo((prev) => (prev.total === total && Math.round(prev.speed) === Math.round(speed) ? prev : { total, speed }));
     }, 250);

@@ -66,6 +66,10 @@ import { Character, normalizeLook, type Activity } from './Character';
 
 import { DAY_MOMENTS, momentOf, type TimeOfDay } from './dayMoments';
 import { DriveSystem, isRepairSpot } from './drive/DriveSystem';
+import { FlightSystem, flightRange } from './flight/FlightSystem';
+import { Horizon } from './flight/Horizon';
+import { installHelipads, liftChoices } from './flight/helipads';
+import { runwayStarts } from '../model/airfields';
 import { groundKindAt } from './drive/ground';
 import { useDriveSettings } from '../store/driveSettings';
 export { DAY_MOMENTS, momentOf, type TimeOfDay };
@@ -148,6 +152,10 @@ export class Engine {
   readonly walk: WalkController;
   /** vehicle damage, tyre marks, repairs */
   readonly drive: DriveSystem;
+  /** flying the aircraft (render3d/flight/) */
+  readonly flight: FlightSystem;
+  /** farmland round the neighborhood, seen from the air */
+  private horizon = new Horizon();
   private mode: Mode = 'plan';
   private running = false;
   private raf = 0;
@@ -233,6 +241,7 @@ export class Engine {
     // areas, roads and floors lie millimetres above the ground: push it back in depth (no far-away z-fighting)
     setDepthLayer(this.ground, DEPTH_LAYER.ground);
     this.scene.add(this.ground);
+    this.scene.add(this.horizon.mesh);
 
     this.scene.add(this.buildingsGroup, this.props.group, this.plots.group, this.roadView.group);
     // placed items are drawn through a few batches (one per material) instead of a draw call per mesh;
@@ -300,6 +309,19 @@ export class Engine {
       return groundKindAt(useStore.getState().project.site, rq.onRoad(x, z) || onDeck ? 1 : 0, x, z);
     };
     this.drive.repairSpots = () => this.repairSpots();
+    this.flight = new FlightSystem({
+      world: () => this.walk.world,
+      water: (x, z) => groundKindAt(useStore.getState().project.site, 0, x, z) === 'water',
+      assist: () => useDriveSettings.getState().assist,
+      shake: (a) => this.walk.shakeCamera(a),
+      particles: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
+      toast: (text) => useWalk.getState().toast(text),
+      bounds: () => Math.max(900, (useStore.getState().project.site.size ?? 150) + 650),
+      exit: () => this.walk.getOut(),
+    });
+    this.walk.flight = this.flight;
+    // helidecks: standable decks, and the lift between a roof helipad and its sign in the street
+    installHelipads(() => useStore.getState().project.site.props);
     // lamps are lit by the light manager: after dark by themselves, or when someone flips the switch
     this.interactions.lamps = {
       isOn: (id) => this.lights.isOn(id, this.atmosphere.night),
@@ -324,6 +346,7 @@ export class Engine {
     });
     this.walk.onGameKey = (code, down) => this.games.key(code, down);
     this.interactions.onMiniGame = (id) => this.games.offer(id as MiniGameId);
+    this.interactions.extraChoices = () => liftChoices(this.walk.pos, this.walk.feetY, (to, yaw, y) => this.walk.teleport(to, yaw, y));
     this.interactions.onSleep = () => {
       const morning = this.atmosphere.night > 0.5;
       this.setTime(morning ? 7 : DAY_MOMENTS.night);
@@ -523,9 +546,17 @@ export class Engine {
     this.roadView.tick(dt, this.atmosphere.night);
     this.lights.update(dt, focus, this.atmosphere.night);
     // a far-away overview needs a farther near plane to keep roads and floors from z-fighting
-    const near = this.mode === 'walk' ? 0.1 : Math.max(0.1, Math.min(3, this.camera.position.distanceTo(this.controls.target) / 150));
-    if (Math.abs(near - this.camera.near) > this.camera.near * 0.2) {
+    let near = this.mode === 'walk' ? 0.1 : Math.max(0.1, Math.min(3, this.camera.position.distanceTo(this.controls.target) / 150));
+    // flying: the haze and the world's edge move out with height (render/AtmosphericFog.ts), and so does the near plane
+    const range = this.mode === 'walk' && this.flight.active ? flightRange(this.camera.position.y, useStore.getState().view.firstPerson) : null;
+    if (range) near = range.near;
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog && 'far' in fog) fog.far = range ? range.fog : 620;
+    this.horizon.update(this.camera, range ? range.fog : 0, this.groundSize);
+    const far = range ? range.far : 1200;
+    if (Math.abs(near - this.camera.near) > this.camera.near * 0.2 || far !== this.camera.far) {
       this.camera.near = near;
+      this.camera.far = far;
       this.camera.updateProjectionMatrix();
     }
     this.interactions.update(dt, this.mode === 'walk' ? this.walk.character.root.position : null);
@@ -665,6 +696,12 @@ export class Engine {
     const def = getFurniture(catalogId);
     if (!def?.vehicle) return null;
     const walk = this.walk;
+    if (!opts.at && def.vehicle.aircraft?.kind === 'plane') {
+      // an aeroplane needs a runway: it waits at the start of the nearest one (if the site has any)
+      const p = walk.pos;
+      const best = runwayStarts(useStore.getState().project.site.props).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
+      if (best) opts = { ...opts, at: { x: best.x, y: best.y }, heading: opts.heading ?? best.heading };
+    }
     let from = opts.at ?? walk.pos;
     let y = opts.at ? this.rq.groundAt(opts.at.x, opts.at.y) : walk.y;
     let heading = opts.heading ?? walk.facing;
@@ -673,7 +710,8 @@ export class Engine {
     if (cur && !opts.at) {
       // swapping vehicles: the new one takes the place of the one being driven
       from = { x: cur.holder.position.x, y: cur.holder.position.z };
-      y = cur.holder.position.y;
+      // (out of an aircraft in the air: the new one waits on the ground below)
+      y = this.flight.active && this.flight.state && !this.flight.state.onGround ? this.rq.groundAt(from.x, from.y) : cur.holder.position.y;
       heading = opts.heading ?? cur.holder.rotation.y;
       exact = true;
     }
@@ -1300,7 +1338,8 @@ export class Engine {
       const entry = this.props.entries.get(f.id);
       addItem(f, origin, rq.groundAt(f.x, f.y), null, entry?.holder, null);
       const def = getFurniture(f.catalogId);
-      if (def?.vehicle && entry) world.vehicles.push({ id: f.id, def, holder: entry.holder });
+      // (an aircraft flown away is play state: it is back on its apron / pad next time)
+      if (def?.vehicle && entry) world.vehicles.push({ id: f.id, def, holder: entry.holder, ...(def.vehicle.aircraft ? { park: () => {} } : {}) });
     }
     world.boxes.push(...this.plots.boxes);
     this.stars.build(project, world.groundAt, (x, y, h) => {

@@ -4,6 +4,7 @@
  */
 import type { VehicleSound } from './types';
 import { Patch, Smooth, chain, clamp, type Graph } from './util';
+import { aircraftVoice } from './aircraft';
 
 interface Model {
   /** the voice this model plays (a change of voice rebuilds it) */
@@ -393,7 +394,8 @@ function scooter(g: Graph, out: AudioNode): Model {
 }
 
 /** Which synthesized voice plays a vehicle sound. */
-export function voiceOf(v: Pick<VehicleSound, 'kind' | 'engine'>): string {
+export function voiceOf(v: Pick<VehicleSound, 'kind' | 'engine' | 'aircraft'>): string {
+  if (v.aircraft) return v.aircraft;
   switch (v.engine) {
     case 'petrol':
       return v.kind === 'bus' ? 'bus' : 'car';
@@ -470,6 +472,13 @@ export class VehicleSynth {
       this.stop(now);
       this.setSkid(0, 0, now);
       return;
+    }
+    if (!this.cur && (voice === 'prop' || voice === 'jet' || voice === 'rotor')) {
+      // aeroplanes and helicopters (audio/aircraft.ts)
+      const m = aircraftVoice(this.g, this.out, voice);
+      m.master.gain.setValueAtTime(0, now);
+      m.master.gain.setTargetAtTime(m.level, now, 0.12);
+      this.cur = m;
     }
     if (!this.cur) {
       const m =
