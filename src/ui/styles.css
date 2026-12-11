@@ -1248,8 +1248,8 @@ kbd {
   bottom: 12px;
   inset-inline-start: 14px;
   display: flex;
-  /* the speedometer in the corner, the tachometer over it: the bottom row stays free for the hint */
-  flex-direction: column-reverse;
+  /* the tachometer over the speedometer in the corner (the emote bar's corner; actions are on the other side) */
+  flex-direction: column;
   align-items: center;
   gap: 2px;
   pointer-events: none;

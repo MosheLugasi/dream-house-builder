@@ -62,7 +62,7 @@ export function DriveGauges({ engine }: { engine: Engine | null }) {
   if (!dash) return null;
   const motor = dash.rpm !== undefined;
   return (
-    <div className={`drive-gauges ${motor ? 'motor' : 'simple'}`} dir="ltr">
+    <div className={`drive-gauges ${motor ? 'motor' : 'simple'}`}>
       {motor && (
         <Gauge
           className="tach"
