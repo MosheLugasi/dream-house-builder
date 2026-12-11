@@ -16,7 +16,7 @@ import type { BeaconRuntime } from '../catalog/types';
 import { findExitSpot, hornOf, leans, pedalled, riderRig, specialLoop, vehicleIcon, wallBetween } from './vehicleSpots';
 import { MotorDriver, type DriveAssist } from './drive/MotorDriver';
 import type { Mover } from './drive/dodge';
-import type { GroundKind } from '../physics/vehicleParams';
+import { simplePerf, type GroundKind } from '../physics/vehicleParams';
 
 export type { WalkSurface } from './walkSurfaces';
 
@@ -985,7 +985,8 @@ export class WalkController {
     const k = this.keys;
     const gas = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
     const turn = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-    const max = spec.maxSpeed;
+    // bicycles, scooters and boards: their real top speed and pace (physics/vehicleParams#simplePerf)
+    const { max, accel: pace } = simplePerf(v.def);
     const speedBefore = this.vSpeed;
     const holder = v.holder;
     const surfs = this.world.surfaces?.length ? this.world.surfaces : undefined;
@@ -1022,10 +1023,10 @@ export class WalkController {
       if (motor) {
         // the simulation decides the speed (below)
       } else if (gas > 0) {
-        if (this.vSpeed < max) this.vSpeed = Math.min(max, this.vSpeed + spec.acceleration * dt * (this.vSpeed < 0 ? 2.5 : 1));
+        if (this.vSpeed < max) this.vSpeed = Math.min(max, this.vSpeed + pace * dt * (this.vSpeed < 0 ? 2.5 : 1));
       } else if (gas < 0) {
-        if (this.vSpeed > 0) this.vSpeed -= spec.acceleration * 2.5 * dt;
-        else if (this.vSpeed > -max * 0.3) this.vSpeed = Math.max(-max * 0.3, this.vSpeed - spec.acceleration * 0.7 * dt);
+        if (this.vSpeed > 0) this.vSpeed -= pace * 2.5 * dt;
+        else if (this.vSpeed > -max * 0.3) this.vSpeed = Math.max(-max * 0.3, this.vSpeed - pace * 0.7 * dt);
       } else this.vSpeed -= Math.sign(this.vSpeed) * Math.min(Math.abs(this.vSpeed), (0.6 + Math.abs(this.vSpeed) * 0.25) * coast * dt);
       if (motor) {
         // (gravity along a ramp is part of the simulation)

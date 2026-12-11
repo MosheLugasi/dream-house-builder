@@ -2,18 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { FURNITURE } from '../src/catalog';
 import type { FurnitureDef } from '../src/catalog/types';
 import type { PlanarVelocity } from '../src/physics/drive';
-import { groundTraction, vehicleClass, vehicleParams, type GroundKind } from '../src/physics/vehicleParams';
-import { VehicleSim } from '../src/physics/vehicleSim';
+import { easyCap, groundTraction, perfOf, tuneOf, vehicleClass, vehicleParams, type GroundKind, type VehicleTune } from '../src/physics/vehicleParams';
+import { tunedParams, VehicleSim } from '../src/physics/vehicleSim';
 
-const def = (id: string): FurnitureDef => FURNITURE.find((d) => d.id === id)!;
+/** Team C's race cars (their catalog entries once merged, else stand-ins with the same numbers) */
+const sports = FURNITURE.find((d) => d.id === 'car-sports')!;
+const RACE: FurnitureDef[] = [
+  FURNITURE.find((d) => d.id === 'race-formula') ?? { ...sports, id: 'race-formula', size: { w: 2.0, d: 5.62, h: 1.05 }, physics: { mass: 760 }, vehicle: { ...sports.vehicle!, maxSpeed: 25, acceleration: 7.5, wheelbase: 3.4, maxSteer: 0.34 } },
+  FURNITURE.find((d) => d.id === 'race-gt') ?? { ...sports, id: 'race-gt', size: { w: 2.41, d: 5.04, h: 1.41 }, physics: { mass: 1250 }, vehicle: { ...sports.vehicle!, maxSpeed: 23, acceleration: 6.5, wheelbase: 2.7, maxSteer: 0.42 } },
+];
+const def = (id: string): FurnitureDef => FURNITURE.find((d) => d.id === id) ?? RACE.find((d) => d.id === id)!;
 
-/** a vehicle on flat open ground; integrates the planar pose itself (no solver) */
-function rig(id: string, opts: { easy?: boolean; ground?: GroundKind; tune?: { maxSpeed?: number; acceleration?: number } } = {}) {
+/** a vehicle on flat open ground, its engine fitted (as the game drives it); integrates the planar pose itself (no solver) */
+function rig(id: string, opts: { easy?: boolean; ground?: GroundKind; tune?: Partial<NonNullable<FurnitureDef['vehicle']>> & VehicleTune } = {}) {
   const base = def(id);
-  const d = opts.tune ? { ...base, vehicle: { ...base.vehicle!, ...opts.tune } } : base;
-  const p = vehicleParams(d)!;
+  const d = opts.tune ? { ...base, vehicle: { ...base.vehicle!, ...tuneOf(opts.tune) } } : base;
+  const p = tunedParams(d)!;
   const sim = new VehicleSim(p);
   sim.env.easy = !!opts.easy;
+  if (opts.easy) sim.env.cap = easyCap(p);
   const t = groundTraction(p, opts.ground ?? 'asphalt');
   sim.env.grip.fill(t.grip);
   sim.env.rolling.fill(t.rolling);
@@ -52,28 +59,75 @@ describe('vehicle parameters', () => {
   });
 });
 
-describe('driving simulation', () => {
-  const ids = ['car-compact', 'car-family', 'car-sports', 'go-kart', 'car-jeep', 'minibus', 'city-bus', 'fire-truck', 'tractor', 'atv-quad', 'moto-sport', 'moto-vespa', 'golf-cart', 'ambulance'];
-  it.each(ids)('%s reaches about its catalog top speed, in a time like the catalog acceleration says', (id) => {
-    const r = rig(id);
-    const top = r.def.vehicle!.maxSpeed;
+describe('real performance (physics/vehicleParams PERF)', () => {
+  /** full throttle from standstill in a straight line: time to the table's speed and the top speed (m/s) */
+  const sprint = (id: string, easy = false) => {
+    const r = rig(id, { easy });
+    const perf = perfOf(r.def);
+    const to = perf.to[0] / 3.6;
     r.sim.controls.throttle = 1;
-    let t80 = -1;
-    for (let i = 0; i < 60 * 60 && r.pose.t < 60; i++) {
+    let tTo = -1;
+    let top = 0;
+    let still = 0;
+    while (r.pose.t < 240 && still < 8) {
       r.step();
-      if (t80 < 0 && r.speed() >= top * 0.8) t80 = r.pose.t;
+      const u = r.speed();
+      if (tTo < 0 && u >= to) tTo = r.pose.t;
+      if (u > top + 0.02) {
+        top = u;
+        still = 0;
+      } else still += 1 / 60;
     }
-    const old = (top * 0.8) / r.def.vehicle!.acceleration;
-    // console.log(id, 'top', r.speed().toFixed(2), '/', top, 't80', t80.toFixed(2), 'old', old.toFixed(2), 'gear', r.sim.gear);
-    expect(r.speed()).toBeGreaterThan(top * 0.95);
-    expect(r.speed()).toBeLessThan(top * 1.08);
-    expect(t80).toBeGreaterThan(old * 0.6);
-    // (buses and lorries are meant to be sluggish)
-    expect(t80).toBeLessThan(old * (/bus|truck/.test(id) ? 1.75 : 1.45));
+    return { perf, tTo, top };
+  };
+  const motor = [...FURNITURE.filter((d) => vehicleClass(d)), ...RACE.filter((d) => !FURNITURE.includes(d))].map((d) => d.id);
+  it.each(motor)('%s: 0–100 (slow ones 0–50) km/h and top speed within ±10%% of the table ("realistic")', (id) => {
+    const { perf, tTo, top } = sprint(id);
+    expect(tTo, `${id} 0–${perf.to[0]}`).toBeGreaterThan(perf.to[1] * 0.9);
+    expect(tTo, `${id} 0–${perf.to[0]}`).toBeLessThan(perf.to[1] * 1.1);
+    expect(top * 3.6, `${id} top`).toBeGreaterThan(perf.top * 0.9);
+    expect(top * 3.6, `${id} top`).toBeLessThan(perf.top * 1.1);
+  });
+
+  it('the table: a family car is ~10.5 s / 180, a sports car 4.5 s / 250, race cars quicker still; buses crawl', () => {
+    expect(perfOf(def('car-family'))).toEqual({ top: 180, to: [100, 10.5] });
+    expect(perfOf(def('car-sports')).to[1]).toBeLessThan(5);
+    expect(perfOf(def('race-formula')).top).toBeGreaterThanOrEqual(300);
+    expect(perfOf(def('race-gt')).to[1]).toBeLessThan(perfOf(def('car-sports')).to[1]);
+    expect(perfOf(def('moto-sport')).to[1]).toBeLessThanOrEqual(3);
+    expect(perfOf(def('city-bus'))).toEqual({ top: 100, to: [50, 10] });
+    expect(vehicleClass(def('race-formula'))).toBe('race');
+    expect(vehicleClass(def('race-gt'))).toBe('race');
+    // bicycles, scooters and boards: the simple model reads the same table
+    expect(perfOf(def('bicycle')).top).toBeGreaterThanOrEqual(25);
+    expect(perfOf(def('kick-scooter')).top).toBeLessThanOrEqual(16);
+  });
+
+  it('"easy" holds everyday cars at 120 km/h; sports and race cars keep more, and still pull hard', () => {
+    const family = sprint('car-family', true);
+    expect(family.top * 3.6).toBeGreaterThan(115);
+    expect(family.top * 3.6).toBeLessThan(124);
+    expect(family.tTo).toBeLessThan(family.perf.to[1] * 1.25);
+    const sportsEasy = sprint('car-sports', true);
+    expect(sportsEasy.top * 3.6).toBeGreaterThan(160);
+    expect(sportsEasy.top * 3.6).toBeLessThan(176);
+    expect(sportsEasy.tTo).toBeLessThan(6);
+    const f1 = sprint('race-formula', true);
+    expect(f1.top * 3.6).toBeGreaterThan(190);
+    expect(f1.tTo).toBeLessThan(4);
+  });
+
+  it('a game\'s tune still works: the old top speed / acceleration become a performance', () => {
+    const t = tuneOf({ maxSpeed: 9, acceleration: 3.4 });
+    expect(t.perf!.top).toBeCloseTo(32.4, 5);
+    const r = rig('car-compact', { tune: { perf: { top: 60, to: [50, 5] } } });
+    expect(r.p.topSpeed * 3.6).toBeCloseTo(60, 5);
+    // vehicleParams alone (no fitting) is a sane first guess
+    expect(vehicleParams(def('car-compact'))!.peakTorque).toBeGreaterThan(0);
   });
 });
 
-import { steerToward } from '../src/physics/vehicleSim';
+import { paceOf, steerToward } from '../src/physics/vehicleSim';
 
 /** drive at a speed (throttle feedback), steer input, for t seconds; returns the turned yaw */
 function cruise(r: ReturnType<typeof rig>, opts: { speed: number; input?: number; t: number; hand?: (t: number) => boolean; throttle?: number }) {
@@ -142,7 +196,7 @@ describe('handling', () => {
     for (let i = 0; i < 600; i++) r.step();
     expect(r.sim.gear).toBe(-1);
     expect(r.speed()).toBeLessThan(-2);
-    expect(r.speed()).toBeGreaterThan(-14 * 0.45);
+    expect(r.speed()).toBeGreaterThan(-6.3); // no more than ~20 km/h backwards
   });
 
   it('a handbrake turn: the rear locks and slides, the car rotates much further than by steering alone', () => {
@@ -160,23 +214,21 @@ describe('handling', () => {
     expect(easy.maxBeta).toBeLessThan(0.6);
   });
 
-  it('full throttle in a sports car spins the rear wheels from a standstill; the easy traction control does not', () => {
-    const r = rig('car-sports');
-    r.sim.controls.throttle = 1;
-    let spin = 0;
-    for (let i = 0; i < 30; i++) {
-      r.step();
-      spin = Math.max(spin, r.sim.wheels[2].spin);
-    }
-    expect(spin).toBeGreaterThan(0.05);
-    const e = rig('car-sports', { easy: true });
-    e.sim.controls.throttle = 1;
-    let espin = 0;
-    for (let i = 0; i < 30; i++) {
-      e.step();
-      espin = Math.max(espin, e.sim.wheels[2].spin);
-    }
-    expect(espin).toBe(0);
+  it('full throttle in a sports car spins the rear wheels when it pulls away turning; launch control and the easy traction control do not', () => {
+    const launch = (opts: { easy?: boolean; steer: number }) => {
+      const r = rig('car-sports', { easy: opts.easy });
+      r.sim.controls.throttle = 1;
+      r.sim.controls.steer = opts.steer;
+      let spin = 0;
+      for (let i = 0; i < 40; i++) {
+        r.step();
+        spin = Math.max(spin, r.sim.wheels[2].spin);
+      }
+      return spin;
+    };
+    expect(launch({ steer: 0.3 })).toBeGreaterThan(0.05);
+    expect(launch({ steer: 0 })).toBeLessThan(0.05);
+    expect(launch({ easy: true, steer: 0.3 })).toBe(0);
   });
 
   it('grass and sand grip less and hold the car back', () => {
@@ -207,9 +259,11 @@ describe('handling', () => {
     let before = 0;
     let low = Infinity;
     let since = -1;
-    for (let i = 0; i < 60 * 8; i++) {
+    let peak = 0;
+    for (let i = 0; i < 60 * 12; i++) {
       const rpm = r.sim.rpm;
       r.step();
+      peak = Math.max(peak, r.sim.rev);
       if (gears[gears.length - 1] !== r.sim.gear) {
         if (gears.length) {
           before = rpm;
@@ -226,13 +280,13 @@ describe('handling', () => {
         }
       }
     }
-    expect(gears).toEqual([1, 2, 3, 4]);
+    expect(gears.slice(0, 4)).toEqual([1, 2, 3, 4]);
     expect(drops).toBeGreaterThanOrEqual(3);
-    expect(r.sim.rev).toBeGreaterThan(0.8);
+    expect(peak).toBeGreaterThan(0.85);
   });
 
   /** full steering input held at a steady speed: the curvature of the path (1/m) and the sideways g */
-  const circle = (id: string, speed: number, opts: { easy?: boolean; tune?: { maxSpeed?: number; acceleration?: number } } = {}) => {
+  const circle = (id: string, speed: number, opts: { easy?: boolean } = {}) => {
     const r = rig(id, opts);
     r.sim.reset(speed);
     r.v.vz = speed;
@@ -268,9 +322,13 @@ describe('handling', () => {
   });
 
   it('the race car corners at least as hard as the race AI it races against', () => {
-    // race/session.ts: car-compact tuned to vmax 20, accel 5.2; the best AI drives at 0.9 of a speed
-    // profile built for 9.5 m/s² of grip, i.e. corners at 0.81 · 9.5 m/s²
-    for (const speed of [10, 13, 16]) expect(circle('car-compact', speed, { tune: { maxSpeed: 20, acceleration: 5.2 } }).lat).toBeGreaterThan(0.81 * 9.5);
+    // race/session.ts: the rivals get the player's vehicle's pace (vehicleSim#paceOf); the best AI drives at
+    // 0.9 of a speed profile built for its grip, i.e. corners at 0.81 · grip
+    for (const id of ['car-compact', 'race-gt', 'race-formula']) {
+      const grip = paceOf(def(id)).grip;
+      // (a long race car is at full lock below ~12 m/s: the circuit's corners are no tighter than that)
+      for (const speed of id === 'car-compact' ? [10, 13, 16] : [13, 16, 20]) expect(circle(id, speed).lat, `${id} @ ${speed}`).toBeGreaterThan(0.81 * grip);
+    }
   });
 
   it('a motorcycle leans into the turn', () => {
@@ -308,6 +366,6 @@ describe('the driver at the wheel', () => {
       minSpeed = Math.min(minSpeed, md.forwardOf(0));
     }
     expect(minSpeed).toBeLessThan(-0.5);
-    expect(md.forwardOf(0)).toBeGreaterThan(-def('car-compact').vehicle!.maxSpeed * 0.5);
+    expect(md.forwardOf(0)).toBeGreaterThan(-6.3);
   });
 });

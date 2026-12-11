@@ -11,6 +11,7 @@ import type { CharacterLook } from './characterTypes';
 import type { WalkBox, WalkController, WalkVehicle } from './WalkController';
 import { riderRig } from './vehicleSpots';
 import { TRAFFIC_TYRES, type DriveIntent } from '../physics/drive';
+import { topSpeedOf } from '../physics/vehicleParams';
 import type { ImpactEvent, VehicleState, WalkPhysics } from '../physics/types';
 import { dodge } from './drive/dodge';
 
@@ -741,7 +742,7 @@ export class Traffic {
 
       // how fast: the lane's speed, the curves, the stop line, the car ahead
       const spec = car.def.vehicle!;
-      let target = Math.min(car.lane.speed, (car.next?.speed ?? 99) + 3, spec.maxSpeed * 0.85);
+      let target = Math.min(car.lane.speed, (car.next?.speed ?? 99) + 3, topSpeedOf(car.def) * 0.85);
       target = Math.min(target, this.curveSpeed(car, 6 + car.speed * 2.2));
       const rest = car.lane.len - car.s;
       if (!car.next || this.mustStop(car, rest)) target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, rest - 1.2)));
