@@ -5,7 +5,7 @@
  * background and the first character that needs it starts the download (or `preloadHumans` in idle time).
  */
 import * as THREE from 'three';
-import { assetTier, assetUrl, hasDom, loadTexture } from '../../../assets/loader';
+import { assetTier, fetchAsset, hasDom, loadTexture } from '../../../assets/loader';
 import { HumanData } from './data';
 import { HairData, type HairProxyName } from './hairData';
 
@@ -114,8 +114,9 @@ export function preloadHumans(): Promise<HumanData | null> {
         ),
       );
       // the hair cards are optional: without them the procedural hair is used
-      const hair = fetch(assetUrl('people/hair.bin'))
-        .then(async (r) => (r.ok ? new HairData(await gunzip(await r.arrayBuffer())) : null))
+      // (through the download queue: the player's own body comes first on a slow line)
+      const hair = fetchAsset('people/hair.bin')
+        .then(async (buf) => new HairData(await gunzip(buf)))
         .catch(() => null);
       const hairTexs = Promise.all(
         HAIR_STYLES.map((name) =>
@@ -128,9 +129,7 @@ export function preloadHumans(): Promise<HumanData | null> {
             .catch(() => undefined),
         ),
       );
-      const res = await fetch(assetUrl('people/humans.bin'));
-      if (!res.ok) throw new Error(`humans.bin: ${res.status}`);
-      const bytes = await gunzip(await res.arrayBuffer());
+      const bytes = await gunzip(await fetchAsset('people/humans.bin'));
       const d = new HumanData(bytes);
       d.hair = await hair;
       await Promise.all([texs, hairTexs]);

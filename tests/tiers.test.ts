@@ -134,15 +134,18 @@ describe('asset tier', () => {
       'plants/oak.glb',
       'plants/oak-lo.glb',
       'people/humans.bin',
+      'people/hair.bin',
+      'people/hair-bob.webp',
+      'people/hair-bob-lo.webp',
       'people/skin.webp',
       'people/skin-lo.webp',
       'sky/day.webp',
       'sky/day-lo.webp',
       'hdri/a.hdr',
     ];
-    expect(tierFiles(all, 'lite')).toEqual(['people/humans.bin', 'people/skin-lo.webp', 'plants/oak-lo.glb', 'sky/day-lo.webp', 'textures/grass/color-lo.webp', 'vehicles/sedan-lo.glb']);
+    expect(tierFiles(all, 'lite')).toEqual(['people/hair-bob-lo.webp', 'people/hair.bin', 'people/humans.bin', 'people/skin-lo.webp', 'plants/oak-lo.glb', 'sky/day-lo.webp', 'textures/grass/color-lo.webp', 'vehicles/sedan-lo.glb']);
     // the standard tier also takes the cars' light far models
-    expect(tierFiles(all, 'standard')).toEqual(['people/humans.bin', 'people/skin.webp', 'plants/oak.glb', 'sky/day.webp', 'textures/grass/color.webp', 'vehicles/sedan-lo.glb', 'vehicles/sedan.glb']);
+    expect(tierFiles(all, 'standard')).toEqual(['people/hair-bob.webp', 'people/hair.bin', 'people/humans.bin', 'people/skin.webp', 'plants/oak.glb', 'sky/day.webp', 'textures/grass/color.webp', 'vehicles/sedan-lo.glb', 'vehicles/sedan.glb']);
     expect(tierFiles(all, 'full')).toContain('hdri/a.hdr');
     expect(tierFiles(all, 'standard')).not.toContain('hdri/a.hdr');
   });
