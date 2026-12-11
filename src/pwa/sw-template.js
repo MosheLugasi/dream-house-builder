@@ -126,7 +126,7 @@ async function assetResponse(event, req, href, path) {
     if (hit) return mark(hit, 'hit');
     throw err;
   }
-  if (res.status === 200 && res.type === 'basic') {
+  if (res.status === 200 && (res.type === 'basic' || res.type === 'default')) {
     const copy = res.clone();
     event.waitUntil(
       (async () => {
