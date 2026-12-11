@@ -16,7 +16,7 @@ import type { BeaconRuntime } from '../catalog/types';
 import { findExitSpot, hornOf, leans, pedalled, riderRig, specialLoop, vehicleIcon, wallBetween } from './vehicleSpots';
 import { MotorDriver, type DriveAssist } from './drive/MotorDriver';
 import type { Mover } from './drive/dodge';
-import type { GroundKind } from '../physics/vehicleParams';
+import { simplePerf, type GroundKind } from '../physics/vehicleParams';
 
 export type { WalkSurface } from './walkSurfaces';
 
@@ -124,6 +124,8 @@ export interface WalkWorld {
   items?: WalkItem[];
   /** raised ground as rectangles [x0, y0, x1, y1, top] (sidewalks: props stand on them) */
   raised?: Array<[number, number, number, number, number]>;
+  /** half-size of the site (vehicles are gently kept inside it) */
+  half?: number;
 }
 
 /** Leaving the ground / landing again (jumps, falls, vehicles flying off ramps). */
@@ -426,6 +428,10 @@ export class WalkController {
   private stepped = false;
   /** camera shake after a crash, 0..1 */
   private shake = 0;
+  /** 0..1 how fast the vehicle goes (eased): the camera pulls back and the view widens */
+  private speedCam = 0;
+  /** degrees of view added at speed (taken off again before adding the next) */
+  private fovBoost = 0;
   /** the motor vehicle's driving simulation (null: bicycles, scooters, boards keep the simple model) */
   private motor: MotorDriver | null = null;
   /** driving assist from the player's settings ('easy': more grip, traction and stability control) */
@@ -468,6 +474,7 @@ export class WalkController {
     this.dom.removeEventListener('wheel', this.onWheel);
     this.keys.clear();
     this.pendingMount = null;
+    this.speedCam = this.fovBoost = 0;
     this.release();
     this.dismount();
     this.standUp();
@@ -983,13 +990,30 @@ export class WalkController {
     this.emitAir({ phase: 'takeoff', vehicle: true, airTime: 0, spin: 0, align: 1, impact: 0, speed: Math.hypot(vel.x, vel.y), surface: from, y: v.holder.position.y });
   }
 
+  /**
+   * Beyond the edge of the site (the city ends 20 m past it): 0..1, how far into the 50 m where a vehicle
+   * heading further out loses its engine and brakes to a stop (0 inside, or turning back).
+   */
+  private fence(x: number, z: number, yaw: number): number {
+    const half = this.world.half;
+    if (!half) return 0;
+    const out = Math.max(Math.abs(x), Math.abs(z)) - (half + 20);
+    if (out <= 0) return 0;
+    // heading out: along the outward normal of the nearer edge
+    const nx = Math.abs(x) >= Math.abs(z) ? Math.sign(x) : 0;
+    const nz = nx ? 0 : Math.sign(z);
+    if (Math.sin(yaw) * nx + Math.cos(yaw) * nz <= 0) return 0;
+    return Math.min(1, out / 50);
+  }
+
   private updateVehicle(dt: number): void {
     const v = this.vehicle!;
     const spec = v.def.vehicle!;
     const k = this.keys;
     const gas = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
     const turn = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-    const max = spec.maxSpeed;
+    // bicycles, scooters and boards: their real top speed and pace (physics/vehicleParams#simplePerf)
+    const { max, accel: pace } = simplePerf(v.def);
     const speedBefore = this.vSpeed;
     const holder = v.holder;
     const surfs = this.world.surfaces?.length ? this.world.surfaces : undefined;
@@ -1026,10 +1050,13 @@ export class WalkController {
       if (motor) {
         // the simulation decides the speed (below)
       } else if (gas > 0) {
-        if (this.vSpeed < max) this.vSpeed = Math.min(max, this.vSpeed + spec.acceleration * dt * (this.vSpeed < 0 ? 2.5 : 1));
+        const fence = this.fence(holder.position.x, holder.position.z, phi);
+        const lim = max * (1 - fence);
+        if (this.vSpeed < lim) this.vSpeed = Math.min(lim, this.vSpeed + pace * dt * (this.vSpeed < 0 ? 2.5 : 1));
+        else if (fence > 0) this.vSpeed = Math.max(lim, this.vSpeed - pace * 2.5 * dt);
       } else if (gas < 0) {
-        if (this.vSpeed > 0) this.vSpeed -= spec.acceleration * 2.5 * dt;
-        else if (this.vSpeed > -max * 0.3) this.vSpeed = Math.max(-max * 0.3, this.vSpeed - spec.acceleration * 0.7 * dt);
+        if (this.vSpeed > 0) this.vSpeed -= pace * 2.5 * dt;
+        else if (this.vSpeed > -max * 0.3) this.vSpeed = Math.max(-max * 0.3, this.vSpeed - pace * 0.7 * dt);
       } else this.vSpeed -= Math.sign(this.vSpeed) * Math.min(Math.abs(this.vSpeed), (0.6 + Math.abs(this.vSpeed) * 0.25) * coast * dt);
       if (motor) {
         // (gravity along a ramp is part of the simulation)
@@ -1048,7 +1075,7 @@ export class WalkController {
       if (motor) {
         // engine, gearbox, brakes, handbrake and tyres (physics/vehicleSim.ts); the solver handles the crashes
         const cond = this.vehicleCondition?.(v.id);
-        motor.input({ gas, turn, hand: k.has('Space') }, { assist: this.driveAssist, slope: theta, power: cond?.power ?? 1, pull: cond?.pull ?? 0, ground: this.groundKind }, holder, dt);
+        motor.input({ gas, turn, hand: k.has('Space') }, { assist: this.driveAssist, slope: theta, power: cond?.power ?? 1, pull: cond?.pull ?? 0, ground: this.groundKind, fence: this.fence(holder.position.x, holder.position.z, phi) }, holder, dt);
         this.steer = motor.steer;
         if (phys) {
           phys.simulate(v.id, motor.sim, y0);
@@ -1711,6 +1738,15 @@ export class WalkController {
     } else if (seat) headY = seat.kind === 'lie' ? seat.height + 0.35 : seat.height + ch.eyeHeight * 0.52;
     else if (this.vehicle && this.vehicle.def.vehicle!.rider.pose !== 'stand') headY = this.y + this.vehicle.def.vehicle!.rider.y + ch.eyeHeight * 0.5;
     const head = new THREE.Vector3(this.pos.x, headY, this.pos.y);
+    // at speed the camera falls back a little and the view widens (from ~30 km/h, full at ~170)
+    const fast = this.vehicle && !this.firstPerson ? Math.min(1, Math.max(0, (Math.abs(this.vSpeed) - 8) / 40)) : 0;
+    this.speedCam += (fast - this.speedCam) * Math.min(1, dt * 1.5);
+    const boost = Math.round(this.speedCam * 12 * 10) / 10;
+    if (boost !== this.fovBoost) {
+      this.camera.fov += boost - this.fovBoost;
+      this.fovBoost = boost;
+      this.camera.updateProjectionMatrix();
+    }
     const fixedCam = occ && !this.firstPerson ? (this.occupation?.camera?.() ?? null) : null;
     if (fixedCam) {
       this.camera.position.copy(fixedCam.eye);
@@ -1734,9 +1770,9 @@ export class WalkController {
         this.camLag.multiplyScalar(Math.exp(-dt * 5));
       } else this.camLag.set(0, 0, 0);
       const dir = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch));
-      let dist = this.distance;
+      let dist = this.distance * (1 + this.speedCam * 0.35);
       this.raycaster.set(pivot, dir);
-      this.raycaster.far = this.distance + 0.3;
+      this.raycaster.far = dist + 0.3;
       const hits = this.raycaster.intersectObjects(this.world.occluders, true);
       const blocked = hits.length > 0 && hits[0].distance - 0.25 < dist;
       if (blocked) dist = Math.max(0.35, hits[0].distance - 0.25);

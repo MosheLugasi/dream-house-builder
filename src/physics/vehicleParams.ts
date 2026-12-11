@@ -3,12 +3,14 @@ import type { FurnitureDef, VehicleSpec } from '../catalog/types';
 /**
  * Physical parameters of a motor vehicle for the driving simulation (`vehicleSim.ts`). Pure.
  *
- * The catalog only says how fast a vehicle goes (`VehicleSpec.maxSpeed`), how briskly it pulls away
- * (`acceleration`), its wheelbase and steering lock. Everything else (engine, gearbox, tyres, weight,
- * centre of gravity, suspension) comes from its class, so that each kind of vehicle feels different
- * while the top speed and the time to get going stay what the catalog (and the mini-games, which tune
- * `maxSpeed` / `acceleration`) expect: the gearing is laid out so that the engine's limiter is reached
- * at the catalog top speed, and the peak torque gives the launch acceleration.
+ * How fast a vehicle is comes from its real-world performance (`perfOf`: the table `PERF` by catalog id,
+ * else a default for its class): the top speed and the time to reach a speed from standstill (0–100 km/h,
+ * 0–50 for slow ones). Everything else (engine, gearbox, tyres, weight, centre of gravity, suspension)
+ * comes from its class, so that each kind of vehicle feels different. The gearing puts the engine's
+ * limiter at the top speed; the engine's torque is first estimated here and then fitted by running the
+ * simulation itself (`vehicleSim.ts#tunedParams`), so a family car really does 0–100 in about 10.5 s.
+ * The catalog's `maxSpeed` / `acceleration` only matter for vehicles missing from the table and for
+ * mini-games that tune a vehicle (`perf` in the tuned spec).
  */
 
 export type VehicleClass = 'car' | 'sport' | 'race' | 'kart' | 'suv' | 'van' | 'bus' | 'truck' | 'tractor' | 'quad' | 'moto' | 'cart';
@@ -45,13 +47,17 @@ export interface VehicleParams {
   /** s without drive while a gear changes */
   shiftTime: number;
   efficiency: number;
-  /** top speed the gearing is laid out for, m/s (the catalog's maxSpeed) */
+  /** top speed the gearing is laid out for, m/s (`perfOf`) */
   topSpeed: number;
-  /** wanted launch acceleration, m/s² */
+  /** launch acceleration, m/s² (variator / electric drive: the pulling force at low speed) */
   launch: number;
+  /** the performance the engine is fitted to: reach `speed` (m/s) in `time` (s) from standstill */
+  target: { speed: number; time: number };
   // ---- resistances
   /** ½ ρ c_d A, kg/m */
   drag: number;
+  /** aerodynamic downforce, N per (m/s)² (race cars: more grip the faster they go) */
+  downforce: number;
   /** rolling resistance coefficient on asphalt */
   rolling: number;
   // ---- brakes
@@ -96,7 +102,7 @@ export interface VehicleParams {
 }
 
 /** Which class a catalog vehicle belongs to (null: bicycles, kick scooters and boards keep the simple model). */
-export function vehicleClass(def: Pick<FurnitureDef, 'id' | 'size' | 'physics'> & { vehicle?: VehicleSpec }): VehicleClass | null {
+export function vehicleClass(def: PerfDef): VehicleClass | null {
   const v = def.vehicle;
   if (!v) return null;
   switch (v.kind) {
@@ -149,7 +155,7 @@ interface ClassTune {
   idle: number;
   redline: number;
   shift: number;
-  /** launch acceleration / catalog acceleration */
+  /** acceleration at the launch / average acceleration to the target speed (first guess of the engine) */
   launch: number;
   brake: number;
   steerRate: number;
@@ -161,20 +167,22 @@ interface ClassTune {
   yaw: number;
   /** track / body width */
   trackShare: number;
+  /** downforce, N per (m/s)² per tonne */
+  downforce?: number;
 }
 
 const TUNE: Record<VehicleClass, ClassTune> = {
-  car: { mass: 1250, drive: 'fwd', front: 0.6, cg: 0.52, wheel: 0.31, area: 2.1, cd: 0.32, rolling: 0.013, mu: 1.0, slide: 0.8, peakSlip: 0.13, loadSens: 0.1, offroad: 0, rollFront: 0.58, gears: 4, spread: 2.3, idle: 850, redline: 6300, shift: 0.24, launch: 1.75, brake: 1.05, steerRate: 2.4, springHz: 1.5, damping: 0.42, pitchGain: 0.0085, rollGain: 0.011, yaw: 1, trackShare: 0.84 },
-  sport: { mass: 1350, drive: 'rwd', front: 0.5, cg: 0.46, wheel: 0.33, area: 1.95, cd: 0.3, rolling: 0.012, mu: 1.12, slide: 0.78, peakSlip: 0.11, loadSens: 0.08, offroad: 0, rollFront: 0.52, gears: 5, spread: 2.5, idle: 950, redline: 7600, shift: 0.13, launch: 1.7, brake: 1.15, steerRate: 3.0, springHz: 1.9, damping: 0.5, pitchGain: 0.0055, rollGain: 0.0065, yaw: 0.95, trackShare: 0.86 },
-  race: { mass: 1000, drive: 'rwd', front: 0.45, cg: 0.34, wheel: 0.35, area: 1.7, cd: 0.7, rolling: 0.012, mu: 1.42, slide: 0.76, peakSlip: 0.09, loadSens: 0.06, offroad: 0, rollFront: 0.5, gears: 6, spread: 2.6, idle: 1300, redline: 9500, shift: 0.07, launch: 1.6, brake: 1.5, steerRate: 3.6, springHz: 2.8, damping: 0.6, pitchGain: 0.0025, rollGain: 0.003, yaw: 0.85, trackShare: 0.86 },
+  car: { mass: 1250, drive: 'fwd', front: 0.6, cg: 0.52, wheel: 0.31, area: 2.1, cd: 0.32, rolling: 0.013, mu: 1.0, slide: 0.8, peakSlip: 0.13, loadSens: 0.1, offroad: 0, rollFront: 0.58, gears: 6, spread: 4.6, idle: 850, redline: 6300, shift: 0.24, launch: 1.75, brake: 1.05, steerRate: 2.4, springHz: 1.5, damping: 0.42, pitchGain: 0.0085, rollGain: 0.011, yaw: 1, trackShare: 0.84 },
+  sport: { mass: 1350, drive: 'rwd', front: 0.5, cg: 0.46, wheel: 0.33, area: 1.95, cd: 0.3, rolling: 0.012, mu: 1.12, slide: 0.78, peakSlip: 0.11, loadSens: 0.08, offroad: 0, rollFront: 0.52, gears: 6, spread: 4.2, idle: 950, redline: 7600, shift: 0.13, launch: 1.7, brake: 1.15, steerRate: 3.0, springHz: 1.9, damping: 0.5, pitchGain: 0.0055, rollGain: 0.0065, yaw: 0.95, trackShare: 0.86 },
+  race: { mass: 900, drive: 'rwd', front: 0.43, cg: 0.32, wheel: 0.33, area: 1.6, cd: 0.62, rolling: 0.012, mu: 1.55, slide: 0.78, peakSlip: 0.1, loadSens: 0.06, offroad: 0, rollFront: 0.5, gears: 7, spread: 3.3, idle: 1600, redline: 11000, shift: 0.06, launch: 1.25, brake: 1.7, steerRate: 3.6, springHz: 3.2, damping: 0.62, pitchGain: 0.0018, rollGain: 0.002, yaw: 0.9, trackShare: 0.9, downforce: 1.2 },
   kart: { mass: 190, drive: 'rwd', front: 0.42, cg: 0.26, wheel: 0.14, area: 0.6, cd: 0.8, rolling: 0.016, mu: 1.1, slide: 0.8, peakSlip: 0.09, loadSens: 0.04, offroad: 0, rollFront: 0.5, gears: 0, spread: 1, idle: 1900, redline: 9000, shift: 0, launch: 1.25, brake: 1.0, steerRate: 6, springHz: 5, damping: 0.7, pitchGain: 0.0015, rollGain: 0.0018, yaw: 0.7, trackShare: 0.9 },
-  suv: { mass: 1950, drive: 'awd', front: 0.55, cg: 0.72, wheel: 0.38, area: 2.8, cd: 0.42, rolling: 0.014, mu: 0.96, slide: 0.8, peakSlip: 0.14, loadSens: 0.12, offroad: 0.55, rollFront: 0.6, gears: 4, spread: 2.4, idle: 800, redline: 5800, shift: 0.28, launch: 1.75, brake: 0.95, steerRate: 2.1, springHz: 1.25, damping: 0.38, pitchGain: 0.012, rollGain: 0.017, yaw: 1, trackShare: 0.84 },
-  van: { mass: 3100, drive: 'rwd', front: 0.55, cg: 0.95, wheel: 0.4, area: 4.4, cd: 0.45, rolling: 0.014, mu: 0.92, slide: 0.8, peakSlip: 0.15, loadSens: 0.12, offroad: 0, rollFront: 0.6, gears: 4, spread: 2.4, idle: 750, redline: 4600, shift: 0.32, launch: 1.75, brake: 0.85, steerRate: 1.7, springHz: 1.2, damping: 0.36, pitchGain: 0.012, rollGain: 0.02, yaw: 1.05, trackShare: 0.84 },
-  bus: { mass: 11000, drive: 'rwd', front: 0.38, cg: 1.2, wheel: 0.5, area: 8, cd: 0.6, rolling: 0.012, mu: 0.85, slide: 0.82, peakSlip: 0.16, loadSens: 0.12, offroad: 0, rollFront: 0.55, gears: 5, spread: 2.7, idle: 600, redline: 2600, shift: 0.45, launch: 1.8, brake: 0.75, steerRate: 1.15, springHz: 1.1, damping: 0.35, pitchGain: 0.011, rollGain: 0.018, yaw: 1.1, trackShare: 0.82 },
-  truck: { mass: 12000, drive: 'rwd', front: 0.4, cg: 1.25, wheel: 0.5, area: 8.5, cd: 0.65, rolling: 0.012, mu: 0.85, slide: 0.82, peakSlip: 0.16, loadSens: 0.12, offroad: 0.15, rollFront: 0.55, gears: 6, spread: 3.0, idle: 600, redline: 2700, shift: 0.42, launch: 1.8, brake: 0.75, steerRate: 1.15, springHz: 1.15, damping: 0.35, pitchGain: 0.01, rollGain: 0.016, yaw: 1.1, trackShare: 0.82 },
-  tractor: { mass: 3200, drive: 'awd', front: 0.4, cg: 0.95, wheel: 0.62, area: 4.5, cd: 0.8, rolling: 0.02, mu: 0.9, slide: 0.82, peakSlip: 0.16, loadSens: 0.1, offroad: 0.85, rollFront: 0.55, gears: 3, spread: 2.2, idle: 800, redline: 2400, shift: 0.35, launch: 1.6, brake: 0.8, steerRate: 1.6, springHz: 1.4, damping: 0.4, pitchGain: 0.008, rollGain: 0.012, yaw: 1, trackShare: 0.8 },
-  quad: { mass: 330, drive: 'awd', front: 0.45, cg: 0.55, wheel: 0.28, area: 1.2, cd: 0.9, rolling: 0.016, mu: 0.95, slide: 0.8, peakSlip: 0.13, loadSens: 0.08, offroad: 0.7, rollFront: 0.5, gears: 4, spread: 2.3, idle: 1300, redline: 8000, shift: 0.18, launch: 1.5, brake: 0.95, steerRate: 3.4, springHz: 1.7, damping: 0.45, pitchGain: 0.009, rollGain: 0.01, yaw: 0.9, trackShare: 0.82 },
-  moto: { mass: 260, drive: 'rwd', front: 0.48, cg: 0.62, wheel: 0.31, area: 0.75, cd: 0.6, rolling: 0.014, mu: 1.05, slide: 0.78, peakSlip: 0.1, loadSens: 0.06, offroad: 0, rollFront: 0.5, gears: 5, spread: 2.5, idle: 1200, redline: 9500, shift: 0.12, launch: 1.5, brake: 1.0, steerRate: 2.6, springHz: 1.8, damping: 0.45, pitchGain: 0.009, rollGain: 0, yaw: 0.9, trackShare: 0 },
+  suv: { mass: 1950, drive: 'awd', front: 0.55, cg: 0.72, wheel: 0.38, area: 2.8, cd: 0.42, rolling: 0.014, mu: 0.96, slide: 0.8, peakSlip: 0.14, loadSens: 0.12, offroad: 0.55, rollFront: 0.6, gears: 6, spread: 4.8, idle: 800, redline: 5800, shift: 0.28, launch: 1.75, brake: 0.95, steerRate: 2.1, springHz: 1.25, damping: 0.38, pitchGain: 0.012, rollGain: 0.017, yaw: 1, trackShare: 0.84 },
+  van: { mass: 3100, drive: 'rwd', front: 0.55, cg: 0.95, wheel: 0.4, area: 4.4, cd: 0.45, rolling: 0.014, mu: 0.92, slide: 0.8, peakSlip: 0.15, loadSens: 0.12, offroad: 0, rollFront: 0.6, gears: 6, spread: 5.0, idle: 750, redline: 4600, shift: 0.32, launch: 1.75, brake: 0.85, steerRate: 1.7, springHz: 1.2, damping: 0.36, pitchGain: 0.012, rollGain: 0.02, yaw: 1.05, trackShare: 0.84 },
+  bus: { mass: 11000, drive: 'rwd', front: 0.38, cg: 1.2, wheel: 0.5, area: 8, cd: 0.6, rolling: 0.012, mu: 0.85, slide: 0.82, peakSlip: 0.16, loadSens: 0.12, offroad: 0, rollFront: 0.55, gears: 6, spread: 5.5, idle: 600, redline: 2600, shift: 0.45, launch: 1.8, brake: 0.75, steerRate: 1.15, springHz: 1.1, damping: 0.35, pitchGain: 0.011, rollGain: 0.018, yaw: 1.1, trackShare: 0.82 },
+  truck: { mass: 12000, drive: 'rwd', front: 0.4, cg: 1.25, wheel: 0.5, area: 8.5, cd: 0.65, rolling: 0.012, mu: 0.85, slide: 0.82, peakSlip: 0.16, loadSens: 0.12, offroad: 0.15, rollFront: 0.55, gears: 8, spread: 7.0, idle: 600, redline: 2700, shift: 0.42, launch: 1.8, brake: 0.75, steerRate: 1.15, springHz: 1.15, damping: 0.35, pitchGain: 0.01, rollGain: 0.016, yaw: 1.1, trackShare: 0.82 },
+  tractor: { mass: 3200, drive: 'awd', front: 0.4, cg: 0.95, wheel: 0.62, area: 4.5, cd: 0.8, rolling: 0.02, mu: 0.9, slide: 0.82, peakSlip: 0.16, loadSens: 0.1, offroad: 0.85, rollFront: 0.55, gears: 4, spread: 4.0, idle: 800, redline: 2400, shift: 0.35, launch: 1.6, brake: 0.8, steerRate: 1.6, springHz: 1.4, damping: 0.4, pitchGain: 0.008, rollGain: 0.012, yaw: 1, trackShare: 0.8 },
+  quad: { mass: 330, drive: 'awd', front: 0.45, cg: 0.55, wheel: 0.28, area: 1.2, cd: 0.9, rolling: 0.016, mu: 0.95, slide: 0.8, peakSlip: 0.13, loadSens: 0.08, offroad: 0.7, rollFront: 0.5, gears: 5, spread: 3.4, idle: 1300, redline: 8000, shift: 0.18, launch: 1.5, brake: 0.95, steerRate: 3.4, springHz: 1.7, damping: 0.45, pitchGain: 0.009, rollGain: 0.01, yaw: 0.9, trackShare: 0.82 },
+  moto: { mass: 260, drive: 'rwd', front: 0.48, cg: 0.62, wheel: 0.31, area: 0.75, cd: 0.6, rolling: 0.014, mu: 1.05, slide: 0.78, peakSlip: 0.1, loadSens: 0.06, offroad: 0, rollFront: 0.5, gears: 6, spread: 2.9, idle: 1200, redline: 9500, shift: 0.12, launch: 1.5, brake: 1.0, steerRate: 2.6, springHz: 1.8, damping: 0.45, pitchGain: 0.009, rollGain: 0, yaw: 0.9, trackShare: 0 },
   cart: { mass: 520, drive: 'rwd', front: 0.45, cg: 0.6, wheel: 0.23, area: 1.9, cd: 0.6, rolling: 0.016, mu: 0.9, slide: 0.82, peakSlip: 0.14, loadSens: 0.08, offroad: 0.2, rollFront: 0.55, gears: 0, spread: 1, idle: 0, redline: 4500, shift: 0, launch: 1.3, brake: 0.9, steerRate: 2.4, springHz: 1.6, damping: 0.45, pitchGain: 0.008, rollGain: 0.01, yaw: 1, trackShare: 0.84 },
 };
 
@@ -206,7 +214,7 @@ const ELECTRIC: ReadonlyArray<readonly [number, number]> = [
 const G = 9.81;
 
 /** The class weight of a motor vehicle (kg, null = no class: bicycles, scooters, boards). */
-export function classMass(def: Pick<FurnitureDef, 'id' | 'size' | 'physics'> & { vehicle?: VehicleSpec }): number | null {
+export function classMass(def: PerfDef): number | null {
   const cls = vehicleClass(def);
   return cls ? TUNE[cls].mass : null;
 }
@@ -225,15 +233,162 @@ export function torqueAt(curve: ReadonlyArray<readonly [number, number]>, x: num
 }
 
 /**
+ * Real-world performance of a vehicle: its top speed and how long it takes to reach a speed from a
+ * standstill with the accelerator floored (`to`: [km/h, s], e.g. [100, 10.5] = 0–100 km/h in 10.5 s).
+ */
+export interface VehiclePerf {
+  /** top speed, km/h */
+  top: number;
+  /** [km/h, s] */
+  to: readonly [number, number];
+}
+
+/**
+ * Performance by catalog id (roughly the real thing). Kept here rather than in the catalog files; a vehicle
+ * missing from it gets its class's default (`classPerf`). Bicycles, scooters and boards are listed too
+ * (the walk controller's simple model reads them through `simplePerf`).
+ */
+export const PERF: Readonly<Record<string, VehiclePerf>> = {
+  // cars
+  'car-compact': { top: 170, to: [100, 12] },
+  'car-family': { top: 180, to: [100, 10.5] },
+  'car-taxi': { top: 180, to: [100, 10.8] },
+  'car-police': { top: 200, to: [100, 8.8] },
+  'car-sports': { top: 250, to: [100, 4.5] },
+  'car-jeep': { top: 170, to: [100, 9] },
+  'car-pickup': { top: 170, to: [100, 9.2] },
+  // race cars
+  'race-formula': { top: 320, to: [100, 2.6] },
+  'race-gt': { top: 300, to: [100, 3.2] },
+  // vans, lorries, the bus
+  minibus: { top: 150, to: [100, 15] },
+  ambulance: { top: 140, to: [100, 14] },
+  'ice-cream-truck': { top: 120, to: [100, 18] },
+  'city-bus': { top: 100, to: [50, 10] },
+  'fire-truck': { top: 100, to: [50, 12] },
+  'garbage-truck': { top: 90, to: [50, 12.5] },
+  // small and off-road
+  'go-kart': { top: 70, to: [50, 3.4] },
+  'atv-quad': { top: 90, to: [50, 4] },
+  tractor: { top: 40, to: [30, 7] },
+  'golf-cart': { top: 25, to: [20, 5] },
+  // motorcycles
+  'moto-sport': { top: 280, to: [100, 3] },
+  'moto-police': { top: 220, to: [100, 3.8] },
+  'moto-cruiser': { top: 180, to: [100, 5] },
+  'moto-dirt': { top: 120, to: [100, 5.5] },
+  'moto-vespa': { top: 90, to: [50, 5] },
+  'moto-electric': { top: 80, to: [50, 4] },
+  // the simple model: pedalled, kicked and pushed
+  bicycle: { top: 30, to: [20, 3.5] },
+  'kids-bike': { top: 18, to: [12, 3] },
+  'delivery-bike': { top: 25, to: [20, 3.2] },
+  'kick-scooter': { top: 15, to: [12, 2.6] },
+  'skateboard-ride': { top: 23, to: [15, 1.4] }, // (pushing hard: the skate park's kickers need the speed)
+};
+
+/** the default performance of a class (a vehicle missing from `PERF`) */
+function classPerf(cls: VehicleClass | null, spec: VehicleSpec): VehiclePerf {
+  switch (cls) {
+    case 'sport':
+      return { top: 250, to: [100, 4.8] };
+    case 'race':
+      return { top: 300, to: [100, 2.9] };
+    case 'suv':
+      return { top: 170, to: [100, 9.5] };
+    case 'van':
+      return { top: 145, to: [100, 15] };
+    case 'bus':
+      return { top: 100, to: [50, 10] };
+    case 'truck':
+      return { top: 100, to: [50, 12] };
+    case 'tractor':
+      return { top: 40, to: [30, 7] };
+    case 'kart':
+      return { top: 70, to: [50, 3.5] };
+    case 'quad':
+      return { top: 90, to: [50, 4] };
+    case 'cart':
+      return { top: 25, to: [20, 5] };
+    case 'moto':
+      switch (spec.engine) {
+        case 'sport':
+          return { top: 260, to: [100, 3.2] };
+        case 'vtwin':
+          return { top: 180, to: [100, 5] };
+        case 'dirt':
+          return { top: 120, to: [100, 5.5] };
+        case 'electric':
+          return { top: 80, to: [50, 4] };
+        default:
+          return { top: 90, to: [50, 5] };
+      }
+    case 'car':
+      return { top: 175, to: [100, 11] };
+    default:
+      // bicycles, scooters, boards: what the catalog says (constant acceleration)
+      return { top: spec.maxSpeed * 3.6, to: [spec.maxSpeed * 3.6 * 0.8, (spec.maxSpeed * 0.8) / Math.max(0.3, spec.acceleration)] };
+  }
+}
+
+/** What a game may add to a vehicle's spec (play state: the vehicle is the game's, never saved). */
+export interface VehicleTune {
+  /** performance instead of the table's */
+  perf?: VehiclePerf;
+  /** a governor: the engine stops pulling at this speed, m/s (the parking game) */
+  limit?: number;
+}
+
+/** a catalog vehicle, possibly tuned by a game (`perf` in its spec wins over the table) */
+export type PerfDef = Pick<FurnitureDef, 'id' | 'size' | 'physics'> & { vehicle?: VehicleSpec & VehicleTune };
+
+/** a game's tune of a vehicle: the old way (catalog-like top speed / acceleration) becomes a performance */
+export function tuneOf(tune: Partial<VehicleSpec> & VehicleTune): Partial<VehicleSpec> & VehicleTune {
+  if (tune.perf || (tune.maxSpeed === undefined && tune.acceleration === undefined)) return tune;
+  const max = tune.maxSpeed;
+  if (max === undefined) return tune;
+  const acc = Math.max(0.3, tune.acceleration ?? max / 4);
+  return { ...tune, perf: { top: max * 3.6, to: [max * 3.6 * 0.8, (max * 0.8) / acc] } };
+}
+
+/** the governor a game set on a vehicle, m/s (Infinity: none) */
+export function limitOf(def: PerfDef): number {
+  return def.vehicle?.limit ?? Infinity;
+}
+
+/** How fast a vehicle is (a game's tune, else the table, else its class's default). */
+export function perfOf(def: PerfDef): VehiclePerf {
+  const v = def.vehicle;
+  if (!v) return { top: 0, to: [1, 1] };
+  return v.perf ?? PERF[def.id] ?? classPerf(vehicleClass(def), v);
+}
+
+/** top speed, m/s */
+export function topSpeedOf(def: PerfDef): number {
+  return perfOf(def).top / 3.6;
+}
+
+/**
+ * The simple model's numbers (bicycles, scooters, boards): top speed (m/s) and a constant acceleration
+ * (m/s²) that reaches the table's speed in the table's time.
+ */
+export function simplePerf(def: PerfDef): { max: number; accel: number } {
+  const p = perfOf(def);
+  return { max: Math.min(p.top / 3.6, limitOf(def)), accel: p.to[0] / 3.6 / Math.max(0.2, p.to[1]) };
+}
+
+/**
  * The simulation parameters of a catalog vehicle. `mass` = the rigid body's mass if known (so that the
  * tyres and the crash solver agree), else the class's. Returns null for vehicles that keep the simple
- * model (bicycles, kick scooters, boards).
+ * model (bicycles, kick scooters, boards). The engine's torque is a first estimate: `tunedParams`
+ * (vehicleSim.ts) fits it to the performance by running the simulation.
  */
-export function vehicleParams(def: Pick<FurnitureDef, 'id' | 'size' | 'physics'> & { vehicle?: VehicleSpec }, mass?: number): VehicleParams | null {
+export function vehicleParams(def: PerfDef, mass?: number): VehicleParams | null {
   const cls = vehicleClass(def);
   const spec = def.vehicle;
   if (!cls || !spec) return null;
   const t = TUNE[cls];
+  const perf = perfOf(def);
   const m = mass ?? def.physics?.mass ?? t.mass;
   const L = Math.max(0.6, spec.wheelbase);
   const a = L * (1 - t.front);
@@ -251,14 +406,16 @@ export function vehicleParams(def: Pick<FurnitureDef, 'id' | 'size' | 'physics'>
   const spread = transmission === 'gears' ? t.spread : 1;
   const gears: number[] = [];
   for (let i = 0; i < n; i++) gears.push(n === 1 ? 1 : Math.pow(spread, 1 - i / (n - 1)));
-  const top = Math.max(2, spec.maxSpeed);
+  const top = Math.max(2, perf.top / 3.6);
+  const target = { speed: Math.min(top * 0.97, perf.to[0] / 3.6), time: Math.max(0.5, perf.to[1]) };
   const r = t.wheel;
   const omegaRed = (redline * 2 * Math.PI) / 60;
-  // the limiter in top gear sits a little above the catalog top speed (drag + limiter make it that speed)
-  const vTop = top * (transmission === 'gears' ? 1.04 : 1.02);
+  // the limiter in top gear sits just above the top speed
+  const vTop = top * (transmission === 'gears' ? 1.015 : 1.0);
   const finalDrive = (omegaRed * r) / (gears[n - 1] * vTop);
   const efficiency = 0.9;
-  const launch = Math.max(1, spec.acceleration * t.launch);
+  // first guess: the launch a bit stronger than the average acceleration to the target speed
+  const launch = Math.max(0.8, (target.speed / target.time) * t.launch);
   const curve = electric ? ELECTRIC : diesel ? DIESEL : PETROL;
   // peak torque: the launch acceleration in first gear (on the torque plateau)
   const peakTorque = (m * launch * r) / (gears[0] * finalDrive * efficiency);
@@ -287,7 +444,9 @@ export function vehicleParams(def: Pick<FurnitureDef, 'id' | 'size' | 'physics'>
     efficiency,
     topSpeed: top,
     launch,
+    target,
     drag: 0.5 * 1.2 * t.cd * t.area,
+    downforce: ((t.downforce ?? 0) * m) / 1000,
     rolling: t.rolling,
     brakeForce: m * G * t.brake,
     brakeFront: cls === 'moto' ? 0.7 : 0.66,
@@ -304,11 +463,20 @@ export function vehicleParams(def: Pick<FurnitureDef, 'id' | 'size' | 'physics'>
     damping: t.damping,
     pitchGain: t.pitchGain,
     rollGain: t.rollGain,
-    maxPitch: cls === 'kart' ? 0.01 : 0.075,
-    maxRoll: cls === 'kart' ? 0.012 : 0.09,
+    maxPitch: cls === 'kart' || cls === 'race' ? 0.012 : 0.075,
+    maxRoll: cls === 'kart' || cls === 'race' ? 0.014 : 0.09,
     twoWheels: cls === 'moto',
     maxLean: spec.lean ?? 0.6,
   };
+}
+
+/**
+ * The "easy" assist's top speed, m/s: everyday vehicles stop pulling at 120 km/h (the city is small and
+ * young drivers crash less), sports and race cars and sports bikes keep enough to be fun and controllable.
+ */
+export function easyCap(p: Pick<VehicleParams, 'cls' | 'topSpeed'>): number {
+  const kmh = p.cls === 'race' ? 200 : p.cls === 'sport' ? 170 : p.cls === 'moto' ? 140 : 120;
+  return Math.min(p.topSpeed, kmh / 3.6);
 }
 
 /** What the ground is made of under a wheel (from the walk world's surface). */

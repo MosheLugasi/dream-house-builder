@@ -1,5 +1,5 @@
 import type { PlanarVelocity } from './drive';
-import { torqueAt, type VehicleParams } from './vehicleParams';
+import { groundTraction, perfOf, simplePerf, torqueAt, vehicleParams, type PerfDef, type VehicleParams } from './vehicleParams';
 
 /**
  * Driving simulation of a motor vehicle in the ground plane (pure: no Rapier, no three.js).
@@ -48,6 +48,8 @@ export interface SimEnv {
   pull: number;
   /** driving assist */
   easy: boolean;
+  /** highest speed the engine pulls to, m/s (the easy assist's limit; Infinity = none) */
+  cap: number;
 }
 
 export interface WheelState {
@@ -96,7 +98,9 @@ const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 export function steerLimit(p: Pick<VehicleParams, 'mu' | 'a' | 'b' | 'maxSteer'>, speed: number, easy: boolean): number {
   const v2 = Math.max(1, speed * speed);
   const atGrip = Math.atan((p.mu * G * (p.a + p.b)) / v2);
-  return Math.min(p.maxSteer, Math.max(p.maxSteer * 0.12, atGrip * (easy ? 1.05 : 1.4)));
+  // (at highway speeds the grip limit is a fraction of a degree: no floor of its own beyond ~70 km/h)
+  const floor = p.maxSteer * 0.12 * Math.min(1, 400 / v2);
+  return Math.min(p.maxSteer, Math.max(floor, atGrip * (easy ? 1.05 : 1.4)));
 }
 
 /**
@@ -142,6 +146,8 @@ export class VehicleSim {
   yawRate = 0;
   /** stability control or traction control acted in the last step (dashboard light) */
   assisted = false;
+  /** longest internal step, s (the performance fit runs coarser) */
+  maxStep = MAX_H;
   /** the drive force could not be put down (wheelspin), 0..1.5 */
   private spinning = 0;
   private sumX = 0;
@@ -172,7 +178,7 @@ export class VehicleSim {
     this.staticLoad = this.front.map((f) => (f ? nf : nr) / (n / 2));
     // driven wheels (an all-wheel drive splits 40 / 60 front / rear)
     this.driven = this.front.map((f) => (p.drive === 'awd' ? (f ? 0.4 : 0.6) / (n / 2) : (p.drive === 'fwd') === f ? 1 / (n / 2) : 0));
-    this.env = { grip: new Array(n).fill(1), rolling: new Array(n).fill(p.rolling), slope: 0, power: 1, pull: 0, easy: false };
+    this.env = { grip: new Array(n).fill(1), rolling: new Array(n).fill(p.rolling), slope: 0, power: 1, pull: 0, easy: false, cap: Infinity };
     this.rpm = p.idleRpm;
   }
 
@@ -225,7 +231,7 @@ export class VehicleSim {
    */
   step(v: PlanarVelocity, yaw: number, h: number): void {
     if (!(h > 0)) return;
-    const n = Math.max(1, Math.ceil(h / MAX_H - 1e-6));
+    const n = Math.max(1, Math.ceil(h / this.maxStep - 1e-6));
     const hs = h / n;
     this.assisted = false;
     for (let i = 0; i < n; i++) {
@@ -263,7 +269,8 @@ export class VehicleSim {
     const easy = e.easy;
     const nW = this.X.length;
     const L = p.a + p.b;
-    const W = m * G * Math.cos(e.slope);
+    // (race cars: the wings press the tyres down harder the faster they go)
+    const W = m * G * Math.cos(e.slope) + p.downforce * u * u;
 
     // ---- wheel loads: static share + longitudinal and lateral weight transfer
     const dLong = (m * this.aLong * p.cgHeight) / L;
@@ -287,13 +294,21 @@ export class VehicleSim {
 
     // ---- engine → wheels
     const drive = this.engine(hs, u);
-    // traction control (easy): never ask for more than the driven tyres can give
+    // traction control (easy): never ask for more than the driven tyres can give; "realistic" has it only
+    // as a launch control while going about straight (the real 0–100 times, also with the small steering
+    // corrections a keyboard makes), so the wheels still spin when the car is floored in a real turn
+    // (power slides) – except on a motorbike and in a race car, whose traction
+    // control also leaves the tyres the grip they need in the turn (a power slide on two wheels is a
+    // crash; a race car has hundreds of horsepower for a keyboard's all-or-nothing accelerator)
     let tc = 1;
-    if (easy && drive !== 0) {
+    const launching = !easy && !c.handbrake && Math.abs(c.steer) < 0.12 && Math.abs(s) < 1.5 && Math.abs(u) < 30;
+    const bikeTc = !easy && (p.twoWheels || p.cls === 'race') && !c.handbrake;
+    if ((easy || launching || bikeTc) && drive !== 0) {
       let avail = 0;
-      for (let i = 0; i < nW; i++) if (this.driven[i] > 0) avail += p.mu * 1.15 * e.grip[i] * loads[i].load;
+      for (let i = 0; i < nW; i++) if (this.driven[i] > 0) avail += p.mu * (easy ? 1.15 : 1) * e.grip[i] * loads[i].load;
       const share = this.driven.reduce((a, b) => a + (b > 0 ? b : 0), 0) || 1;
-      const lim = (avail / share) * 0.92;
+      let lim = (avail / share) * (easy ? 0.92 : 0.95);
+      if (bikeTc && !launching) lim *= Math.sqrt(Math.max(0.05, 1 - (this.aLat / (p.mu * (G + (p.downforce * u * u) / m))) ** 2)) * 0.95;
       if (Math.abs(drive) > lim) {
         tc = lim / Math.abs(drive);
         this.assisted = true;
@@ -465,7 +480,7 @@ export class VehicleSim {
 
     if (p.transmission !== 'gears') {
       // fixed ratio (electric) or variator (kart / moped): full force up to the power limit, cut at top speed
-      const top = dir > 0 ? p.topSpeed * 1.02 * limp(power) : p.topSpeed * 0.3;
+      const top = dir > 0 ? Math.min(p.topSpeed * 1.02 * limp(power), this.env.cap) : Math.min(p.topSpeed * 0.3, 5.5);
       const along = u * dir;
       const fLaunch = p.mass * p.launch * power;
       const pMax = fLaunch * p.topSpeed * (p.transmission === 'electric' ? 0.5 : 0.42);
@@ -514,8 +529,11 @@ export class VehicleSim {
       if (roadRpm >= p.redline) torque = 0;
       else if (roadRpm > p.redline * 0.97) torque *= (p.redline - roadRpm) / (p.redline * 0.03);
       // a damaged engine runs out of breath before the top speed
-      const cap = p.topSpeed * 1.04 * limp(power);
-      if (dir > 0 && u > cap) torque *= Math.max(0, 1 - (u - cap) / 0.8);
+      const cap = Math.min(p.topSpeed * 1.005 * limp(power), this.env.cap);
+      if (dir > 0 && u > cap - 0.3) torque *= Math.max(0, (cap + 0.3 - u) / 0.6);
+      // backing up: no faster than a brisk run
+      const back = Math.min(5.5, p.topSpeed * 0.3);
+      if (dir < 0 && -u > back) torque *= Math.max(0, 1 + (u + back) / 0.8);
     } else {
       // engine braking (clutch closed, rolling)
       torque = roadRpm > p.idleRpm * 1.1 ? -p.peakTorque * 0.14 * (0.3 + x) : 0;
@@ -551,4 +569,153 @@ export class VehicleSim {
       this.lean += (want - this.lean) * Math.min(1, h * 8);
     }
   }
+}
+
+// ---- fitting the engine to the vehicle's real performance -------------------------------------------
+
+const tuned = new Map<string, VehicleParams>();
+
+/**
+ * Time (s) the vehicle needs from standstill to `speed` (m/s), accelerator floored on dry asphalt in a
+ * straight line ("realistic", launch control), or Infinity if not within `limit` seconds.
+ */
+export function timeToSpeed(p: VehicleParams, speed: number, limit: number, maxStep = 1 / 40): number {
+  const sim = new VehicleSim(p);
+  sim.maxStep = maxStep;
+  const t = groundTraction(p, 'asphalt');
+  sim.env.grip.fill(t.grip);
+  sim.env.rolling.fill(t.rolling);
+  sim.controls.throttle = 1;
+  const v: PlanarVelocity = { vx: 0, vz: 0, w: 0 };
+  const h = 1 / 30;
+  let time = 0;
+  let prev = 0;
+  while (time < limit) {
+    sim.step(v, 0, h);
+    time += h;
+    if (v.vz >= speed) return time - (h * (v.vz - speed)) / Math.max(1e-6, v.vz - prev);
+    prev = v.vz;
+  }
+  return Infinity;
+}
+
+/** the pulling force the engine has left at the top speed, N (full throttle, top gear) */
+function forceAtTop(p: VehicleParams): number {
+  const v = p.topSpeed;
+  if (p.transmission !== 'gears') {
+    const f = p.mass * p.launch;
+    return Math.min(f, (f * v * (p.transmission === 'electric' ? 0.5 : 0.42)) / v);
+  }
+  const top = p.gears[p.gears.length - 1];
+  const rpm = (v * top * p.finalDrive * 60) / (p.wheelRadius * 2 * Math.PI);
+  return (p.peakTorque * torqueAt(p.curve, Math.min(1, rpm / p.redline)) * top * p.finalDrive * p.efficiency) / p.wheelRadius;
+}
+
+/** the drag the engine can still overcome at the top speed (with a margin to get there) */
+function fitDrag(p: VehicleParams, classDrag: number): void {
+  const v = p.topSpeed;
+  const most = (forceAtTop(p) / 1.12 - p.rolling * p.mass * 9.81) / (v * v);
+  p.drag = Math.max(0.02, Math.min(classDrag, most));
+}
+
+/**
+ * `vehicleParams` with the engine fitted by running the simulation: the torque (gearbox) or the drive
+ * force (variator, electric) that reaches the target speed in the target time, and – if the engine
+ * could not push through the air at the top speed – a little less drag. A vehicle whose tyres cannot
+ * put that much down (a superbike, a sports car) gets the stickier tyres it would really have. Cached
+ * per vehicle and tune.
+ */
+export function tunedParams(def: PerfDef, mass?: number): VehicleParams | null {
+  const p = vehicleParams(def, mass);
+  if (!p) return null;
+  const perf = perfOf(def);
+  const key = `${def.id}|${p.mass}|${perf.top}|${perf.to[0]}|${perf.to[1]}|${p.a + p.b}|${def.size.w}`;
+  const hit = tuned.get(key);
+  if (hit) return { ...hit };
+  const classDrag = p.drag;
+  for (let round = 0; round < 6; round++) {
+    const fit = fitEngine(p, classDrag);
+    if (fit.err < 0.03 || !fit.grip) break;
+    p.mu *= 1.06;
+  }
+  tuned.set(key, p);
+  return { ...p };
+}
+
+/** fits the engine of `p` (in place); `grip`: more engine did not help (the tyres are the limit) */
+function fitEngine(p: VehicleParams, classDrag: number): { err: number; grip: boolean } {
+  const gears = p.transmission === 'gears';
+  const T = p.target.time;
+  const set = (x: number) => {
+    if (gears) p.peakTorque = x;
+    else p.launch = x;
+    fitDrag(p, classDrag);
+  };
+  const run = (x: number) => {
+    set(x);
+    return timeToSpeed(p, p.target.speed, T * 4);
+  };
+  const x0 = gears ? p.peakTorque : p.launch;
+  let xa = x0;
+  let ta = run(xa);
+  let best = { x: xa, err: Math.abs(Math.log(ta / T)) };
+  let grip = false;
+  // secant on log(time) against log(engine): time ≈ c · engine^(−α)
+  let xb = Number.isFinite(ta) ? xa * Math.pow(ta / T, 1 / 0.8) : xa * 2.5;
+  for (let i = 0; i < 8 && best.err >= 0.012; i++) {
+    xb = Math.min(x0 * 10, Math.max(x0 / 10, xb));
+    const tb = run(xb);
+    const err = Math.abs(Math.log(tb / T));
+    if (err < best.err) best = { x: xb, err };
+    let alpha = 0.8;
+    if (Number.isFinite(ta) && Number.isFinite(tb) && Math.abs(Math.log(xb / xa)) > 1e-6) alpha = Math.log(ta / tb) / Math.log(xb / xa);
+    if (alpha < 0.05 && tb > T && xb > xa) {
+      // more engine is no quicker: keep the least engine that gets there
+      grip = true;
+      if (Math.abs(Math.log(ta / tb)) < 0.01) best = { x: Math.min(xa, xb), err };
+      break;
+    }
+    const next = Number.isFinite(tb) ? xb * Math.pow(tb / T, 1 / Math.max(0.2, alpha)) : xb * 2;
+    xa = xb;
+    ta = tb;
+    xb = next;
+  }
+  set(best.x);
+  return { err: best.err, grip };
+}
+
+/** How a good driver gets on with a vehicle: what AI rivals and par times are made of. */
+export interface Pace {
+  /** top speed, m/s */
+  vmax: number;
+  /** average acceleration from standstill to town / country speeds, m/s² */
+  accel: number;
+  /** braking, m/s² */
+  brake: number;
+  /** cornering (lateral acceleration), m/s² */
+  grip: number;
+}
+
+const paces = new Map<string, Pace>();
+
+/** The pace of a vehicle with its real performance (`tunedParams`; bicycles, scooters, boards: `simplePerf`). */
+export function paceOf(def: PerfDef): Pace {
+  const perf = perfOf(def);
+  const key = `${def.id}|${perf.top}|${perf.to[0]}|${perf.to[1]}|${def.vehicle?.limit ?? ''}`;
+  const hit = paces.get(key);
+  if (hit) return hit;
+  const p = tunedParams(def);
+  let pace: Pace;
+  if (!p) {
+    const s = simplePerf(def);
+    pace = { vmax: s.max, accel: s.accel, brake: Math.max(4, Math.min(7, s.accel * 2.5)), grip: 7.5 };
+  } else {
+    const vmax = Math.min(p.topSpeed, def.vehicle?.limit ?? Infinity);
+    const v1 = Math.min(25, vmax * 0.85);
+    const t = timeToSpeed(p, v1, 120);
+    const g = p.mu * 9.81;
+    pace = { vmax, accel: Number.isFinite(t) ? v1 / t : 1, brake: Math.min(p.brakeForce / p.mass, g) * 0.85, grip: g * 0.85 };
+  }
+  paces.set(key, pace);
+  return pace;
 }

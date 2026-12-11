@@ -132,7 +132,7 @@ export const ROAD_SPECS: Record<AnyRoadKind, RoadSpec> = {
     median: { half: 1.5, kind: 'grass' },
     sidewalk: 3,
     edge: 'kerb',
-    speed: 12,
+    speed: 13.9, // 50 km/h, as its signs say
     centre: 'none',
     edgeLines: true,
     lampEvery: 32,
@@ -149,7 +149,7 @@ export const ROAD_SPECS: Record<AnyRoadKind, RoadSpec> = {
     median: { half: 0.5, kind: 'barrier' },
     sidewalk: 0,
     edge: 'guardrail',
-    speed: 20,
+    speed: 25, // 90 km/h, as its signs say
     centre: 'none',
     edgeLines: true,
     lampEvery: 48,

@@ -141,9 +141,26 @@ export function bestTour(net: RoadNet, start: Cell, points: Cell[]): { order: nu
   return { order: order.map((i) => i - 1), cells: cur };
 }
 
-/** the time a good driver needs on the tour with a vehicle of top speed `vmax` (m/s): corners and stops included */
-export function parTime(length: number, vmax: number, checkpoints: number): number {
-  return length / (vmax * 0.62) + checkpoints * 1.5 + 4;
+/** the time a good driver needs on the tour at an average `pace` (m/s, `townPace`): stops included */
+export function parTime(length: number, pace: number, checkpoints: number): number {
+  return length / (pace * 0.62) + checkpoints * 1.5 + 4;
+}
+
+/**
+ * A good driver's average speed through the neighbourhood's streets (m/s) in a vehicle of top speed
+ * `vmax`, acceleration, braking and cornering grip (m/s², `vehicleSim#paceOf`): a corner every `block`
+ * meters taken at the grip limit, full throttle and hard braking in between. A sports car is quicker
+ * than a hatchback, but nowhere near its top speed.
+ */
+export function townPace(d: { vmax: number; accel: number; brake: number; grip: number }, block = 50, radius = 8): number {
+  const vc = Math.min(d.vmax, Math.sqrt(Math.max(0.5, d.grip) * radius));
+  const a = Math.max(0.2, d.accel);
+  const b = Math.max(0.5, d.brake);
+  const vp = Math.min(d.vmax, Math.sqrt(vc * vc + (2 * block * a * b) / (a + b)));
+  const run = (vp * vp - vc * vc) / (2 * a) + (vp * vp - vc * vc) / (2 * b);
+  const arc = (Math.PI / 2) * radius;
+  const t = (vp - vc) / a + (vp - vc) / b + Math.max(0, block - run) / Math.max(0.1, vp) + arc / Math.max(0.1, vc);
+  return (block + arc) / t;
 }
 
 /** rally times are compared on one scale whatever the route and the vehicle (like the race) */

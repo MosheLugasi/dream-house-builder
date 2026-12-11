@@ -671,6 +671,10 @@ kbd {
   line-height: 2;
   backdrop-filter: blur(6px);
 }
+/* on foot the emote bar has the bottom row: the hint goes over it */
+.emote-bar ~ .walk-hint {
+  bottom: 74px;
+}
 .walk-help kbd {
   color: var(--text);
 }
@@ -679,6 +683,10 @@ kbd {
   bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
+  /* between the corners (the dashboard, the action buttons – a column of them while driving): wraps instead */
+  max-width: max(240px, calc(100% - 600px));
+  width: max-content;
+  text-align: center;
   padding: 10px 20px;
   border-radius: 999px;
   background: var(--accent);
@@ -1339,28 +1347,73 @@ kbd {
   border-color: #f1d27a;
   cursor: default;
 }
-.speedometer {
+/* driving dashboard (DriveGauges.tsx, Gauge.tsx): where the emote bar is on foot */
+.drive-gauges {
   position: absolute;
-  bottom: 86px;
-  inset-inline-start: 18px;
-  display: grid;
-  place-items: center;
-  width: 84px;
-  height: 84px;
-  border-radius: 50%;
-  background: rgba(30, 32, 36, 0.72);
-  color: #fff;
-  border: 3px solid rgba(255, 255, 255, 0.7);
-  line-height: 1;
+  bottom: 12px;
+  inset-inline-start: 14px;
+  display: flex;
+  /* the tachometer over the speedometer in the corner (the emote bar's corner; actions are on the other side) */
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.35));
 }
-.speedometer strong {
-  font: 700 26px ui-monospace, monospace;
-  margin-top: 14px;
+.gauge svg {
+  display: block;
+  overflow: visible;
 }
-.speedometer small {
-  font-size: 11px;
-  margin-bottom: 14px;
-  opacity: 0.8;
+.gauge-face {
+  fill: rgba(22, 24, 30, 0.8);
+  stroke: rgba(255, 255, 255, 0.55);
+  stroke-width: 2;
+}
+.gauge-ring {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.25);
+  stroke-width: 1.5;
+}
+.gauge-red {
+  fill: none;
+  stroke: #ff4d3d;
+  stroke-width: 4;
+}
+.gauge-tick {
+  stroke: rgba(255, 255, 255, 0.6);
+  stroke-width: 1.2;
+}
+.gauge-tick.major {
+  stroke: #fff;
+  stroke-width: 2;
+}
+.gauge-tick.red {
+  stroke: #ff6b5c;
+}
+.gauge-num {
+  fill: rgba(255, 255, 255, 0.85);
+  font-family: system-ui, sans-serif;
+  font-weight: 600;
+}
+.gauge-caption,
+.gauge-unit {
+  fill: rgba(255, 255, 255, 0.7);
+  font-family: system-ui, sans-serif;
+}
+.gauge-readout {
+  fill: #fff;
+  font-family: ui-monospace, monospace;
+  font-weight: 700;
+}
+.tach .gauge-readout {
+  fill: #ffd84a;
+}
+.gauge-needle {
+  fill: #ff5a3c;
+  transition: transform 0.1s linear;
+}
+.gauge-hub {
+  fill: #e9e9ee;
 }
 .sleep-fade {
   position: absolute;
@@ -1783,7 +1836,7 @@ kbd {
 }
 .mg-hint {
   position: absolute;
-  bottom: 74px;
+  bottom: 126px;
   left: 50%;
   transform: translateX(-50%);
   padding: 7px 16px;

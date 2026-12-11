@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getFurniture, resolveColors } from '../../../catalog';
+import { paceOf } from '../../../physics/vehicleSim';
 import { GANTRY_LIGHTS } from '../../../catalog/items/_gameARace';
 import type { WalkBox } from '../../../render3d/WalkController';
 import type { MiniGameContext, MiniGameSession } from '../types';
@@ -196,6 +197,11 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
   };
 
   const setup = (c: Choice) => {
+    // a motor vehicle races with its real performance and the rivals get one just as quick (vehicleSim#paceOf);
+    // the pedalled and kicked ones keep the game's numbers
+    const motor = c.kind === 'car';
+    const base = getFurniture(c.catalogId);
+    if (motor && base) choice = c = { ...c, drive: { ...paceOf(base) } };
     const p = ctx.project();
     const net = roadNet(p.site.roads);
     const sign = p.site.props.find((f) => f.catalogId === 'game-sign-race');
@@ -223,7 +229,7 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
     // the grid: three rivals and the player at the back
     const C = circuit;
     const slot = (k: number) => ({ s: c.rows[k >> 1], lat: k % 2 ? c.side : -c.side });
-    const tune = { maxSpeed: c.drive.vmax, acceleration: c.drive.accel };
+    const tune = motor ? undefined : { maxSpeed: c.drive.vmax, acceleration: c.drive.accel };
     RIVALS.forEach((r, n) => {
       const v = makeVehicle(ctx, `mg-race-ai-${n}`, c.catalogId, { [c.colorKey]: r.color }, tune);
       if (!v) return;
