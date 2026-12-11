@@ -302,6 +302,8 @@ function checkRest(look: CharacterLook, skin: Vert[], cloth: Vert[], m: Measure,
     expect(lowest, `${tag}: skirt hem`).toBeLessThan(m.kneeY - 0.4 * (m.kneeY - m.ankleY));
     expect(bareLegTop, `${tag}: thighs under the skirt`).toBeLessThan(m.kneeY + 0.12 * m.k);
     expect(skin.some((v) => THIGH.has(v.bone) && v.p.y > m.kneeY + 0.12 * m.k), `${tag}: thighs under the skirt`).toBe(false);
+    // knee socks / tights under the long skirt: no bare shins when it swings or rides up
+    expect(skin.some((v) => LEG.has(v.bone) && v.p.y > m.ankleY + 0.04 * m.k && v.p.y < m.kneeY), `${tag}: bare shins under the skirt`).toBe(false);
   } else {
     expect(lowest, `${tag}: trousers`).toBeLessThan(m.ankleY + 0.06 * m.k);
     expect(bareLegTop, `${tag}: bare leg above the shoes`).toBeLessThan(m.ankleY + 0.07 * m.k);

@@ -19,6 +19,8 @@ interface Entry {
 const cache = new Map<string, Entry>();
 
 const SOCK = '#f2f1ec';
+/** socks: white; a woman's tights under a long skirt or a dress: dark */
+const sockColor = (look: CharacterLook) => (look.body === 'woman' && (look.topStyle === 'dress' || look.bottomStyle === 'skirt') ? '#3e3633' : SOCK);
 const SOLE = '#eeece4';
 
 const SKIN_DIFFUSE = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
@@ -62,7 +64,7 @@ function keyOf(name: string, look: CharacterLook): string {
     case 'shoes':
       return `shoes|${look.shoes}`;
     case 'sock':
-      return 'sock';
+      return `sock|${sockColor(look)}`;
     case 'sole':
       return 'sole';
     default:
@@ -324,7 +326,7 @@ function create(name: string, look: CharacterLook): THREE.Material {
       return m;
     }
     case 'sock': {
-      const m = new THREE.MeshStandardMaterial({ color: SOCK, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
+      const m = new THREE.MeshStandardMaterial({ color: sockColor(look), roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
       if (tx.knit) m.normalMap = tx.knit;
       m.name = 'human-sock';
       return m;

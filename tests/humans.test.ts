@@ -64,7 +64,7 @@ describe('realistic humans', async () => {
     for (const body of ['girl', 'boy', 'woman', 'man'] as const)
       for (const topStyle of ['tshirt', 'longsleeve', 'hoodie', 'dress'] as const)
         for (const bottomStyle of ['pants', 'shorts', 'skirt'] as const)
-          looks.push({ ...DEFAULT_LOOK, body, topStyle, bottomStyle, build: (['regular', 'slim', 'heavy', 'athletic'] as const)[looks.length % 4], hairStyle: (['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald'] as const)[looks.length % 7], accessory: (['none', 'glasses', 'cap', 'backpack', 'bow'] as const)[looks.length % 5] });
+          looks.push({ ...DEFAULT_LOOK, body, topStyle, bottomStyle, build: (['regular', 'slim', 'heavy', 'athletic'] as const)[looks.length % 4], hairStyle: (['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald'] as const)[looks.length % 7], accessory: (['none', 'glasses', 'cap', 'backpack', 'bow', 'headscarf', 'kippah', 'hat'] as const)[looks.length % 8], shoeStyle: (['sneakers', 'flats', 'sandals'] as const)[looks.length % 3] });
     const t0 = performance.now();
     for (const look of looks) {
       const h = acquireHuman(data, look);

@@ -9,12 +9,12 @@
  * cached per body / build / face / styles and reference counted on the main thread.
  */
 import * as THREE from 'three';
-import type { BodyType, BottomStyle, CharacterLook, TopStyle } from '../../characterTypes';
+import type { BodyType, BottomStyle, CharacterLook, ShoeStyle, TopStyle } from '../../characterTypes';
 import { B, Builder, SLOTS, type W, clamp01, lerp, smooth } from '../builder';
 import { buildBackpack, buildHoodieExtras } from '../body';
 import { type HairInfo, buildHair } from '../hair';
 import { SLEEVE, skirtHemY } from '../modesty';
-import { FACE_COUNT } from '../options';
+import { FACE_COUNT, shoeStyleOf } from '../options';
 import { HEAD_ZC, buildCap, buildGlasses, buildHat, buildHeadscarf, buildKippah, capLineY, hatLineY, type HeadCtx } from '../head';
 import { type Spec, specOf } from '../spec';
 import type { BuildName, HumanData, MeasuredSpec, PartName } from './data';
@@ -83,7 +83,7 @@ export const buildOf = (l: CharacterLook): BuildName => (l.build && BUILDS.inclu
 export const faceOf = (l: CharacterLook): number => (typeof l.face === 'number' && Number.isFinite(l.face) ? Math.max(0, Math.min(FACE_COUNT - 1, Math.round(l.face))) : 0);
 
 export const humanKey = (l: CharacterLook) =>
-  [l.body, buildOf(l), faceOf(l), l.hairStyle, l.topStyle, l.topStyle === 'dress' ? '-' : l.bottomStyle, l.accessory].join('|');
+  [l.body, buildOf(l), faceOf(l), l.hairStyle, l.topStyle, l.topStyle === 'dress' ? '-' : l.bottomStyle, l.accessory, shoeStyleOf(l)].join('|');
 
 const cache = new Map<string, HumanBuild>();
 
@@ -268,8 +268,12 @@ interface Ctx {
   neckZ: number;
   wristY: number;
   waistY: number;
-  /** the height of the shoes' collar over the ankle (lower under trousers, so the hem covers it) */
+  /** the height of the shoes' top over the ankle (sneakers: lower under trousers, so the hem covers it; flats: under
+   * the ankle bone; sandals: no cut) */
   shoeH: number;
+  shoe: ShoeStyle;
+  /** the top of the socks (knee socks / tights under a long skirt or a dress) */
+  sockTop: number;
 }
 
 // ---- garments: scalar fields over the tights (> 0 = covered) ---------------------------------------------------
@@ -365,14 +369,15 @@ function skirtWeights(w: WVert, s: MeasuredSpec, waistY: number, k: number): voi
 }
 
 /** where the skin is cut for the shoes: level, above the instep (the leg is a simple oval there) */
-const shoeTop = (c: Ctx, _v: WVert) => c.s.ankleY + c.shoeH * c.k;
+const shoeTop = (c: Ctx, _v: WVert) => (c.shoe === 'sandals' ? -1 : c.s.ankleY + c.shoeH * c.k);
 
 function shoeField(c: Ctx): Field {
-  return (v) => (share(v, LEG) > 0.5 ? shoeTop(c, v) - v.p[1] : -1);
+  // (sandals: the feet stay, the sandal is built over them)
+  return (v) => (c.shoe !== 'sandals' && share(v, LEG) > 0.5 ? shoeTop(c, v) - v.p[1] : -1);
 }
 
 function sockField(c: Ctx): Field {
-  return (v) => (share(v, LEG) > 0.5 ? Math.min(v.p[1] - shoeTop(c, v) + 0.006 * c.k, c.s.ankleY + 0.085 * c.k - v.p[1]) : -1);
+  return (v) => (share(v, LEG) > 0.5 ? Math.min(v.p[1] - shoeTop(c, v) + 0.006 * c.k, c.sockTop - v.p[1]) : -1);
 }
 
 /** Push the fabric outwards along its normals. */
@@ -522,7 +527,9 @@ const SHOE_COLS = 24;
  * the foot (smoothed, toe box rounded) – and a padded collar that hugs the leg above the ankle. Skin weights come
  * from the nearest foot points. Groups: 0 upper, 1 sole and toe cap.
  */
-function shoeMesh(src: WVert[], s: MeasuredSpec, k: number, rim: [number, number, number][], extra: number): WMesh {
+function shoeMesh(src: WVert[], s: MeasuredSpec, k: number, rim: [number, number, number][], extra: number, style: ShoeStyle): WMesh {
+  if (style === 'sandals') return sandalMesh(src, s, k, extra);
+  const flats = style === 'flats';
   const m = new WMesh(3);
   let key = 0;
   const add = (p: [number, number, number], pool: WVert[]) => m.add({ p, n: [0, 1, 0], uv: [p[0] * 4, p[2] * 4], ...nearestWeights(pool, p), key: key++ });
@@ -608,12 +615,12 @@ function shoeMesh(src: WVert[], s: MeasuredSpec, k: number, rim: [number, number
     const z0 = zMin - 0.008 * k;
     const z1 = zMax + 0.016 * k;
     const ballZ = zMin + 0.7 * len;
-    const halfW = (z: number) => (at(hi, Math.min(z, ballZ)) - at(lo, Math.min(z, ballZ))) / 2 + 0.006 * k;
+    const halfW = (z: number) => (at(hi, Math.min(z, ballZ)) - at(lo, Math.min(z, ballZ))) / 2 + (flats ? 0.003 : 0.004) * k + extra * 0.5;
     const centreX = (z: number) => (at(hi, Math.min(z, ballZ)) + at(lo, Math.min(z, ballZ))) / 2 - side * 0.004 * k * smooth(ballZ, z1, z);
     const capY = legRing ? Math.min(...legRing.hy) - 0.01 * k : s.ankleY;
     const ankleZ = legRing ? legRing.lz : zMin + 0.25 * len;
     const upperY = (z: number) => {
-      const foot = at(up, Math.max(zMin + 0.12 * len, Math.min(z, zMax - 0.03 * k))) + 0.008 * k;
+      const foot = at(up, Math.max(zMin + 0.12 * len, Math.min(z, zMax - 0.03 * k))) + (flats ? 0.003 : 0.005) * k + extra * 0.5;
       return Math.min(capY, foot + (capY - foot) * smooth(ankleZ + 0.07 * k, ankleZ + 0.01 * k, z));
     };
     const ROWS = 26;
@@ -634,8 +641,11 @@ function shoeMesh(src: WVert[], s: MeasuredSpec, k: number, rim: [number, number
       const spring = 0.012 * k * Math.max(0, (z - (z1 - 0.3 * (z1 - z0))) / (0.3 * (z1 - z0))) ** 2;
       // the upper's height above the sole: the foot's top (lower towards the toe tip, rounded at the ends)
       const h = Math.max(0.004, (upperY(z) - ys) * (0.4 + 0.6 * toeT) * (0.25 + 0.75 * Math.sqrt(toeT)) * (0.75 + 0.25 * heelT));
-      const sw = w * 1.04 + 0.002 * k * Math.min(1, taper * 5);
+      const sw = w * (flats ? 1.01 : 1.025) + 0.0015 * k * Math.min(1, taper * 5);
       const yb = spring;
+      // the sole's visible wall: a thin edge on flats (the upper comes down over the rest)
+      const wallY = flats ? ys * 0.3 + yb * 0.5 : ys + yb * 0.5 + 0.003 * k;
+      const baseY = flats ? wallY : ys + yb * 0.5;
       const row: number[] = [];
       const grp: number[] = [];
       const P = (x: number, y: number) => add([cx + x, y, z], pool);
@@ -643,8 +653,8 @@ function shoeMesh(src: WVert[], s: MeasuredSpec, k: number, rim: [number, number
       const sole: [number, number][] = [
         [0, yb],
         [sw * 0.9, yb],
-        [sw, yb + 0.006 * k],
-        [sw, ys + yb * 0.5 + 0.003 * k],
+        [sw, yb + Math.min(0.006 * k, wallY * 0.5)],
+        [sw, wallY],
       ];
       for (const [x, y] of sole) {
         row.push(P(x, y));
@@ -657,9 +667,9 @@ function shoeMesh(src: WVert[], s: MeasuredSpec, k: number, rim: [number, number
         const c = Math.cos(a);
         const sn = Math.sin(a);
         const e = 0.8;
-        row.push(P(w * Math.sign(c) * Math.abs(c) ** e, ys + yb * 0.5 + h * sn ** e));
+        row.push(P(w * Math.sign(c) * Math.abs(c) ** e, baseY + (h + ys + yb * 0.5 - baseY) * sn ** e));
         // a rubber toe cap around the front of the toe box
-        grp.push(toe > 0.35 && sn < 0.75 ? 1 : 0);
+        grp.push(!flats && toe > 0.35 && sn < 0.75 ? 1 : 0);
       }
       for (const [x, y] of [...sole].reverse().slice(0, -1)) {
         row.push(P(-x, y));
@@ -714,15 +724,23 @@ function shoeMesh(src: WVert[], s: MeasuredSpec, k: number, rim: [number, number
     // ---- collar: a padded ring hugging the leg from below the shoe's top to just over the cut of the skin
     if (legRing) {
       const { lx, lz, rad, hy, NA } = legRing;
-      // [radius offset, height over the cut] from deep inside the shoe up the outside, over the padded lip, inside
-      const prof: [number, number][] = [
-        [0.012, -0.035],
-        [0.011, -0.012],
-        [0.0065, 0.002],
-        [0.0025, 0.0048],
-        [0.0005, 0.003],
-        [0, -0.01],
-      ];
+      // [radius offset, height over the cut] from deep inside the shoe up the outside, over the lip, inside
+      // (a slim padded collar on sneakers, a plain thin edge on flats)
+      const prof: [number, number][] = flats
+        ? [
+            [0.004, -0.025],
+            [0.0035, -0.006],
+            [0.0015, 0.0015],
+            [0, -0.006],
+          ]
+        : [
+            [0.0075, -0.03],
+            [0.007, -0.01],
+            [0.0042, 0.0015],
+            [0.0016, 0.0032],
+            [0.0003, 0.002],
+            [0, -0.008],
+          ];
       const ring: number[][] = prof.map(([dr, dy]) => {
         const row: number[] = [];
         for (let i = 0; i < NA; i++) {
@@ -741,6 +759,186 @@ function shoeMesh(src: WVert[], s: MeasuredSpec, k: number, rim: [number, number
             m.tri(level, ring[j][i], ring[j + 1][i], ring[j + 1][i1], 0);
           }
         }
+      }
+    }
+  }
+  m.computeNormals(0);
+  return m;
+}
+
+/**
+ * Sandals over the bare (or stockinged) feet: a sole under each foot following its outline, two straps across the
+ * forefoot and the instep and one around the ankle. Groups: 0 straps, 1 sole.
+ */
+function sandalMesh(src: WVert[], s: MeasuredSpec, k: number, extra: number): WMesh {
+  const m = new WMesh(3);
+  let key = 0;
+  const ys = s.sole;
+  /** closed rows (each a loop) lofted along, the triangles turned away from each row's own centre */
+  const loft = (rows: number[][], group: number, closeEnds: boolean) => {
+    const centre = (row: number[]) => {
+      const c = [0, 0, 0];
+      for (const i of row) for (let a = 0; a < 3; a++) c[a] += m.v[i].p[a] / row.length;
+      return c;
+    };
+    const tri = (a: number, b: number, c: number, o: number[]) => {
+      const pa = m.v[a].p;
+      const pb = m.v[b].p;
+      const pc = m.v[c].p;
+      const n = [
+        (pb[1] - pa[1]) * (pc[2] - pa[2]) - (pb[2] - pa[2]) * (pc[1] - pa[1]),
+        (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]),
+        (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]),
+      ];
+      const out = (pa[0] - o[0]) * n[0] + (pa[1] - o[1]) * n[1] + (pa[2] - o[2]) * n[2];
+      for (let level = 0; level < 3; level++) {
+        if (out >= 0) m.tri(level, a, b, c, group);
+        else m.tri(level, a, c, b, group);
+      }
+    };
+    for (let r = 0; r < rows.length - 1; r++) {
+      const o = centre([...rows[r], ...rows[r + 1]]);
+      const n = rows[r].length;
+      for (let j = 0; j < n; j++) {
+        const j1 = (j + 1) % n;
+        tri(rows[r][j], rows[r + 1][j], rows[r + 1][j1], o);
+        tri(rows[r][j], rows[r + 1][j1], rows[r][j1], o);
+      }
+    }
+    if (closeEnds)
+      for (const [row, next] of [
+        [rows[0], rows[1]],
+        [rows[rows.length - 1], rows[rows.length - 2]],
+      ]) {
+        const c = centre(row);
+        const away = centre(next);
+        const o = [2 * c[0] - away[0], 2 * c[1] - away[1], 2 * c[2] - away[2]];
+        // a fan from the first vertex, facing away from the neighbouring row
+        for (let j = 1; j < row.length - 1; j++) {
+          const pa = m.v[row[0]].p;
+          const pb = m.v[row[j]].p;
+          const pc = m.v[row[j + 1]].p;
+          const nn = [
+            (pb[1] - pa[1]) * (pc[2] - pa[2]) - (pb[2] - pa[2]) * (pc[1] - pa[1]),
+            (pb[2] - pa[2]) * (pc[0] - pa[0]) - (pb[0] - pa[0]) * (pc[2] - pa[2]),
+            (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pb[1] - pa[1]) * (pc[0] - pa[0]),
+          ];
+          const d = (o[0] - c[0]) * nn[0] + (o[1] - c[1]) * nn[1] + (o[2] - c[2]) * nn[2];
+          for (let level = 0; level < 3; level++) {
+            if (d >= 0) m.tri(level, row[0], row[j], row[j + 1], group);
+            else m.tri(level, row[0], row[j + 1], row[j], group);
+          }
+        }
+      }
+  };
+  for (const side of [1, -1]) {
+    const pool = src.filter((v) => Math.sign(v.p[0]) === side && v.p[1] < s.ankleY + 0.07 * k && share(v, LEG) > 0.5);
+    const foot = pool.filter((v) => v.p[1] < s.ankleY - 0.01 * k);
+    if (foot.length < 8) continue;
+    const add = (p: [number, number, number]) => m.add({ p, n: [0, 1, 0], uv: [p[0] * 4, p[2] * 4], ...nearestWeights(pool, p), key: key++ });
+    let zMin = Infinity;
+    let zMax = -Infinity;
+    for (const v of foot) {
+      zMin = Math.min(zMin, v.p[2]);
+      zMax = Math.max(zMax, v.p[2]);
+    }
+    const NB = Math.max(8, Math.round((zMax - zMin) / 0.01));
+    const lo = new Float32Array(NB).fill(NaN);
+    const hi = new Float32Array(NB).fill(NaN);
+    const up = new Float32Array(NB).fill(NaN);
+    for (const v of foot) {
+      const b = Math.min(NB - 1, Math.floor(((v.p[2] - zMin) / (zMax - zMin)) * NB));
+      lo[b] = Number.isNaN(lo[b]) ? v.p[0] : Math.min(lo[b], v.p[0]);
+      hi[b] = Number.isNaN(hi[b]) ? v.p[0] : Math.max(hi[b], v.p[0]);
+      up[b] = Number.isNaN(up[b]) ? v.p[1] : Math.max(up[b], v.p[1]);
+    }
+    for (const a of [lo, hi, up]) {
+      for (let i = 1; i < NB; i++) if (Number.isNaN(a[i])) a[i] = a[i - 1];
+      for (let i = NB - 2; i >= 0; i--) if (Number.isNaN(a[i])) a[i] = a[i + 1];
+    }
+    const at = (a: Float32Array, z: number) => {
+      const f = Math.max(0, Math.min(NB - 1.001, ((z - zMin) / (zMax - zMin)) * NB - 0.5));
+      const i = Math.floor(f);
+      return a[i] + (a[i + 1] - a[i]) * (f - i);
+    };
+    const len = zMax - zMin;
+    const o = 0.0018 * k + extra;
+    // ---- sole: a slab under the foot, its outline a little wider than the foot, rounded at both ends
+    {
+      const z0 = zMin - 0.005 * k;
+      const z1 = zMax + 0.006 * k;
+      const ROWS = 14;
+      const rows: number[][] = [];
+      for (let r = 0; r <= ROWS; r++) {
+        const t = 0.5 - 0.5 * Math.cos((Math.PI * r) / ROWS);
+        const z = z0 + (z1 - z0) * t;
+        const end = Math.sqrt(Math.max(0.04, 1 - Math.pow(Math.abs(2 * t - 1), 6)));
+        const cx = (at(hi, z) + at(lo, z)) / 2;
+        const w = ((at(hi, z) - at(lo, z)) / 2 + 0.004 * k) * end;
+        const top = ys - 0.001 * k;
+        rows.push([add([cx - w, 0.0005, z]), add([cx + w, 0.0005, z]), add([cx + w, top, z]), add([cx - w, top, z])]);
+      }
+      loft(rows, 1, true);
+    }
+    // ---- straps across the foot: an arch over it, from one edge of the sole to the other
+    for (const f of [0.68, 0.45]) {
+      const zc = zMin + f * len;
+      const rows: number[][] = [];
+      const A = 10;
+      const arc = (dz: number, dr: number) => {
+        const z = zc + dz;
+        const cx = (at(hi, z) + at(lo, z)) / 2;
+        const w = (at(hi, z) - at(lo, z)) / 2 + o + dr;
+        const h = at(up, z) - ys + o + dr;
+        const out: [number, number, number][] = [];
+        for (let j = 0; j <= A; j++) {
+          const a = (j / A) * Math.PI;
+          out.push([cx + w * Math.cos(a), ys + h * Math.pow(Math.sin(a), 0.8), z]);
+        }
+        return out;
+      };
+      const t = 0.0024 * k;
+      const hw = 0.006 * k;
+      const a0 = arc(-hw, 0);
+      const a1 = arc(-hw, t);
+      const a2 = arc(hw, t);
+      const a3 = arc(hw, 0);
+      for (let j = 0; j <= A; j++) rows.push([add(a0[j]), add(a1[j]), add(a2[j]), add(a3[j])]);
+      loft(rows, 0, true);
+    }
+    // ---- ankle strap: a band around the leg just over the ankle
+    {
+      const yA = s.ankleY + 0.004 * k;
+      const near = pool.filter((v) => Math.abs(v.p[1] - yA) < 0.008 * k);
+      if (near.length > 6) {
+        let lx = 0;
+        let lz = 0;
+        for (const v of near) {
+          lx += v.p[0] / near.length;
+          lz += v.p[2] / near.length;
+        }
+        const NA = 16;
+        const rad = new Float32Array(NA);
+        for (const v of near) {
+          const i = ((Math.round((Math.atan2(v.p[2] - lz, v.p[0] - lx) / (2 * Math.PI)) * NA) % NA) + NA) % NA;
+          rad[i] = Math.max(rad[i], Math.hypot(v.p[0] - lx, v.p[2] - lz));
+        }
+        for (let i = 0; i < NA; i++) if (rad[i] === 0) rad[i] = Math.max(rad[(i + 1) % NA], rad[(i + NA - 1) % NA]);
+        const ring = (dy: number, dr: number) => {
+          const row: number[] = [];
+          for (let i = 0; i < NA; i++) {
+            const a = (i / NA) * 2 * Math.PI;
+            const r = rad[i] + o + dr;
+            row.push(add([lx + Math.cos(a) * r, yA + dy, lz + Math.sin(a) * r]));
+          }
+          return row;
+        };
+        const hw = 0.006 * k;
+        const t = 0.0024 * k;
+        const rings = [ring(hw, 0), ring(hw, t), ring(-hw, t), ring(-hw, 0)];
+        // cross-sections (inner top, outer top, outer bottom, inner bottom) around the leg, back to the first
+        const rows = Array.from({ length: NA + 1 }, (_, i) => rings.map((r) => r[i % NA]));
+        loft(rows, 0, false);
       }
     }
   }
@@ -1008,7 +1206,10 @@ export function buildHumanArrays(data: HumanData, look: CharacterLook): HumanArr
     neckZ: rest[B.neck * 3 + 2],
     wristY: rest[B.handL * 3 + 1],
     waistY: ms.hipY + (ms.child ? 0.08 : 0.09) * k,
-    shoeH: look.bottomStyle === 'pants' ? 0.012 : 0.022,
+    shoe: shoeStyleOf(look),
+    shoeH: shoeStyleOf(look) === 'flats' ? -0.022 : look.bottomStyle === 'pants' && look.topStyle !== 'dress' ? 0.004 : 0.01,
+    // knee socks / tights up over the knee under a long skirt or a dress (no bare shins when it swings or rides up)
+    sockTop: look.topStyle === 'dress' || look.bottomStyle === 'skirt' ? ms.kneeY + 0.06 * k : ms.ankleY + 0.085 * k,
   };
   const parts: PartGeometry[] = [];
   prepareShares(data);
@@ -1088,7 +1289,8 @@ export function buildHumanArrays(data: HumanData, look: CharacterLook): HumanArr
   }
   // ---- socks + shoes ---------------------------------------------------------------------------------------------------
   {
-    const showSocks = skirtLike || bottom === 'shorts';
+    // (socks also with flats: no bare ankle between the hem and the shoe; sandals with trousers: bare feet)
+    const showSocks = skirtLike || bottom === 'shorts' || c.shoe === 'flats';
     if (showSocks) {
       const f = sockField(c);
       // cut from the finest body (the cloth level is too coarse around the ankle), only pushed out
@@ -1107,7 +1309,7 @@ export function buildHumanArrays(data: HumanData, look: CharacterLook): HumanArr
     const rim = boundaryEdges(cut.lods[0])
       .map(([a]) => cut.v[a].p)
       .filter((p) => Math.abs(p[1] - cutY) < 0.002);
-    const m = shoeMesh(skin, ms, k, rim, showSocks ? 0.006 * k : 0);
+    const m = shoeMesh(skin, ms, k, rim, showSocks ? 0.006 * k : 0, c.shoe);
     if (m.lods[0].length) parts.push(toGeometry(m, ['shoes', 'sole']));
     hides.push({ field: f, margin: 0 });
   }

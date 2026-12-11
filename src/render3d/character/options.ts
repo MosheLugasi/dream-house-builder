@@ -1,4 +1,4 @@
-import type { Accessory, BodyBuildStyle, BodyType, BottomStyle, CharacterLook, HairStyle, TopStyle } from '../characterTypes';
+import type { Accessory, BodyBuildStyle, BodyType, BottomStyle, CharacterLook, HairStyle, ShoeStyle, TopStyle } from '../characterTypes';
 
 /** A choice in the character creator: stable id + Hebrew label. */
 export interface Option<T extends string> {
@@ -63,6 +63,16 @@ export const BOTTOM_STYLE_OPTIONS: Option<BottomStyle>[] = [
   { id: 'pants', label: 'מכנסיים ארוכים' },
   { id: 'skirt', label: 'חצאית ארוכה' },
 ];
+
+export const SHOE_STYLE_OPTIONS: Option<ShoeStyle>[] = [
+  { id: 'sneakers', label: 'נעלי ספורט' },
+  { id: 'flats', label: 'נעליים שטוחות' },
+  { id: 'sandals', label: 'סנדלים' },
+];
+const SHOE_STYLES = SHOE_STYLE_OPTIONS.map((o) => o.id);
+/** the look's shoes: its own choice, else flats under a skirt or a dress and sneakers with trousers */
+export const shoeStyleOf = (l: CharacterLook): ShoeStyle =>
+  l.shoeStyle && SHOE_STYLES.includes(l.shoeStyle) ? l.shoeStyle : l.topStyle === 'dress' || l.bottomStyle === 'skirt' ? 'flats' : 'sneakers';
 
 export const ACCESSORY_OPTIONS: Option<Accessory>[] = [
   { id: 'none', label: 'בלי' },
@@ -192,5 +202,7 @@ export function randomLook(seed?: number): CharacterLook {
   // (drawn last: the choices above stay what they were for a seed)
   look.build = weighted<BodyBuildStyle>([['regular', 5], ['slim', 2], ['heavy', 1.5], ['athletic', 1.5]]);
   look.face = Math.floor(r() * FACE_COUNT);
+  const skirtLike = look.topStyle === 'dress' || look.bottomStyle === 'skirt';
+  look.shoeStyle = weighted<ShoeStyle>(skirtLike ? [['flats', 5], ['sandals', 2.5], ['sneakers', 2.5]] : [['sneakers', 6], ['flats', fem ? 1.5 : 0.5], ['sandals', 1.5]]);
   return look;
 }

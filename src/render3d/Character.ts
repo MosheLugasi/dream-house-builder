@@ -25,7 +25,7 @@ import { takeHuman } from './character/human/service';
 import { acquireHumanMaterials, releaseHumanMaterials } from './character/human/materials';
 import { type PropParts, buildProp, disposeProp } from './character/props';
 import { specOf } from './character/spec';
-import { FACE_COUNT, modestLook } from './character/options';
+import { FACE_COUNT, SHOE_STYLE_OPTIONS, modestLook } from './character/options';
 
 export { DEFAULT_LOOK } from './characterTypes';
 export type { Activity, BodyBuildStyle, CharacterLook, CharacterMotion, Gesture, HairStyle, LegacyLook, Pose, Prop, VehicleRig } from './characterTypes';
@@ -65,6 +65,7 @@ export function normalizeLook(input: Partial<CharacterLook> | Partial<LegacyLook
     if (!HAIR_STYLES.includes(look.hairStyle)) look.hairStyle = DEFAULT_LOOK.hairStyle;
     // the realistic body's figure and face (optional: dropped when unknown)
     if (look.build !== undefined && !BUILD_STYLES.includes(look.build)) delete look.build;
+    if (look.shoeStyle !== undefined && !SHOE_STYLE_OPTIONS.some((o) => o.id === look.shoeStyle)) delete look.shoeStyle;
     if (look.face !== undefined) {
       if (typeof look.face === 'number' && Number.isFinite(look.face)) look.face = Math.max(0, Math.min(FACE_SHAPES - 1, Math.round(look.face)));
       else delete look.face;

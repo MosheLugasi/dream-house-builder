@@ -78,6 +78,7 @@ function lookOf(body?: string | null, patch: Partial<CharacterLook> = {}): Chara
   }
   if (q.get('build')) l.build = q.get('build') as CharacterLook['build'];
   if (q.get('face')) l.face = Number(q.get('face'));
+  if (q.get('shoeStyle')) l.shoeStyle = q.get('shoeStyle') as CharacterLook['shoeStyle'];
   return l;
 }
 

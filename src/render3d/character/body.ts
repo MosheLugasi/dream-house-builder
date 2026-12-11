@@ -15,6 +15,8 @@ const N_LEG = 14;
 const N_ARM = 12;
 
 const SOCK: RGB = rgb('#f2f1ec');
+/** a woman's tights under a long skirt or a dress */
+const TIGHTS: RGB = rgb('#3e3633');
 const SOLE: RGB = rgb('#eeece4');
 const SOLE_DARK: RGB = rgb('#8d8a84');
 const LACE: RGB = rgb('#fbfbf8');
@@ -526,20 +528,24 @@ function buildLeg(b: Builder, s: Spec, bottom: BottomStyle, dress: boolean, L: b
   // bare leg (under a skirt from just above the knee: whatever a pose opens up shows the skirt's inside, never skin)
   const skirt = bottom === 'skirt';
   const skinStart = hem > 0 ? hem - 0.035 * k : skirt ? thigh - 1.5 * h : -1;
+  // under a skirt: knee socks (girls) / tights (women) from above the knee down, no bare shins
+  const legCol: RGB | null = skirt ? (s.child ? SOCK : TIGHTS) : null;
   if (!pants) {
     const ds = all.filter((d) => d > skinStart + 0.01 * k && d < sockTop - 0.01 * k);
     const rows: number[][] = [];
+    const o = legCol ? 0.0035 * k : 0;
     if (skinStart < 0) rows.push(...capRows(0, 'skin'));
-    else rows.push(ringAt(skinStart, 0));
-    for (const d of ds) rows.push(ringAt(d, 0, d > thigh - h && d < thigh + h * 0.5 ? ([1, 0.95, 0.93] as RGB) : WHITE));
-    rows.push(ringAt(sockTop + 0.01 * k, 0));
-    b.loft('skin', rows);
+    else rows.push(ringAt(skinStart, o, legCol ?? WHITE));
+    for (const d of ds) rows.push(ringAt(d, o, legCol ?? (d > thigh - h && d < thigh + h * 0.5 ? ([1, 0.95, 0.93] as RGB) : WHITE)));
+    rows.push(ringAt(sockTop + 0.01 * k, o, legCol ?? WHITE));
+    b.loft(legCol ? 'detail' : 'skin', rows);
   }
   // sock
   {
     const o = 0.0035 * k;
-    const rows = [ringAt(sockTop + 0.002 * k, -0.001 * k, SOCK), ringAt(sockTop, o, SOCK), ringAt(sockTop + 0.012 * k, o, SOCK)];
-    for (const d of [len - 0.04 * k, len - 0.012 * k, len + 0.02 * k]) rows.push(ringAt(d, o, SOCK));
+    const SC = legCol ?? SOCK;
+    const rows = [ringAt(sockTop + 0.002 * k, -0.001 * k, SC), ringAt(sockTop, o, SC), ringAt(sockTop + 0.012 * k, o, SC)];
+    for (const d of [len - 0.04 * k, len - 0.012 * k, len + 0.02 * k]) rows.push(ringAt(d, o, SC));
     b.loft('detail', rows);
   }
 }
@@ -625,12 +631,12 @@ function buildShoe(b: Builder, s: Spec, L: boolean): void {
   {
     const zc = z0 + 0.27 * len;
     const yc = s.ankleY - 0.004 * k;
-    const R = s.r.ankle + 0.013 * k;
+    const R = s.r.ankle + 0.009 * k;
     const rows = [
-      [yc - 0.02 * k, R * 1.12, 1],
-      [yc + 0.002 * k, R * 1.1, 1],
-      [yc + 0.009 * k, R * 0.98, 0.92],
-      [yc + 0.004 * k, R * 0.8, 0.8],
+      [yc - 0.02 * k, R * 1.08, 1],
+      [yc + 0.0, R * 1.06, 1],
+      [yc + 0.006 * k, R * 0.97, 0.92],
+      [yc + 0.002 * k, R * 0.82, 0.8],
     ].map((r) =>
       b.ring(10, {
         c: [x0, r[0], zc - 0.004 * k],

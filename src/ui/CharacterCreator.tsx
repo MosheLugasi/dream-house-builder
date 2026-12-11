@@ -15,10 +15,12 @@ import {
   HAIR_COLORS,
   HAIR_STYLE_OPTIONS,
   SHOE_COLORS,
+  SHOE_STYLE_OPTIONS,
   SKIN_TONES,
   TOP_COLORS,
   modestLook,
   randomLook,
+  shoeStyleOf,
   topStyleOptions,
   type CharacterLook,
   type Option,
@@ -331,6 +333,7 @@ export function CharacterCreator(props: { look: CharacterLook; onChange(look: Ch
               {dress ? <p className="note cc-note">שמלה באה בלי בגד תחתון.</p> : <Swatches colors={BOTTOM_COLORS} value={look.bottom} onPick={(bottom) => set({ bottom })} label="צבע הבגד התחתון" />}
             </Section>
             <Section title="נעליים">
+              <Pills options={SHOE_STYLE_OPTIONS} value={shoeStyleOf(look)} onPick={(shoeStyle) => set({ shoeStyle })} />
               <Swatches colors={SHOE_COLORS} value={look.shoes} onPick={(shoes) => set({ shoes })} label="צבע נעליים" />
             </Section>
             <Section title="אביזר">

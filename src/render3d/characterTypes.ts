@@ -13,6 +13,7 @@ export type TopStyle = 'tshirt' | 'longsleeve' | 'hoodie' | 'dress' | 'blouse';
  * turns it into trousers, it is never offered or drawn.)
  */
 export type BottomStyle = 'pants' | 'shorts' | 'skirt';
+export type ShoeStyle = 'sneakers' | 'flats' | 'sandals';
 /** 'headscarf' (mitpachat: covers all the hair), 'kippah', 'hat' (brimmed): head coverings */
 export type Accessory = 'none' | 'glasses' | 'cap' | 'backpack' | 'bow' | 'headscarf' | 'kippah' | 'hat';
 
@@ -37,6 +38,8 @@ export interface CharacterLook {
   build?: BodyBuildStyle;
   /** face shape 0..5 (optional; 0 when missing) */
   face?: number;
+  /** shoes (optional; when missing: flats under a skirt or a dress, sneakers otherwise – `shoeStyleOf`) */
+  shoeStyle?: ShoeStyle;
 }
 
 /** Figure of the realistic body. */
@@ -151,10 +154,12 @@ export {
   HAIR_COLORS,
   HAIR_STYLE_OPTIONS,
   SHOE_COLORS,
+  SHOE_STYLE_OPTIONS,
   SKIN_TONES,
   TOP_COLORS,
   TOP_STYLE_OPTIONS,
   modestLook,
+  shoeStyleOf,
   topStyleOptions,
   randomLook,
   type Option,
