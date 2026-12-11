@@ -9,9 +9,23 @@ interface Program {
   getUniforms(): unknown;
 }
 
-/** One compile pass over a list of objects (optionally in another light state, see `variants`). */
-interface Job {
+/**
+ * Objects queued together: if they wait (hidden) for their shaders, each is shown again as soon as the
+ * group's programs and its own textures are ready – not when all the warm-up work is done (assets keep
+ * arriving for a minute on a slow connection, and new things would wait all that time).
+ */
+interface Group {
   objects: THREE.Object3D[];
+  /** compile passes still to do (one per light state) */
+  jobs: number;
+  /** the newest program created while compiling them (ready once no pending program is that old) */
+  maxProgram: number;
+  wait: boolean;
+}
+
+/** One compile pass over a group of objects (optionally in another light state, see `variants`). */
+interface Job {
+  group: Group;
   next: number;
   /** puts the scene into the light state to compile for and returns the undo (null = as it is) */
   variant: (() => () => void) | null;
@@ -51,6 +65,10 @@ export class ShaderWarmup {
   private waiting = new Map<THREE.Object3D, number>();
   /** objects handled, with the material they were compiled for */
   private seen = new WeakMap<THREE.Object3D, THREE.Material | THREE.Material[]>();
+  /** groups not done yet */
+  private groups: Group[] = [];
+  /** the group that objects found until the next `pump` join (one group per frame, not one per object) */
+  private open: Group | null = null;
   private holdUntil = 0;
   private readonly parallel: boolean;
   /** other light states the scene switches to by itself (e.g. the window lights joining it) */
@@ -91,7 +109,14 @@ export class ShaderWarmup {
     this.stats.scans++;
     const objects: THREE.Object3D[] = [];
     scene.traverseVisible((o) => {
-      if (!renderable(o) || this.waiting.has(o)) return;
+      if (!renderable(o)) return;
+      const mask = this.waiting.get(o);
+      if (mask !== undefined) {
+        if (!opts.hold) return;
+        // a big change: what waited is prepared with everything else, behind the last image
+        o.layers.mask = mask;
+        this.waiting.delete(o);
+      }
       // (a copy made of an object while it waited would wait forever)
       if (o.layers.mask >>> 0 === WAIT_MASK) o.layers.set(0);
       const mat = (o as THREE.Mesh).material;
@@ -100,18 +125,11 @@ export class ShaderWarmup {
       objects.push(o);
     });
     if (!objects.length) return 0;
-    this.jobs.push({ objects, next: 0, variant: null });
-    for (const v of this.variants) this.jobs.push({ objects, next: 0, variant: v });
     if (opts.hold) {
+      this.addGroup(objects, false);
       this.holdUntil = Math.max(this.holdUntil, performance.now() + opts.hold);
       this.stats.held++;
-    } else {
-      // until their shaders are ready, new objects are not drawn (nor cast shadows)
-      for (const o of objects) {
-        this.waiting.set(o, o.layers.mask);
-        o.layers.set(WAIT_LAYER);
-      }
-    }
+    } else this.queue(objects);
     return objects.length;
   }
 
@@ -153,13 +171,23 @@ export class ShaderWarmup {
     this.queue([o]);
   }
 
+  /** Until their shaders are ready, new objects are not drawn (nor cast shadows). */
   private queue(objects: THREE.Object3D[]): void {
-    this.jobs.push({ objects, next: 0, variant: null });
-    for (const v of this.variants) this.jobs.push({ objects, next: 0, variant: v });
     for (const o of objects) {
       this.waiting.set(o, o.layers.mask);
       o.layers.set(WAIT_LAYER);
     }
+    // (joining a group whose passes have not started yet: they see the longer list)
+    if (this.open) this.open.objects.push(...objects);
+    else this.open = this.addGroup(objects, true);
+  }
+
+  private addGroup(objects: THREE.Object3D[], wait: boolean): Group {
+    const g: Group = { objects, jobs: 1 + this.variants.length, maxProgram: -1, wait };
+    this.groups.push(g);
+    this.jobs.push({ group: g, next: 0, variant: null });
+    for (const v of this.variants) this.jobs.push({ group: g, next: 0, variant: v });
+    return g;
   }
 
   /**
@@ -168,15 +196,20 @@ export class ShaderWarmup {
    * @param target the render target the scene is drawn into (null: the canvas)
    */
   pump(scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null, budgetMs = 6): void {
+    this.open = null;
     if (!this.busy && !this.waiting.size) return;
     const r = this.renderer;
     const t0 = performance.now();
     // 1. create programs (CPU side: building the source, handing it to the driver), a chunk at a time
     while (this.jobs.length && performance.now() - t0 < budgetMs) {
       const job = this.jobs[0];
-      this.list = job.objects.slice(job.next, job.next + 24);
+      const g = job.group;
+      this.list = g.objects.slice(job.next, job.next + 24);
       job.next += this.list.length;
-      if (job.next >= job.objects.length) this.jobs.shift();
+      if (job.next >= g.objects.length) {
+        this.jobs.shift();
+        g.jobs--;
+      }
       const before = maxId(r);
       const undo = job.variant ? job.variant() : null;
       const prev = r.getRenderTarget();
@@ -191,6 +224,7 @@ export class ShaderWarmup {
       if (!job.variant) this.collectTextures(this.list);
       this.list = [];
       for (const p of programs(r)) if (p.id > before) this.pending.push(p);
+      g.maxProgram = Math.max(g.maxProgram, maxId(r));
     }
     // 2. finish the programs the driver is done with (first use: link check and uniform locations)
     let finished = 0;
@@ -226,8 +260,28 @@ export class ShaderWarmup {
       }
       uploaded++;
     }
-    // 4. everything ready: show what was waiting
+    // 4. show what is ready (everything, once nothing is left to do)
     if (!this.busy) this.release();
+    else if (this.groups.length) {
+      let oldest = Infinity;
+      for (const p of this.pending) if (p.id < oldest) oldest = p.id;
+      this.groups = this.groups.filter((g) => {
+        if (g.jobs > 0 || g.maxProgram >= oldest) return true;
+        if (!g.wait) return false;
+        if (!this.textures.size) {
+          this.show(g.objects);
+          return false;
+        }
+        // (one by one as their textures are uploaded: a group can hold hundreds of them, a slow device
+        // uploads a few per frame)
+        g.objects = g.objects.filter((o) => {
+          if (!this.uploaded(o)) return true;
+          this.show([o]);
+          return false;
+        });
+        return g.objects.length > 0;
+      });
+    }
   }
 
   private collectTextures(objects: THREE.Object3D[]): void {
@@ -242,9 +296,32 @@ export class ShaderWarmup {
     }
   }
 
+  /** None of the object's textures is still queued for upload. */
+  private uploaded(o: THREE.Object3D): boolean {
+    const mats = (o as THREE.Mesh).material;
+    for (const m of Array.isArray(mats) ? mats : [mats]) {
+      for (const key of TEXTURE_SLOTS) {
+        const t = (m as unknown as Record<string, THREE.Texture | null | undefined>)[key];
+        if (t && this.textures.has(t)) return false;
+      }
+    }
+    return true;
+  }
+
+  private show(objects: THREE.Object3D[]): void {
+    for (const o of objects) {
+      const mask = this.waiting.get(o);
+      if (mask === undefined) continue;
+      o.layers.mask = mask;
+      this.waiting.delete(o);
+    }
+  }
+
   private release(): void {
     for (const [o, mask] of this.waiting) o.layers.mask = mask;
     this.waiting.clear();
+    this.groups = [];
+    this.open = null;
   }
 
   /** Drop all work (e.g. the renderer is going away); waiting objects are shown again. */

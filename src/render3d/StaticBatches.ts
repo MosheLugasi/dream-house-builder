@@ -276,12 +276,15 @@ export class StaticBatches {
     this.dirty.delete(id);
   }
 
-  /** Something under an item changed its meshes (a model swapped in): batch that item again soon. */
-  refresh(obj: THREE.Object3D): void {
+  /** Something under an item changed its meshes (a model swapped in): batch that item again (`now`: at once, else at the next sync). */
+  refresh(obj: THREE.Object3D, now = false): void {
     for (let o: THREE.Object3D | null = obj; o; o = o.parent) {
       const id = this.roots.get(o);
       if (id !== undefined) {
-        this.dirty.add(id);
+        if (now) {
+          this.dirty.delete(id);
+          this.add(id, o);
+        } else this.dirty.add(id);
         return;
       }
     }

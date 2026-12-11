@@ -9,12 +9,16 @@ import {
   hexToRgb,
   makeTexture,
   rgbToHex,
+  imagesToTextures,
   surfaceSwatch,
   surfaceToTextures,
   trackTexture,
+  type SurfaceImages,
+  type SurfaceTextures,
 } from './textureGen';
 import { CATALOG, type FinishSpec } from './catalog';
-import { hasDom, loadTexture, onAssetTier } from '../assets/loader';
+import { applySoon, hasDom, loadTexture, onAssetTier, uploadTexture } from '../assets/loader';
+import type { FinishReply, FinishRequest } from './finishWorker';
 import { applyShaderPatches } from './shaderPatches';
 
 export { setMaxAnisotropy } from './textureGen';
@@ -202,6 +206,7 @@ export function onFinishTexturesUpdated(listener: (id: string) => void): () => v
 
 /** finish all pending full-resolution upgrades right now (blocking) */
 export function flushFinishUpgrades(): void {
+  for (const swap of [...installs]) swap();
   while (upgradeQueue.length) upgradeNext();
 }
 
@@ -209,12 +214,15 @@ function applyTextures(spec: FinishSpec, mat: THREE.MeshStandardMaterial, n: num
   // a photographic set has replaced the generated textures: never overwrite it
   if (mat.userData.photo) return;
   const surface: Surface = spec.gen(n, spec.tile[0], spec.tile[1]);
-  const tex = surfaceToTextures(surface, spec.normalStrength ?? 1, spec.rotation ?? 0);
+  swapTextures(mat, surfaceToTextures(surface, spec.normalStrength ?? 1, spec.rotation ?? 0), surface.uniformRough);
+}
+
+function swapTextures(mat: THREE.MeshStandardMaterial, tex: SurfaceTextures, uniformRough: number | undefined): void {
   const old = [mat.map, mat.normalMap, mat.roughnessMap];
   mat.map = tex.map;
   mat.normalMap = tex.normalMap;
   mat.roughnessMap = tex.roughnessMap;
-  mat.roughness = surface.uniformRough ?? 1;
+  mat.roughness = uniformRough ?? 1;
   for (const t of old) t?.dispose();
 }
 
@@ -223,6 +231,80 @@ function upgradeNext(): void {
   if (!job) return;
   applyTextures(job.spec, job.mat, job.spec.res);
   for (const l of listeners) l(job.spec.id);
+}
+
+// --- full resolution in a worker ----------------------------------------------------------------
+// Each generation is 100-500 ms of computation: in a browser that can run it (module workers with an
+// OffscreenCanvas) it runs in `finishWorker.ts`, one finish at a time, and only turning the images into
+// textures, uploading them and the swap happen here, within the 3D view's frame budget.
+
+type UpgradeJob = { spec: FinishSpec; mat: THREE.MeshStandardMaterial };
+let worker: Worker | null | undefined;
+let inFlight: UpgradeJob | null = null;
+/** generated images waiting for their swap (run at once by `flushFinishUpgrades`) */
+const installs = new Set<() => void>();
+
+function upgradeWorker(): Worker | null {
+  if (worker !== undefined) return worker;
+  worker = null;
+  if (!hasDom || typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return null;
+  try {
+    const w = new Worker(new URL('./finishWorker.ts', import.meta.url), { type: 'module' });
+    w.onmessage = (e: MessageEvent<FinishReply>) => received(e.data);
+    w.onerror = (e) => workerFailed(e.message);
+    worker = w;
+  } catch {
+    worker = null;
+  }
+  return worker;
+}
+
+/** The worker cannot do it: the rest is generated on the main thread (in idle time) as before. */
+function workerFailed(why: string): void {
+  console.warn('finish texture worker failed: generating on the main thread', why);
+  worker?.terminate();
+  worker = null;
+  inFlight = null;
+  upgradeScheduled = false;
+  scheduleUpgrade();
+}
+
+function received(r: FinishReply): void {
+  if ('error' in r) return workerFailed(r.error);
+  const job = inFlight;
+  inFlight = null;
+  upgradeScheduled = false;
+  // (still wanted: no photographic set arrived and no flush generated it meanwhile)
+  const i = job && job.spec.id === r.id ? upgradeQueue.indexOf(job) : -1;
+  if (job && i >= 0) {
+    upgradeQueue.splice(i, 1);
+    install(job, r.images);
+  }
+  scheduleUpgrade();
+}
+
+function install(job: UpgradeJob, images: SurfaceImages): void {
+  let tex: SurfaceTextures | null = null;
+  const make = () => {
+    if (tex || job.mat.userData.photo) return;
+    tex = imagesToTextures(images, job.spec.rotation ?? 0);
+    for (const t of [tex.map, tex.normalMap, tex.roughnessMap]) if (t) uploadTexture(t);
+  };
+  const swap = () => {
+    installs.delete(swap);
+    make();
+    if (!tex) return;
+    if (job.mat.userData.photo) {
+      for (const t of [tex.map, tex.normalMap, tex.roughnessMap]) t?.dispose();
+      return;
+    }
+    swapTextures(job.mat, tex, images.uniformRough);
+    for (const l of listeners) l(job.spec.id);
+  };
+  installs.add(swap);
+  // the textures are made and uploaded first, shown a step later (never uploaded in the middle of a frame)
+  applySoon(make);
+  applySoon(() => installs.has(swap) && swap());
 }
 
 let upgradesPaused = false;
@@ -239,6 +321,12 @@ export function pauseFinishUpgrades(paused: boolean): void {
 function scheduleUpgrade(): void {
   if (upgradeScheduled || upgradesPaused || !upgradeQueue.length) return;
   upgradeScheduled = true;
+  const w = upgradeWorker();
+  if (w) {
+    inFlight = upgradeQueue[0];
+    w.postMessage({ id: inFlight.spec.id, n: inFlight.spec.res } satisfies FinishRequest);
+    return;
+  }
   const run = () => {
     upgradeScheduled = false;
     if (upgradesPaused) return;

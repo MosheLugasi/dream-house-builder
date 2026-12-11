@@ -189,7 +189,7 @@ export class Engine {
   private frameMs = 16;
   /** the editor has been still (no input, camera, store or scene change) since then (ms) */
   private calmSince = 0;
-  private skipFrame = false;
+  private nextFrameAt = 0;
   private wake = (): void => {
     this.calmSince = performance.now();
   };
@@ -229,7 +229,7 @@ export class Engine {
     this.unsubTier = onAssetTierRefresh(() => this.refreshAssetTier());
     // a model swapped in: batch its item again at once and prepare the shaders of what is new
     onAssetApplied((o) => {
-      this.batches.refresh(o);
+      this.batches.refresh(o, true);
       this.warm.scan(o);
     });
 
@@ -476,21 +476,26 @@ export class Engine {
     const loop = () => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);
-      // the editor standing still (only the foliage sways): every other frame is enough
-      if (this.calm()) {
-        this.skipFrame = !this.skipFrame;
-        if (this.skipFrame) return;
-      }
+      // the editor standing still (only the foliage sways and the clouds drift) is drawn less often:
+      // about 30 frames a second, 15 after a while, 10 while another window has the focus – and never
+      // more than half the time (a quarter, a seventh) of a slow device's main thread
+      const now = performance.now();
+      const still = this.stillFor(now);
+      if (still > 2000 && now < this.nextFrameAt) return;
       this.frame();
+      if (still > 2000) {
+        const away = typeof document !== 'undefined' && !document.hasFocus();
+        const [gap, rest] = away ? [95, 6] : still > 15000 ? [62, 3] : [29, 1];
+        this.nextFrameAt = now + Math.max(gap, (performance.now() - now) * (1 + rest));
+      }
     };
     loop();
   }
 
-  /** Nothing in the editor has moved or changed for a while. */
-  private calm(): boolean {
-    const now = performance.now();
+  /** For how long (ms) nothing in the editor has moved or changed (0 in walk mode). */
+  private stillFor(now: number): number {
     if (this.mode === 'walk' || this.dirty || this.photoPending || this.warm.busy || this.drag || useStore.getState().view.autoTime) this.calmSince = now;
-    return now - this.calmSince > 2000;
+    return now - this.calmSince;
   }
 
   stop(): void {

@@ -109,6 +109,9 @@ export function makeRamp(stops: ReadonlyArray<readonly [number, string]>): Float
 // ---------------------------------------------------------------------------------------------
 
 export function createCanvas(w: number, h: number): HTMLCanvasElement {
+  // (in a worker – full resolution finishes are generated in one, see finishWorker.ts – an offscreen
+  // canvas draws the same)
+  if (typeof document === 'undefined' && typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h) as unknown as HTMLCanvasElement;
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
@@ -901,17 +904,33 @@ export interface SurfaceTextures {
   roughnessMap: THREE.CanvasTexture | null;
 }
 
+/** The three images of a generated surface (pure: also runs in a worker). */
+export interface SurfaceImages {
+  n: number;
+  w: number;
+  h: number;
+  rgba: Uint8ClampedArray<ArrayBuffer>;
+  normal: Uint8ClampedArray<ArrayBuffer>;
+  rough: { data: Uint8ClampedArray<ArrayBuffer>; n: number } | null;
+  uniformRough?: number;
+}
+
+export function surfaceImages(s: Surface, normalStrength = 1): SurfaceImages {
+  const normal = heightToNormal(s.height, s.n, (s.w * 1000) / s.n, (s.h * 1000) / s.n, normalStrength);
+  const rough = s.uniformRough === undefined ? roughnessImage(s.rough, s.n, s.n >= 1024) : null;
+  return { n: s.n, w: s.w, h: s.h, rgba: s.rgba, normal, rough, uniformRough: s.uniformRough };
+}
+
+export function imagesToTextures(im: SurfaceImages, rotation = 0): SurfaceTextures {
+  const map = makeTexture(canvasFromRGBA(im.rgba, im.n), true, im.w, im.h, rotation);
+  const normalMap = makeTexture(canvasFromRGBA(im.normal, im.n), false, im.w, im.h, rotation);
+  const roughnessMap = im.rough ? makeTexture(canvasFromRGBA(im.rough.data, im.rough.n), false, im.w, im.h, rotation) : null;
+  return { map, normalMap, roughnessMap };
+}
+
 /** convert a generated surface into the three PBR textures */
 export function surfaceToTextures(s: Surface, normalStrength = 1, rotation = 0): SurfaceTextures {
-  const map = makeTexture(canvasFromRGBA(s.rgba, s.n), true, s.w, s.h, rotation);
-  const nrm = heightToNormal(s.height, s.n, (s.w * 1000) / s.n, (s.h * 1000) / s.n, normalStrength);
-  const normalMap = makeTexture(canvasFromRGBA(nrm, s.n), false, s.w, s.h, rotation);
-  let roughnessMap: THREE.CanvasTexture | null = null;
-  if (s.uniformRough === undefined) {
-    const r = roughnessImage(s.rough, s.n, s.n >= 1024);
-    roughnessMap = makeTexture(canvasFromRGBA(r.data, r.n), false, s.w, s.h, rotation);
-  }
-  return { map, normalMap, roughnessMap };
+  return imagesToTextures(surfaceImages(s, normalStrength), rotation);
 }
 
 /**

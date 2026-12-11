@@ -24,4 +24,62 @@ describe('shader warm-up', () => {
     expect(live.getUniforms).toHaveBeenCalledTimes(1);
     expect(warm.busy).toBe(false);
   });
+
+  it('shows each group of new objects as soon as its own shaders are ready', () => {
+    // a renderer with parallel compilation: one program per material, ready when the test says so
+    const programs: { id: number; program: object; isReady: () => boolean; getUniforms: () => void }[] = [];
+    const ready = new Set<number>();
+    const made = new Map<THREE.Material, number>();
+    const r = {
+      extensions: { get: () => ({}) },
+      info: { programs },
+      compile: (proxy: THREE.Object3D) => {
+        proxy.traverse((o) => {
+          const m = (o as THREE.Mesh).material as THREE.Material;
+          if (made.has(m)) return;
+          const id = programs.length + 1;
+          made.set(m, id);
+          programs.push({ id, program: {}, isReady: () => ready.has(id), getUniforms: () => undefined });
+        });
+      },
+      getRenderTarget: () => null,
+      setRenderTarget: () => undefined,
+    } as unknown as THREE.WebGLRenderer;
+    const warm = new ShaderWarmup(r);
+    const scene = new THREE.Scene();
+    const cam = new THREE.PerspectiveCamera();
+    const a = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+    const b = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial());
+    scene.add(a);
+    warm.scanSlice(scene);
+    warm.pump(scene, cam, null, 50);
+    expect(a.layers.isEnabled(0)).toBe(false);
+    scene.add(b);
+    warm.scanSlice(scene);
+    warm.pump(scene, cam, null, 50);
+    // a's program is ready, b's is not: a is shown, b keeps waiting
+    ready.add(made.get(a.material)!);
+    warm.pump(scene, cam, null, 50);
+    expect(a.layers.isEnabled(0)).toBe(true);
+    expect(b.layers.isEnabled(0)).toBe(false);
+    expect(warm.busy).toBe(true);
+    ready.add(made.get(b.material)!);
+    warm.pump(scene, cam, null, 50);
+    expect(b.layers.isEnabled(0)).toBe(true);
+    expect(warm.busy).toBe(false);
+  });
+
+  it('gathers the objects found between two frames into one compile pass', () => {
+    const warm = new ShaderWarmup(fakeRenderer());
+    const scene = new THREE.Scene();
+    for (let i = 0; i < 30; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+      scene.add(m);
+      warm.hold(m);
+    }
+    expect((warm as unknown as { jobs: unknown[] }).jobs.length).toBe(1);
+    warm.pump(scene, new THREE.PerspectiveCamera(), null, 50);
+    expect(warm.busy).toBe(false);
+    expect(scene.children.every((o) => o.layers.isEnabled(0))).toBe(true);
+  });
 });

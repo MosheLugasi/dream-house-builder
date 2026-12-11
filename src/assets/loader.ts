@@ -262,6 +262,11 @@ export function setTextureUploader(fn: ((t: THREE.Texture) => void) | null): voi
   uploader = fn;
 }
 
+/** Upload a texture to the GPU now, if a 3D view is running (call it from an `applySoon` job). */
+export function uploadTexture(t: THREE.Texture): void {
+  uploader?.(t);
+}
+
 function scheduleIdleDrain(): void {
   if (idleDrain || !hasDom) return;
   idleDrain = true;
