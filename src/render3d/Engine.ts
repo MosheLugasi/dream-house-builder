@@ -223,6 +223,8 @@ export class Engine {
     this.governor = new FrameGovernor(startLevelFor(this.deviceTier, loadAutoLevel(this.gpu)));
     useQualityInfo.setState({ device: this.deviceTier });
     this.warm = new ShaderWarmup(renderer);
+    // (what appears near the camera – the walker, a summoned car – is prepared before the rest)
+    this.warm.focus = this.camera.position;
     // a finish got its full-resolution or photographic textures (in an idle slot / when the pictures
     // arrived): upload them now rather than in the middle of the next frame
     pauseFinishUpgrades(false);

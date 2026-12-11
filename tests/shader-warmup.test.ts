@@ -154,4 +154,49 @@ describe('shader warm-up', () => {
     for (let i = 0; i < 2000 && (warm as unknown as { idle: unknown[] }).idle.length; i++) warm.pump(scene, new THREE.PerspectiveCamera(), null, 5);
     expect((warm as unknown as { idle: unknown[] }).idle.length).toBe(0);
   });
+
+  it('prepares what appears near the camera first, and drops a hold pass once the hold is over', () => {
+    // a renderer that records which objects each compile pass saw
+    const seen: THREE.Object3D[][] = [];
+    const r = {
+      extensions: { get: () => null },
+      info: { programs: [] },
+      compile: (proxy: THREE.Object3D) => {
+        const list: THREE.Object3D[] = [];
+        proxy.traverse((o) => list.push(o));
+        seen.push(list);
+      },
+      getRenderTarget: () => null,
+      setRenderTarget: () => undefined,
+    } as unknown as THREE.WebGLRenderer;
+    const warm = new ShaderWarmup(r);
+    const cam = new THREE.PerspectiveCamera();
+    warm.focus = cam.position;
+    const scene = new THREE.Scene();
+    const mesh = (x: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+      m.position.set(x, 0, 0);
+      scene.add(m);
+      m.updateMatrixWorld();
+      return m;
+    };
+    // a big change: 100 objects prepared behind the last image
+    for (let i = 0; i < 100; i++) mesh(200 + i);
+    warm.scan(scene, { all: true, hold: 5000 });
+    // then a far and a near object appear
+    const far = mesh(500);
+    const near = mesh(3);
+    warm.scanSlice(scene);
+    // the near one is first in line, before the hold pass and the far one
+    const jobs = (warm as unknown as { jobs: { group: { objects: THREE.Object3D[] } }[] }).jobs;
+    expect(jobs[0].group.objects).toEqual([near]);
+    expect(jobs.at(-1)!.group.objects).toEqual([far]);
+    // the hold is over (the last image is no longer kept): the rest of its pass is dropped
+    (warm as unknown as { holdUntil: number }).holdUntil = performance.now() - 1;
+    warm.pump(scene, cam, null, 50);
+    expect(seen).toEqual([[near], [far]]);
+    expect(near.layers.isEnabled(0)).toBe(true);
+    expect(far.layers.isEnabled(0)).toBe(true);
+    expect(warm.busy).toBe(false);
+  });
 });

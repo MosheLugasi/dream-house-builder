@@ -36,6 +36,9 @@ interface IdleJob {
   variant: (() => () => void) | null;
 }
 
+/** objects that appear this close to the camera (m) are prepared first */
+const NEAR = 30;
+
 /** a layer no camera looks at: objects whose shaders are still compiling wait on it */
 const WAIT_LAYER = 31;
 const WAIT_MASK = (1 << WAIT_LAYER) >>> 0;
@@ -77,6 +80,10 @@ export class ShaderWarmup {
   private groups: Group[] = [];
   /** the group that objects found until the next `pump` join (one group per frame, not one per object) */
   private open: Group | null = null;
+  /** the same for objects that appear near the camera: they go first (the walker, a summoned car) */
+  private openNear: Group | null = null;
+  /** the camera's position (objects within `NEAR` m of it are prepared before the rest) */
+  focus: THREE.Vector3 | null = null;
   private holdUntil = 0;
   private readonly parallel: boolean;
   /** other light states the scene switches to by itself (e.g. the window lights joining it) */
@@ -185,16 +192,34 @@ export class ShaderWarmup {
       this.waiting.set(o, o.layers.mask);
       o.layers.set(WAIT_LAYER);
     }
+    let near: THREE.Object3D[] = [];
+    let far = objects;
+    const f = this.focus;
+    if (f) {
+      far = [];
+      for (const o of objects) {
+        const e = o.matrixWorld.elements;
+        ((e[12] - f.x) ** 2 + (e[13] - f.y) ** 2 + (e[14] - f.z) ** 2 < NEAR * NEAR ? near : far).push(o);
+      }
+    }
     // (joining a group whose passes have not started yet: they see the longer list)
-    if (this.open) this.open.objects.push(...objects);
-    else this.open = this.addGroup(objects, true);
+    if (near.length) {
+      if (this.openNear) this.openNear.objects.push(...near);
+      else this.openNear = this.addGroup(near, true, true);
+    }
+    if (!far.length) return;
+    if (this.open) this.open.objects.push(...far);
+    else this.open = this.addGroup(far, true);
   }
 
-  private addGroup(objects: THREE.Object3D[], wait: boolean): Group {
+  /** `first`: ahead of everything queued so far (the pass in progress resumes afterwards) */
+  private addGroup(objects: THREE.Object3D[], wait: boolean, first = false): Group {
     const g: Group = { objects, jobs: 1 + this.variants.length, wait };
     this.groups.push(g);
-    this.jobs.push({ group: g, next: 0, variant: null });
-    for (const v of this.variants) this.jobs.push({ group: g, next: 0, variant: v });
+    const jobs: Job[] = [{ group: g, next: 0, variant: null }];
+    for (const v of this.variants) jobs.push({ group: g, next: 0, variant: v });
+    if (first) this.jobs.unshift(...jobs);
+    else this.jobs.push(...jobs);
     return g;
   }
 
@@ -218,13 +243,21 @@ export class ShaderWarmup {
    */
   pump(scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null, budgetMs = 6): void {
     this.open = null;
+    this.openNear = null;
     if (!this.busy && !this.waiting.size && !this.idle.length && !this.idlePending.length) return;
+    const holding = this.holding;
     const r = this.renderer;
     const t0 = performance.now();
     // 1. create programs (CPU side: building the source, handing it to the driver), a chunk at a time
     while (this.jobs.length && performance.now() - t0 < budgetMs) {
       const job = this.jobs[0];
       const g = job.group;
+      if (!g.wait && !holding) {
+        // the last image is no longer kept: those objects have been drawn (and their shaders made) since
+        this.jobs.shift();
+        g.jobs--;
+        continue;
+      }
       this.list = g.objects.slice(job.next, job.next + 24);
       job.next += this.list.length;
       if (job.next >= g.objects.length) {
@@ -376,6 +409,7 @@ export class ShaderWarmup {
     this.waiting.clear();
     this.groups = [];
     this.open = null;
+    this.openNear = null;
   }
 
   /** Drop all work (e.g. the renderer is going away); waiting objects are shown again. */
