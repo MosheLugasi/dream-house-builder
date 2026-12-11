@@ -584,7 +584,7 @@ export class Engine {
     const now = performance.now();
     if (holding || big) this.governor.pause(now);
     else if (this.autoQuality && this.lastDrawAt > 0 && now - this.calmSince < 2000) {
-      // (not while the editor stands still: those frames are drawn at half rate on purpose)
+      // (not while the editor stands still: those frames are drawn less often on purpose)
       if (this.governor.frame(now - this.lastDrawAt, now, { cpuMs: this.lastCpuMs, busy: this.frameBusy })) this.applyStep();
     }
     this.lastDrawAt = holding ? 0 : now;
