@@ -36,7 +36,8 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
   borrowed (traffic) vehicles are play state (`WalkVehicle.transient`), never written to `Project`. Mini-games use
   `engine.summonVehicle(catalogId, { at?, heading?, mount? })` / `dismissVehicle()`; spawn / exit spots come from
   `render3d/vehicleSpots.ts` (never in walls, boxes, water). Q = siren / tune (`VehicleSpec.special`), H = horn.
-- Driving: motor vehicles run the pure `physics/vehicleSim.ts` (params derived from the catalog in `physics/vehicleParams.ts`) through `render3d/drive/MotorDriver.ts`; Space = handbrake (bikes and boards hop). Damage (`physics/damage.ts`, reads `userData.vehiclePart` tags), tyre marks and repairs (X) are play state in `render3d/drive/`; the easy / realistic assist is a device setting (`store/driveSettings.ts`, localStorage `dhb.drive`).
+- Driving: motor vehicles run the pure `physics/vehicleSim.ts` (class params in `physics/vehicleParams.ts`, the engine fitted to the real 0–100 / top speed table `PERF` by `tunedParams`) through `render3d/drive/MotorDriver.ts`; Space = handbrake (bikes and boards hop). Damage (`physics/damage.ts`, reads `userData.vehiclePart` tags), tyre marks and repairs (X) are play state in `render3d/drive/`; the easy / realistic assist is a device setting (`store/driveSettings.ts`, localStorage `dhb.drive`).
+  Speeds are real: read `topSpeedOf` / `simplePerf` / `paceOf`, never `vehicle.maxSpeed`; games tune with `perf` / `limit` (`VehicleTune`). Walk mode runs in `render3d/gameTicks.ts` ticks (≤ 50 ms, frame-rate independent).
 - Placed items can be resized and mirrored (`item.size`, `item.mirror`); always read sizes through `itemSize(def, item)` and
   item-local points through `src/catalog/placed.ts` (never `def.size` / `def.seats` / `def.light` directly for a placed item).
   `parametric` items rebuild at the size and publish `userData.anchors`; the rest are stretched (docs/catalog-authoring.md).

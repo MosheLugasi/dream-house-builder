@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Engine } from '../render3d/Engine';
 import { DAY_MOMENTS, momentOf } from '../render3d/dayMoments';
 import { audio } from '../audio';
+import { DriveGauges, useDriving } from './DriveGauges';
 import { WalkExtras } from './GameHud';
 import { MiniGamesButton } from './MiniGameHud';
 import { VehiclesButton } from './VehiclePicker';
@@ -136,6 +137,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
   const setMode = useStore((s) => s.setMode);
   const [helpOpen, setHelpOpen] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
+  const driving = useDriving(engine);
   useEffect(() => {
     if (!flash) return;
     setFlashOn(true);
@@ -179,7 +181,8 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
       </div>
       {score > 0 && <div className="score">⭐ {score}</div>}
 
-      {!instrument && (
+      {driving && <DriveGauges engine={engine} />}
+      {!instrument && !driving && (
         <div className="emote-bar">
           {EMOTES.map((e) => (
             <button key={e.code} title={`${e.label} (${e.key})`} onClick={() => engine?.emote(e.code)}>
