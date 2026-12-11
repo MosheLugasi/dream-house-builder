@@ -2019,6 +2019,10 @@ kbd {
   justify-content: center;
   gap: 4px;
 }
+/* small dials: a smaller read-out keeps clear of the end numbers (CSS beats the SVG attribute) */
+.fh-dials .gauge-readout {
+  font-size: 14px;
+}
 .fh-attitude {
   width: 80px;
   height: 80px;
