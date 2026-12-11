@@ -49,6 +49,8 @@ export interface FurnitureItem {
   size?: { w: number; d: number; h: number };
   /** mirrored left ↔ right (L-shaped kitchens, asymmetric pieces) */
   mirror?: boolean;
+  /** lifts: the highest level index it goes up to (absent = the top level of the building) */
+  liftTop?: number;
 }
 
 /**

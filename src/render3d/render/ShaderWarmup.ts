@@ -29,6 +29,13 @@ interface Job {
   variant: (() => () => void) | null;
 }
 
+/** One low-priority compile pass (`prepare`): objects that are not in the scene. */
+interface IdleJob {
+  objects: THREE.Object3D[];
+  next: number;
+  variant: (() => () => void) | null;
+}
+
 /** a layer no camera looks at: objects whose shaders are still compiling wait on it */
 const WAIT_LAYER = 31;
 const WAIT_MASK = (1 << WAIT_LAYER) >>> 0;
@@ -57,6 +64,9 @@ const renderable = (o: THREE.Object3D): boolean =>
 export class ShaderWarmup {
   private jobs: Job[] = [];
   private pending: Program[] = [];
+  /** low-priority work (`prepare`): only when nothing waits; never holds the frame or hidden objects */
+  private idle: IdleJob[] = [];
+  private idlePending: Program[] = [];
   /** textures of queued objects that still have to be uploaded */
   private textures = new Set<THREE.Texture>();
   /** objects waiting on the hidden layer → their own layer mask */
@@ -189,13 +199,26 @@ export class ShaderWarmup {
   }
 
   /**
+   * Compile the shaders of objects that are not in the scene yet (e.g. one mesh per vehicle material,
+   * before any vehicle is summoned). Low priority: done only while the scene's own work is finished and
+   * nothing waits, a little per frame; it never counts as `busy`, so objects that appear meanwhile (a
+   * summoned vehicle) are shown as soon as their own shaders are ready, not after this whole list.
+   */
+  prepare(objects: THREE.Object3D[]): void {
+    const list = objects.filter(renderable);
+    if (!list.length) return;
+    this.idle.push({ objects: list, next: 0, variant: null });
+    for (const v of this.variants) this.idle.push({ objects: list, next: 0, variant: v });
+  }
+
+  /**
    * Do some of the work (call once per frame, before rendering): create programs for queued objects
    * for about `budgetMs`, and hand out the ones the driver has finished.
    * @param target the render target the scene is drawn into (null: the canvas)
    */
   pump(scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null, budgetMs = 6): void {
     this.open = null;
-    if (!this.busy && !this.waiting.size) return;
+    if (!this.busy && !this.waiting.size && !this.idle.length && !this.idlePending.length) return;
     const r = this.renderer;
     const t0 = performance.now();
     // 1. create programs (CPU side: building the source, handing it to the driver), a chunk at a time
@@ -208,41 +231,25 @@ export class ShaderWarmup {
         this.jobs.shift();
         g.jobs--;
       }
-      const before = maxId(r);
-      const undo = job.variant ? job.variant() : null;
-      const prev = r.getRenderTarget();
-      r.setRenderTarget(target);
-      try {
-        r.compile(this.proxy, camera, scene);
-      } catch (err) {
-        console.warn('shader warm-up failed', err);
-      }
-      r.setRenderTarget(prev);
-      undo?.();
+      this.compileList(job.variant, scene, camera, target, this.pending);
       if (!job.variant) this.collectTextures(this.list);
       this.list = [];
-      for (const p of programs(r)) if (p.id > before) this.pending.push(p);
+    }
+    // 1b. low-priority work, only when the scene's own work is done (a smaller chunk and budget)
+    const idleBudget = Math.min(budgetMs, 2);
+    if (!this.busy && !this.waiting.size) {
+      while (this.idle.length && performance.now() - t0 < idleBudget) {
+        const job = this.idle[0];
+        this.list = job.objects.slice(job.next, job.next + 8);
+        job.next += this.list.length;
+        if (job.next >= job.objects.length) this.idle.shift();
+        this.compileList(job.variant, scene, camera, target, this.idlePending);
+        this.list = [];
+      }
     }
     // 2. finish the programs the driver is done with (first use: link check and uniform locations)
-    let finished = 0;
-    for (let i = 0; i < this.pending.length; i++) {
-      const p = this.pending[i];
-      if (!p.program) {
-        // released before it was ever used: asking WebGL about it would only log errors
-        this.pending.splice(i--, 1);
-        continue;
-      }
-      const ready = this.parallel ? safeReady(p) : finished === 0 || performance.now() - t0 < budgetMs;
-      if (!ready) continue;
-      try {
-        p.getUniforms();
-      } catch {
-        /* a disposed program */
-      }
-      finished++;
-      this.stats.compiled++;
-      this.pending.splice(i--, 1);
-    }
+    let finished = this.finish(this.pending, t0, budgetMs, 0);
+    if (!this.pending.length) finished = this.finish(this.idlePending, t0, idleBudget, finished);
     // 3. upload their textures (the first frame that draws a new texture uploads it – and builds its
     // mipmaps – in the middle of the frame: a whole neighborhood's worth at once when the 3D view opens)
     let uploaded = 0;
@@ -261,7 +268,9 @@ export class ShaderWarmup {
     if (!this.busy) this.release();
     else if (this.groups.length) {
       const compiling = new Set<number>();
+      // (a program `prepare` started is shared by a new object with the same material)
       for (const p of this.pending) compiling.add(p.id);
+      for (const p of this.idlePending) compiling.add(p.id);
       this.groups = this.groups.filter((g) => {
         if (g.jobs > 0) return true;
         if (!g.wait) return false;
@@ -276,6 +285,46 @@ export class ShaderWarmup {
         return g.objects.length > 0;
       });
     }
+  }
+
+  /** create the programs of `this.list` (in the job's light state); new programs go to `out` */
+  private compileList(variant: (() => () => void) | null, scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null, out: Program[]): void {
+    const r = this.renderer;
+    const before = maxId(r);
+    const undo = variant ? variant() : null;
+    const prev = r.getRenderTarget();
+    r.setRenderTarget(target);
+    try {
+      r.compile(this.proxy, camera, scene);
+    } catch (err) {
+      console.warn('shader warm-up failed', err);
+    }
+    r.setRenderTarget(prev);
+    undo?.();
+    for (const p of programs(r)) if (p.id > before) out.push(p);
+  }
+
+  /** finish the programs of `list` the driver is done with; returns the running count of finished ones */
+  private finish(list: Program[], t0: number, budgetMs: number, finished: number): number {
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (!p.program) {
+        // released before it was ever used: asking WebGL about it would only log errors
+        list.splice(i--, 1);
+        continue;
+      }
+      const ready = this.parallel ? safeReady(p) : finished === 0 || performance.now() - t0 < budgetMs;
+      if (!ready) continue;
+      try {
+        p.getUniforms();
+      } catch {
+        /* a disposed program */
+      }
+      finished++;
+      this.stats.compiled++;
+      list.splice(i--, 1);
+    }
+    return finished;
   }
 
   private collectTextures(objects: THREE.Object3D[]): void {
@@ -334,6 +383,8 @@ export class ShaderWarmup {
     this.jobs = [];
     this.pending = [];
     this.sweep = [];
+    this.idle = [];
+    this.idlePending = [];
     this.textures.clear();
     this.holdUntil = 0;
     this.release();

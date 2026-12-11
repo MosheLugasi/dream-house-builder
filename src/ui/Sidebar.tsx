@@ -145,9 +145,9 @@ function BuildTab() {
         ))}
       </div>
       <BalconyPicker />
-      <h4>מדרגות לקומה שמעל</h4>
+      <h4>מדרגות ומעליות</h4>
       <div className="grid">
-        {FURNITURE.filter((f) => f.stair).map((f) => (
+        {FURNITURE.filter((f) => f.stair || f.lift).map((f) => (
           <button
             key={f.id}
             className={`card ${tool.type === 'furniture' && tool.catalogId === f.id ? 'active' : ''}`}
@@ -158,7 +158,9 @@ function BuildTab() {
           </button>
         ))}
       </div>
-      <p className="note">הניחו מדרגות, ואז הוסיפו קומה בכפתור "+ קומה" שבפינת המסך. הפתח ברצפה נחתך לבד.</p>
+      <p className="note">
+        הניחו מדרגות או מעלית, ואז הוסיפו קומה בכפתור "+ קומה" שבפינת המסך. הפתח ברצפה נחתך לבד, והמעלית עולה עד הקומה העליונה.
+      </p>
       <h4>עובי קיר</h4>
       <div className="segmented">
         {[0.1, 0.15, 0.2, 0.25, 0.3].map((t) => (

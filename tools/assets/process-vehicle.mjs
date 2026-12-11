@@ -196,7 +196,9 @@ for (const p of pieces) {
     p.cls = 'drop';
     continue;
   }
-  for (const r of rules) if (test(r, p)) {
+  // motorcycles: rules with `steer` (and no class) only mark what turns with the handlebar
+  for (const r of rules) if (r.steer && !r.cls && test(r, p)) p.steer = true;
+  for (const r of rules) if (r.cls && test(r, p)) {
     p.cls = r.cls;
     if (r.part) p.part = r.part;
     break;
@@ -211,6 +213,8 @@ for (const p of pieces) {
 
 const WHEELISH = /tyre|tire|tread|rim\b|rim |wheel|lug|valve|hub|rotor|spoke|center.?cap|centre.?cap|bead|barrel|sidewall|carcass|nut/i;
 const NEVER_WHEEL = /caliper|fender|arch|wheelhouse|wheel ?well|liner|mud ?flap|splash|steering|bay/i;
+// nodes that hold wheel pieces although their name says otherwise (e.g. "Wheels, brake discs and calipers")
+const wheelNode = cfg.wheelNode ? new RegExp(cfg.wheelNode, 'i') : null;
 let wheels = cfg.wheels;
 if (!wheels) {
   // tyres: rubber pieces, clustered by side and by axle
@@ -229,9 +233,9 @@ if (!wheels) {
   wheels = groups.map((g) => ({ x: g.c[0], y: g.c[1], z: g.c[2], r: (g.max[1] - g.min[1]) / 2, hw: (g.max[0] - g.min[0]) / 2 }));
 }
 wheels.sort((a, b) => b.z - a.z || b.x - a.x);
-for (const w of wheels) w.name = `${w.z > 0 ? 'F' : 'R'}${w.x > 0 ? 'L' : 'R'}`;
+for (const w of wheels) w.name = `${w.z > 0 ? 'F' : 'R'}${w.x >= 0 ? 'L' : 'R'}`;
 const wheelOf = (p) => {
-  if (NEVER_WHEEL.test(p.node) || p.cls === 'drop' || p.part || p.cls === 'seat' || p.cls === 'interior' || p.cls === 'glass') return null;
+  if ((NEVER_WHEEL.test(p.node) && !wheelNode?.test(p.node)) || p.cls === 'drop' || p.part || p.cls === 'seat' || p.cls === 'interior' || p.cls === 'glass') return null;
   const named = WHEELISH.test(p.node) || WHEELISH.test(p.mat) || p.cls === 'rubber';
   const c = ctr(p);
   for (const w of wheels) {
@@ -390,18 +394,21 @@ async function build(level) {
   const root = doc.createNode('vehicle');
   const body = doc.createNode('body');
   root.addChild(body);
+  // motorcycles: the pieces that turn with the handlebar (rules with `steer`) go into their own node
+  const steer = pieces.some((p) => p.steer) ? doc.createNode('steer') : null;
+  if (steer) root.addChild(steer);
   const groups = new Map();
   for (const p of pieces) {
     if (p.wheel || !keep(p)) continue;
     const part = level === 'lo' ? (p.part === 'light-front' || p.part === 'light-rear' || p.part === 'glass' ? p.part : 'body') : p.part;
-    const k = `${p.cls}|${part}`;
+    const k = `${p.cls}|${part}|${p.steer ? 1 : 0}`;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(p);
   }
   for (const [k, list] of groups) {
-    const [cls, part] = k.split('|');
+    const [cls, part, st] = k.split('|');
     const mesh = doc.createMesh(k).addPrimitive(primitiveOf(doc, list).setMaterial(matOf(cls)));
-    body.addChild(doc.createNode(k).setMesh(mesh).setExtras({ vehiclePart: level === 'lo' && part === 'body' ? (cls.startsWith('Paint') ? 'body' : 'trim') : part }));
+    (st === '1' ? steer : body).addChild(doc.createNode(`${cls}|${part}`).setMesh(mesh).setExtras({ vehiclePart: level === 'lo' && part === 'body' ? (cls.startsWith('Paint') ? 'body' : 'trim') : part }));
   }
   for (const [nodeName, w] of [
     ['wheel', tplFront],
@@ -454,6 +461,6 @@ for (const p of pieces) {
 }
 console.log('  ' + [...report].sort().map(([k, v]) => `${k}=${v}`).join('  '));
 console.log('  plates', JSON.stringify(plates));
-if (process.env.LIST) for (const p of pieces) if (new RegExp(process.env.LIST, 'i').test(`${p.cls}|${p.part}|${p.node}|${p.mat}`)) console.log('   ', p.cls, p.part, p.wheel?.name ?? '', JSON.stringify(p.node), p.mat, ctr(p).map((v) => v.toFixed(2)).join(','), p.tris.length);
+if (process.env.LIST) for (const p of pieces) if (new RegExp(process.env.LIST, 'i').test(`${p.cls}|${p.part}|${p.node}|${p.mat}`)) console.log('   ', p.cls, p.part, p.wheel?.name ?? '', JSON.stringify(p.node), p.mat, ctr(p).map((v) => v.toFixed(2)).join(','), p.tris.length, process.env.BOX ? `${p.min.map((v) => v.toFixed(3))} | ${p.max.map((v) => v.toFixed(3))}` : '');
 await build('hi');
 await build('lo');

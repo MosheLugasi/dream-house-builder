@@ -3,10 +3,22 @@ import { carCompact, carFamily, minibus } from './_vehicleCars';
 import { bicycle, kickScooter, kidsBike } from './_vehicleCycles';
 import { MOTOS } from './_vehicleMotos';
 import { tractor } from './_vehicleTractor';
+import { RACE_CARS } from './_vehicleRace';
 import { TRUCKS } from './_vehicleTrucks';
 
 /**
  * Rideable vehicles. Every item is `noBake`: `build` returns a fresh group whose wheels (and
  * steering pivots) stay separate nodes, listed in `userData.wheels` (see `WheelPart`).
  */
-export const VEHICLES: FurnitureDef[] = [bicycle, kidsBike, kickScooter, carCompact, carFamily, minibus, tractor, ...MOTOS, ...TRUCKS];
+export const VEHICLES: FurnitureDef[] = [
+  bicycle,
+  kidsBike,
+  kickScooter,
+  carCompact,
+  carFamily,
+  minibus,
+  tractor,
+  ...MOTOS,
+  // (the race cars right after the sports car)
+  ...TRUCKS.flatMap((d) => (d.id === 'car-sports' ? [d, ...RACE_CARS] : [d])),
+];
