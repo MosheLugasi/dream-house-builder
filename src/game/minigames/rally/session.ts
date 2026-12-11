@@ -5,7 +5,8 @@ import { DIRS, roadNet } from '../race/circuit';
 import { backToSign, makeVehicle, mountPlayer, placeVehicle, setDriveSpeed, WorldHooks, type GameVehicle } from '../race/ride';
 import { RoundKit, mmss, signOf, vehicleChoices, vehicleLabel } from '../gkit';
 import type { MiniGameContext, MiniGameSession } from '../types';
-import { GhostRecorder, REACH, centre, ghostAt, keepGhost, normalisedRally, parTime, planRally, type GhostStore, type RallyPlan } from './route';
+import { GhostRecorder, REACH, centre, ghostAt, keepGhost, normalisedRally, parTime, planRally, townPace, type GhostStore, type RallyPlan } from './route';
+import { paceOf } from '../../../physics/vehicleSim';
 
 const GHOSTS_KEY = 'dhb.games.rally';
 const COLORS = ['#e8433a', '#f08a24', '#e8c531', '#3aa35b', '#2a8fb5', '#2f5fd0', '#8a46d8', '#c23bb0'];
@@ -167,8 +168,8 @@ export function startRally(ctx: MiniGameContext, vehicleIds: string[]): MiniGame
     finished = true;
     phase = 'done';
     const real = ctx.elapsed() - t0;
-    const vmax = getFurniture(vehicleId)?.vehicle?.maxSpeed ?? 8;
-    const par = parTime(plan.length, vmax, cps.length);
+    const vdef = getFurniture(vehicleId);
+    const par = parTime(plan.length, vdef?.vehicle ? townPace(paceOf(vdef)) : 6, cps.length);
     const best = keepGhost(ghosts, ghostId, real, rec.points);
     if (best) saveGhosts(ghosts);
     report('rally-finished');

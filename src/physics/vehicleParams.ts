@@ -284,7 +284,7 @@ export const PERF: Readonly<Record<string, VehiclePerf>> = {
   'kids-bike': { top: 18, to: [12, 3] },
   'delivery-bike': { top: 25, to: [20, 3.2] },
   'kick-scooter': { top: 15, to: [12, 2.6] },
-  'skateboard-ride': { top: 20, to: [15, 3] },
+  'skateboard-ride': { top: 23, to: [15, 1.4] }, // (pushing hard: the skate park's kickers need the speed)
 };
 
 /** the default performance of a class (a vehicle missing from `PERF`) */

@@ -529,7 +529,7 @@ export class VehicleSim {
       else if (roadRpm > p.redline * 0.97) torque *= (p.redline - roadRpm) / (p.redline * 0.03);
       // a damaged engine runs out of breath before the top speed
       const cap = Math.min(p.topSpeed * 1.005 * limp(power), this.env.cap);
-      if (dir > 0 && u > cap) torque *= Math.max(0, 1 - (u - cap) / 0.8);
+      if (dir > 0 && u > cap - 0.3) torque *= Math.max(0, (cap + 0.3 - u) / 0.6);
       // backing up: no faster than a brisk run
       const back = Math.min(5.5, p.topSpeed * 0.3);
       if (dir < 0 && -u > back) torque *= Math.max(0, 1 + (u + back) / 0.8);
