@@ -75,6 +75,7 @@ export function setAssetTier(t: AssetTier): void {
   queue.limit = DOWNLOAD_LIMIT[t];
   // (on a slow connection, downloads fetched ahead of need wait until something needs them)
   queue.parkFrom = t === 'lite' ? PRIORITY.ahead : Infinity;
+  queue.bytesTarget = bytesTarget(measuredMbps() ?? rememberedMbps(), t);
   if (t === tier) return;
   tier = t;
   for (const l of tierListeners) l(t);
@@ -98,6 +99,30 @@ export function tieredPath(path: string, t: AssetTier = tier): string {
 
 const queue = new DownloadQueue(DOWNLOAD_LIMIT[tier]);
 queue.parkFrom = tier === 'lite' ? PRIORITY.ahead : Infinity;
+
+/**
+ * Bytes to keep downloading at once: about two seconds of the line (see `DownloadQueue.bytesTarget`),
+ * so that it does not stand idle while a slow device's long frames hold up the next download.
+ */
+function bytesTarget(mbps: number | null, t: AssetTier): number {
+  const guess = t === 'lite' ? 2 : t === 'standard' ? 10 : 25;
+  return Math.max(200_000, (mbps ?? guess) * 125_000 * 2);
+}
+
+/** file sizes from the build's offline list (`src/pwa/precache.ts`); the dev server has none */
+let sizes: Record<string, [number, string]> | null = null;
+queue.sizeOf = (key) => sizes?.[tieredPath(key)]?.[0];
+queue.bytesTarget = bytesTarget(rememberedMbps(), tier);
+if (hasDom && !import.meta.env?.DEV && typeof fetch === 'function') {
+  fetch(new URL('offline-files.json', document.baseURI).href)
+    .then((r) => (r.ok ? (r.json() as Promise<{ assets?: Record<string, [number, string]> }>) : null))
+    .then((m) => {
+      if (!m?.assets) return;
+      sizes = m.assets;
+      queue.next();
+    })
+    .catch(() => undefined);
+}
 /** the page's own asset downloads over the network (cache hits excluded) */
 const samples: Download[] = [];
 let sampleCount = 0;

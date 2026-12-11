@@ -45,7 +45,7 @@ import { ItemLayer, makeItemHolder, type ItemEntry } from './ItemLayer';
 import { itemBatches, StaticBatches } from './StaticBatches';
 import { Particles, Stars } from './Life';
 import { Traffic } from './Traffic';
-import { loadPhysics, type ImpactEvent, type PhysicsWorld } from '../physics';
+import { loadPhysics, preloadPhysics, type ImpactEvent, type PhysicsWorld } from '../physics';
 import { playCrash } from '../physics/feedback';
 import { MiniGames } from './MiniGames';
 import { useMiniGame } from '../game/minigames/store';
@@ -1405,8 +1405,9 @@ export class Engine {
   private startPhysics(): void {
     const ticket = ++this.physicsLoad;
     const load = loadPhysics();
-    // (on a slow line the physics code comes before more models and textures)
-    holdDownloadsFor(load);
+    // (on a slow line the physics code comes before more models and textures; not its start-up, which
+    // does not use the line)
+    holdDownloadsFor(preloadPhysics());
     load
       .then((p) => {
         if (ticket !== this.physicsLoad || this.mode !== 'walk') {

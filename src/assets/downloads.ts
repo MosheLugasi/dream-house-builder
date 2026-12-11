@@ -10,7 +10,11 @@
  *    asset download starts;
  *  - a waiting download can be moved forward (`prioritize`, e.g. models seen near the player);
  *  - downloads fetched ahead of need (`PRIORITY.ahead`: the catalog's vehicle and plant models) come after
- *    everything else, and on a slow connection they wait (`parkFrom`) until someone actually needs them.
+ *    everything else, and on a slow connection they wait (`parkFrom`) until someone actually needs them;
+ *  - when file sizes are known (`sizeOf`), small files may run beyond `limit` while less than `bytesTarget`
+ *    is downloading: a download only gives its place to the next one between two frames, and on a slow
+ *    device (half-second frames while the city is built) a queue of small textures otherwise trickles in
+ *    at two per frame while the line stands idle.
  */
 
 /** lower starts first */
@@ -42,7 +46,7 @@ interface Waiting {
   key: string;
   prio: Priority;
   seq: number;
-  start: () => void;
+  start: (bytes: number) => void;
 }
 
 export class DownloadQueue {
@@ -56,6 +60,14 @@ export class DownloadQueue {
   started = 0;
   /** waiting downloads of this priority or lower do not start (until moved forward) */
   parkFrom: Priority = Infinity;
+  /** a file's size in bytes, when known */
+  sizeOf: ((key: string) => number | undefined) | null = null;
+  /** keep up to about this many bytes of known-size files downloading, beyond `limit` (0: off) */
+  bytesTarget = 0;
+  /** never more downloads at once than this */
+  maxActive = 16;
+  /** bytes of the running downloads whose size is known */
+  private inflight = 0;
 
   constructor(limit = 4) {
     this.limit = limit;
@@ -73,9 +85,10 @@ export class DownloadQueue {
   /** Queue a download; `run` starts it (returns when its body is complete). */
   add<T>(key: string, prio: Priority, run: () => Promise<T>): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      const start = () => {
+      const start = (bytes: number) => {
         this.active++;
         this.started++;
+        this.inflight += bytes;
         let p: Promise<T>;
         try {
           p = run();
@@ -84,6 +97,7 @@ export class DownloadQueue {
         }
         p.then(resolve, reject).finally(() => {
           this.active--;
+          this.inflight -= bytes;
           this.next();
         });
       };
@@ -120,16 +134,20 @@ export class DownloadQueue {
 
   /** Start what may start now. */
   next(): void {
-    while (this.holds === 0 && this.active < this.limit && this.waiting.length) {
+    while (this.holds === 0 && this.waiting.length && this.active < this.maxActive) {
       let best = 0;
       for (let i = 1; i < this.waiting.length; i++) {
         const a = this.waiting[i];
         const b = this.waiting[best];
         if (a.prio < b.prio || (a.prio === b.prio && a.seq < b.seq)) best = i;
       }
-      if (this.waiting[best].prio >= this.parkFrom) return;
-      const [w] = this.waiting.splice(best, 1);
-      w.start();
+      const w = this.waiting[best];
+      if (w.prio >= this.parkFrom) return;
+      const size = this.sizeOf?.(w.key);
+      // (in order: a big file is not overtaken by small ones behind it)
+      if (this.active >= this.limit && (size === undefined || this.inflight + size > this.bytesTarget)) return;
+      this.waiting.splice(best, 1);
+      w.start(size ?? 0);
     }
   }
 }

@@ -103,6 +103,43 @@ describe('asset download queue', () => {
     expect(started).toEqual(['grass', 'truck', 'bus']);
   });
 
+  it('keeps a few seconds of small known-size files downloading beyond the count limit', async () => {
+    const q = new DownloadQueue(2);
+    const size: Record<string, number> = { big: 900_000, a: 40_000, b: 60_000, c: 50_000, d: 30_000, e: 10_000 };
+    q.sizeOf = (k) => size[k];
+    q.bytesTarget = 1_000_000;
+    const order: string[] = [];
+    const gates = new Map<string, ReturnType<typeof gate>>();
+    const add = (key: string) => {
+      const g = gate();
+      gates.set(key, g);
+      return q.add(key, PRIORITY.textures, () => {
+        order.push(key);
+        return g.p;
+      });
+    };
+    for (const k of ['big', 'a', 'b', 'c', 'unknown', 'd', 'e']) add(k);
+    // big + a fill the count limit; b fits the byte target (1 000 000); c would not, and the queue keeps
+    // its order (nothing overtakes c)
+    expect(order).toEqual(['big', 'a', 'b']);
+    gates.get('big')!.open();
+    await tick();
+    // with the big file done, c starts, then the file of unknown size waits for a counted place
+    expect(order).toEqual(['big', 'a', 'b', 'c']);
+    gates.get('a')!.open();
+    gates.get('b')!.open();
+    await tick();
+    // it gets one, and the small files behind it join beyond the count limit
+    expect(order).toEqual(['big', 'a', 'b', 'c', 'unknown', 'd', 'e']);
+    expect(q.running).toBe(4);
+    // without a byte target only the count limit applies
+    const q2 = new DownloadQueue(1);
+    q2.sizeOf = () => 1;
+    const started: number[] = [];
+    for (let i = 0; i < 3; i++) void q2.add(`f${i}`, 1, () => (started.push(i), new Promise(() => undefined)));
+    expect(started).toEqual([0]);
+  });
+
   it('knows what each folder is worth', () => {
     expect(defaultPriority('people/skin.webp')).toBeLessThan(defaultPriority('vehicles/sedan.glb'));
     expect(defaultPriority('textures/grass/color.webp')).toBeLessThan(defaultPriority('plants/oak.glb'));
