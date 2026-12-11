@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { FURNITURE } from '../src/catalog';
 import type { DriveAssist } from '../src/store/driveSettings';
 import { MotorDriver } from '../src/render3d/drive/MotorDriver';
-import { MAX_FRAME, TICK, gameTicks } from '../src/render3d/gameTicks';
+import { BUDGET, MAX_FRAME, TICK, gameTicks } from '../src/render3d/gameTicks';
 
 const def = (id: string) => FURNITURE.find((d) => d.id === id)!;
 
@@ -39,6 +39,18 @@ describe('frame-rate independence (walk mode)', () => {
     expect(gameTicks(1 / 60).n).toBe(1);
     expect(gameTicks(1 / 15)).toEqual({ n: 2, h: 1 / 30 });
     expect(gameTicks(Number.NaN).h).toBe(0);
+  });
+
+  it('ticks stay within a share of the frame: a machine too slow for the logic slows down instead of spiralling', () => {
+    // cheap ticks (the usual case: drawing is what makes a frame long): still caught up with
+    expect(gameTicks(0.1, 4)).toEqual({ n: 2, h: 0.05 });
+    expect(gameTicks(0.14, 20)).toEqual(gameTicks(0.14));
+    // ticks that cost more than BUDGET of the frame: fewer full ticks (slow motion, like a single clamped step)
+    expect(BUDGET).toBeGreaterThan(0);
+    expect(gameTicks(0.1, 40)).toEqual({ n: 1, h: TICK });
+    expect(gameTicks(0.15, 30)).toEqual({ n: 2, h: TICK });
+    // a short frame always gets its one tick
+    expect(gameTicks(1 / 60, 500)).toEqual({ n: 1, h: 1 / 60 });
   });
 
   it.each(['car-family', 'car-sports', 'city-bus', 'moto-sport'])('%s covers the same distance per real second at 15 and 10 FPS as at 60', (id) => {
