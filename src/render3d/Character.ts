@@ -25,6 +25,7 @@ import { takeHuman } from './character/human/service';
 import { acquireHumanMaterials, releaseHumanMaterials } from './character/human/materials';
 import { type PropParts, buildProp, disposeProp } from './character/props';
 import { specOf } from './character/spec';
+import { modestLook } from './character/options';
 
 export { DEFAULT_LOOK } from './characterTypes';
 export type { Activity, BodyBuildStyle, CharacterLook, CharacterMotion, Gesture, HairStyle, LegacyLook, Pose, Prop, VehicleRig } from './characterTypes';
@@ -59,7 +60,8 @@ export function normalizeLook(input: Partial<CharacterLook> | Partial<LegacyLook
   // saved legacy data may have been merged over the new defaults: legacy keys win then
   const legacy = 'shirt' in any || 'pants' in any || 'longHair' in any;
   if (typeof any.body === 'string' && !legacy) {
-    const look = { ...DEFAULT_LOOK, ...(any as Partial<CharacterLook>) };
+    // (styles no longer offered, e.g. shorts, become their modest equivalent)
+    const look = modestLook({ ...DEFAULT_LOOK, ...(any as Partial<CharacterLook>) });
     if (!HAIR_STYLES.includes(look.hairStyle)) look.hairStyle = DEFAULT_LOOK.hairStyle;
     // the realistic body's figure and face (optional: dropped when unknown)
     if (look.build !== undefined && !BUILD_STYLES.includes(look.build)) delete look.build;
@@ -87,7 +89,7 @@ export function normalizeLook(input: Partial<CharacterLook> | Partial<LegacyLook
     accessory: any.glasses ? 'glasses' : 'none',
   };
   if (height !== undefined) look.height = height;
-  return look;
+  return modestLook(look);
 }
 
 

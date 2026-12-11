@@ -49,7 +49,7 @@ const KEEPER_LOOK: CharacterLook = {
   top: '#f2e43a',
   topStyle: 'longsleeve',
   bottom: '#1b1c20',
-  bottomStyle: 'shorts',
+  bottomStyle: 'pants',
   shoes: '#15161a',
   accessory: 'none',
 };
@@ -62,7 +62,7 @@ const WALL_LOOK = (i: number): CharacterLook => ({
   top: '#d23c3c',
   topStyle: 'tshirt',
   bottom: '#f4f4f0',
-  bottomStyle: 'shorts',
+  bottomStyle: 'pants',
   shoes: '#111111',
   accessory: 'none',
 });

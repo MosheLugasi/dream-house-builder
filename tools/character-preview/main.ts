@@ -171,9 +171,9 @@ if (mode === 'lineup') {
     kind === 'hair'
       ? (['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald'] as const).map((hairStyle) => ({ hairStyle }))
       : kind === 'top'
-        ? (['tshirt', 'longsleeve', 'hoodie', 'dress'] as const).map((topStyle) => ({ topStyle }))
+        ? (['tshirt', 'blouse', 'longsleeve', 'hoodie', 'dress'] as const).map((topStyle) => ({ topStyle }))
         : kind === 'bottom'
-          ? (['pants', 'shorts', 'skirt'] as const).map((bottomStyle) => ({ bottomStyle, topStyle: 'tshirt' as const }))
+          ? (['pants', 'skirt'] as const).map((bottomStyle) => ({ bottomStyle }))
           : (['none', 'glasses', 'cap', 'backpack', 'bow'] as const).map((accessory) => ({ accessory }));
   list.forEach((patch, i) => {
     const c = new Character(lookOf(body, patch));

@@ -41,17 +41,23 @@ export const HAIR_STYLE_OPTIONS: Option<HairStyle>[] = [
   { id: 'bald', label: 'קירח' },
 ];
 
+/**
+ * Every outfit is modest, for every body: tops close at the base of the neck (front and back) and cover the
+ * shoulders and the midriff; trousers are long and the skirt and the dress reach mid-calf. Girls and women wear
+ * sleeves to the elbow or longer (no 'tshirt' for them: `topStyleOptions`). Nothing shorter is offered
+ * (tests/modesty.test.ts).
+ */
 export const TOP_STYLE_OPTIONS: Option<TopStyle>[] = [
   { id: 'tshirt', label: 'חולצה קצרה' },
+  { id: 'blouse', label: 'חולצה בשרוול 3/4' },
   { id: 'longsleeve', label: 'חולצה ארוכה' },
   { id: 'hoodie', label: 'קפוצ׳ון' },
-  { id: 'dress', label: 'שמלה' },
+  { id: 'dress', label: 'שמלה ארוכה' },
 ];
 
 export const BOTTOM_STYLE_OPTIONS: Option<BottomStyle>[] = [
-  { id: 'pants', label: 'מכנסיים' },
-  { id: 'shorts', label: 'מכנסיים קצרים' },
-  { id: 'skirt', label: 'חצאית' },
+  { id: 'pants', label: 'מכנסיים ארוכים' },
+  { id: 'skirt', label: 'חצאית ארוכה' },
 ];
 
 export const ACCESSORY_OPTIONS: Option<Accessory>[] = [
@@ -76,6 +82,31 @@ export const BOTTOM_COLORS: string[] = ['#3f5f8a', '#2c3550', '#6f8fb5', '#3a3a3
 export const SHOE_COLORS: string[] = ['#f4f4f2', '#3a3a3c', '#e24a3b', '#3d7fc4', '#f2b33d', '#7cc47f', '#e884b0', '#8a6a4a'];
 
 export const ACCESSORY_COLORS: string[] = ['#d9483b', '#3d7fc4', '#f2b33d', '#7cc47f', '#e884b0', '#8a5fc0', '#3a3a3c', '#f4f4f2'];
+
+const isFemale = (body: BodyType) => body === 'girl' || body === 'woman';
+/** the tops offered to a body: girls and women only with sleeves to the elbow or longer */
+const TOPS_FEMALE: readonly TopStyle[] = ['blouse', 'longsleeve', 'hoodie', 'dress'];
+const TOPS_MALE: readonly TopStyle[] = ['tshirt', 'longsleeve', 'hoodie', 'dress', 'blouse'];
+const BOTTOM_STYLES: readonly BottomStyle[] = ['pants', 'skirt'];
+
+/** The top styles the creator offers to a body (girls and women: no short sleeves). */
+export function topStyleOptions(body: BodyType): Option<TopStyle>[] {
+  return isFemale(body) ? TOP_STYLE_OPTIONS.filter((o) => o.id !== 'tshirt') : TOP_STYLE_OPTIONS.filter((o) => o.id !== 'blouse');
+}
+
+/**
+ * The modest equivalent of any look (saved looks may name styles that are no longer offered): shorts become long
+ * trousers, a girl's or woman's short sleeves sleeves to below the elbow, unknown tops / bottoms the plain ones.
+ * Returns the same object when nothing changes.
+ */
+export function modestLook<T extends CharacterLook>(look: T): T {
+  const tops = isFemale(look.body) ? TOPS_FEMALE : TOPS_MALE;
+  const topOk = tops.includes(look.topStyle);
+  const bottomOk = BOTTOM_STYLES.includes(look.bottomStyle);
+  if (topOk && bottomOk) return look;
+  const top: TopStyle = topOk ? look.topStyle : isFemale(look.body) ? (look.topStyle === 'tshirt' ? 'blouse' : 'longsleeve') : 'tshirt';
+  return { ...look, topStyle: top, bottomStyle: bottomOk ? look.bottomStyle : 'pants' };
+}
 
 /** Small deterministic PRNG (mulberry32). */
 function prng(seed: number): () => number {
@@ -111,11 +142,10 @@ export function randomLook(seed?: number): CharacterLook {
     ? weighted<HairStyle>([['ponytail', 3], ['long', 3], ['bun', 2], ['braids', body === 'girl' ? 3 : 1], ['curly', 2], ['short', 1]])
     : weighted<HairStyle>([['short', 6], ['curly', 2], ['bald', body === 'man' ? 1.5 : 0.1], ['long', 0.5]]);
   const topStyle = fem
-    ? weighted<TopStyle>([['tshirt', 3], ['longsleeve', 2], ['hoodie', 2], ['dress', 3]])
+    ? weighted<TopStyle>([['blouse', 3], ['longsleeve', 2], ['hoodie', 2], ['dress', 3]])
     : weighted<TopStyle>([['tshirt', 4], ['longsleeve', 2], ['hoodie', 3]]);
-  const bottomStyle = fem
-    ? weighted<BottomStyle>([['pants', 3], ['shorts', 2], ['skirt', 2]])
-    : weighted<BottomStyle>([['pants', 4], ['shorts', 3]]);
+  // (one draw for both, as before: the other choices of a seed stay what they were)
+  const bottomStyle = fem ? weighted<BottomStyle>([['pants', 3], ['skirt', 4]]) : weighted<BottomStyle>([['pants', 1]]);
   // natural hair colours mostly; the fun ones are rare
   const hair = r() < 0.06 ? pick(HAIR_COLORS.slice(10)) : pick(HAIR_COLORS.slice(0, body === 'woman' || body === 'man' ? 10 : 8));
   const skin = pick(SKIN_TONES);

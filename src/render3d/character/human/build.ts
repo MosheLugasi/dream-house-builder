@@ -13,6 +13,7 @@ import type { BodyType, BottomStyle, CharacterLook, TopStyle } from '../../chara
 import { B, Builder, SLOTS, type W, clamp01, lerp, smooth } from '../builder';
 import { buildBackpack, buildHoodieExtras } from '../body';
 import { type HairInfo, buildHair } from '../hair';
+import { SLEEVE, skirtHemY } from '../modesty';
 import { HEAD_ZC, buildCap, buildGlasses, capLineY, type HeadCtx } from '../head';
 import { type Spec, specOf } from '../spec';
 import type { BuildName, HumanData, MeasuredSpec, PartName } from './data';
@@ -280,30 +281,25 @@ const topHemY = (style: TopStyle, c: Ctx) => (style === 'hoodie' ? c.s.hipY - 0.
 const topCutY = (style: TopStyle, c: Ctx) => (style === 'dress' ? topHemY(style, c) : c.s.hipY + 0.02 * c.k);
 
 /**
- * The neckline: bare inside an upright cylinder around the neck and above `low`. The cylinder is wider in front
- * (the same radius all across the front) and, in front, elliptic – wider than deep – so it closes in a round U
- * where the chest comes forwards, not a V. Positive outside (covered), in meters.
+ * The neckline: closed at the base of the neck, front and back, for every top (modest: no neckline). Bare only
+ * inside a cylinder hugging the neck, above `low`. Positive outside (covered), in meters.
  */
 function neckField(style: TopStyle, c: Ctx): (v: WVert) => number {
   const { s, k } = c;
-  const rn = s.r.neck;
-  const [rBack, rFront] =
-    style === 'hoodie' ? [rn + 0.01 * k, rn + 0.032 * k] : style === 'dress' ? [rn + 0.035 * k, rn + 0.085 * k] : [rn + 0.012 * k, rn + 0.045 * k];
-  const low = s.shoulderY - (style === 'dress' ? 0.09 : 0.035) * k;
+  const r = s.r.neck + (style === 'hoodie' ? 0.012 : 0.008) * k;
+  const low = s.shoulderY + 0.02 * k;
   return (v) => {
     const [x, y, z] = v.p;
-    const dz = z - c.neckZ;
-    const f = Math.max(0, dz / (Math.hypot(x, dz) || 1));
-    const d = Math.hypot(x * (1 - 0.3 * smooth(0, 0.6, f)), dz);
-    return Math.max(low - y, d - (rBack + (rFront - rBack) * smooth(0, 0.8, f)));
+    return Math.max(low - y, Math.hypot(x, z - c.neckZ) - r);
   };
 }
 
 function topField(style: TopStyle, c: Ctx): Field {
   const { s, k } = c;
   const hemY = topCutY(style, c);
-  const sleeveY =
-    style === 'tshirt' ? s.shoulderY - 0.52 * s.upperArm : style === 'dress' ? s.shoulderY - 0.3 * s.upperArm : c.wristY + 0.025 * k;
+  // (the blouse: sleeves to below the elbow; the dress: three-quarter sleeves)
+  const elbowY = c.rest[B.elbowL * 3 + 1];
+  const sleeveY = sleeveEndY(style, s, elbowY, c.wristY, k);
   const neck = neckField(style, c);
   return (v) => {
     // (continuous everywhere near the hem: a jump to -1 there would move the cut off its line)
@@ -313,6 +309,14 @@ function topField(style: TopStyle, c: Ctx): Field {
     if (share(v, ARM) > 0.5) return Math.min(y - sleeveY, n);
     return Math.min(y - hemY, n);
   };
+}
+
+/** Where a top's sleeve ends (rest pose, height). */
+export function sleeveEndY(style: TopStyle, s: Pick<MeasuredSpec, 'shoulderY' | 'upperArm'>, elbowY: number, wristY: number, k: number): number {
+  if (style === 'tshirt') return s.shoulderY - 0.52 * s.upperArm;
+  if (style === 'blouse') return lerp(elbowY, wristY, SLEEVE.blouse);
+  if (style === 'dress') return lerp(elbowY, wristY, SLEEVE.dress);
+  return wristY + 0.025 * k;
 }
 
 /** `overY`: the top's hem: the lower garment ends a little above it (no two layers fighting). */
@@ -328,6 +332,35 @@ function bottomField(style: BottomStyle | 'briefs', c: Ctx, overY: number | null
     if (share(v, LEG) > 0.5 || y < s.hipY - 0.03 * k) return under(v, Math.min(w, y - cuffY));
     return under(v, w);
   };
+}
+
+/**
+ * Skin weights of a long skirt: the hips at the waistband, then the thighs (blended across a wide band at the front
+ * and the back, so a stride stretches the panel between the legs smoothly instead of folding it), below the knee
+ * half the shins: it hangs down over the knees when seated and trails the legs only half way when walking.
+ */
+function skirtWeights(w: WVert, s: MeasuredSpec, waistY: number, k: number): void {
+  const y = w.p[1];
+  const legW = smooth(waistY - 0.02 * k, s.hipY - 0.12 * k, y);
+  const shinW = 0.5 * smooth(s.kneeY + 0.04 * k, s.kneeY - 0.12 * k, y);
+  const sl = smooth(-0.07 * k, 0.07 * k, w.p[0]);
+  const thigh = legW * (1 - shinW);
+  const shin = legW * shinW;
+  const list: [number, number][] = [
+    [B.hips, 1 - legW],
+    [B.thighL, thigh * sl],
+    [B.thighR, thigh * (1 - sl)],
+    [B.shinL, shin * sl],
+    [B.shinR, shin * (1 - sl)],
+  ];
+  const top = list.filter((e) => e[1] > 1e-4).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const sum = top.reduce((a, e) => a + e[1], 0) || 1;
+  w.si = [0, 0, 0, 0];
+  w.sw = [0, 0, 0, 0];
+  top.forEach(([bone, x], i) => {
+    w.si[i] = bone;
+    w.sw[i] = x / sum;
+  });
 }
 
 /** where the skin is cut for the shoes: level, above the instep (the leg is a simple oval there) */
@@ -1034,18 +1067,23 @@ export function buildHumanArrays(data: HumanData, look: CharacterLook): HumanArr
     if (p) parts.push(p);
     hides.push({ field: f, margin: 0.01 * k });
     const skirt = partVerts(data, v, 'skirt');
-    const hemY = dress ? ms.kneeY + (ms.child ? 0.04 : -0.01) * k : ms.kneeY + (ms.child ? 0.07 : 0.04) * k;
+    // modest: the skirt and the dress reach mid-calf
+    const hemY = skirtHemY(ms, dress);
     const topY = dress ? c.waistY + 0.02 * k : c.waistY;
     const sf: Field = (w) => Math.min(w.p[1] - hemY, topY - w.p[1], dress ? 1 : topHemY(top, c) + 0.03 * k - w.p[1]);
     const sp = garment(skirt, data.parts.skirt.lods, sf, dress ? 'top' : 'bottom', (m) => {
-      inflate(m, () => 0.004 * k);
-      // a little flare towards the hem
+      // ease over the hips, then an A-line flare towards the hem (room for the legs to stride inside)
+      inflate(m, (w) => (0.004 + 0.008 * smooth(c.waistY, ms.hipY - 0.05 * k, w.p[1])) * k);
       for (const w of m.v) {
         const t = smooth(topY - 0.05 * k, hemY, w.p[1]);
-        w.p = [w.p[0] * (1 + 0.08 * t), w.p[1], w.p[2] * (1 + 0.06 * t)];
+        w.p = [w.p[0] * (1 + 0.14 * t), w.p[1], w.p[2] * (1 + 0.1 * t) + 0.01 * k * t];
+        skirtWeights(w, ms, c.waistY, k);
       }
     }, 0.004 * k, ms);
     if (sp) parts.push(sp);
+    // the thighs inside are left out: whatever a pose opens up under the skirt shows the skirt's inside, never skin
+    const kneeTop = ms.kneeY + 0.05 * k;
+    hides.push({ field: (w) => (share(w, ARM) > 0.5 ? -1 : Math.min(w.p[1] - kneeTop, ms.hipY - w.p[1])), margin: 0 });
   }
   // ---- socks + shoes ---------------------------------------------------------------------------------------------------
   {

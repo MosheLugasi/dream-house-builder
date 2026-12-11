@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { DEFAULT_LOOK, type CharacterLook } from '../render3d/characterTypes';
+import { DEFAULT_LOOK, modestLook, type CharacterLook } from '../render3d/characterTypes';
 import type { Project } from '../model/types';
 import { cleanSaves, mergeMissions } from './missions/machine';
 import type { MissionSaves } from './missions/types';
@@ -118,7 +118,8 @@ function load(): Saved {
     if (!raw) return base;
     const data = JSON.parse(raw) as Partial<Saved>;
     return {
-      look: { ...DEFAULT_LOOK, ...(data.look ?? {}) },
+      // (a saved look may name a style no longer offered: its modest equivalent)
+      look: modestLook({ ...DEFAULT_LOOK, ...(data.look ?? {}) }),
       counters: data.counters ?? {},
       done: Array.isArray(data.done) ? data.done : [],
       stars: data.stars ?? {},
