@@ -362,6 +362,9 @@ kbd {
   line-height: 1.5;
   color: var(--muted);
 }
+.note.warn {
+  color: #b45309;
+}
 .tool-list {
   display: grid;
   gap: 8px;
@@ -876,6 +879,109 @@ kbd {
 }
 .action-panel .ai {
   font-size: 18px;
+}
+/* walk mode: the floor picker of a lift (ui/LiftPanel.tsx) */
+.lift-panel {
+  position: absolute;
+  top: 50%;
+  inset-inline-start: 14px;
+  transform: translateY(-50%);
+  width: 190px;
+  padding: 10px;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #e9ecef, #b9bfc6);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.3), inset 0 1px 0 #fff;
+  animation: pop-in 0.18s ease-out;
+}
+.lift-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #30353b;
+  margin-bottom: 6px;
+}
+.lift-display {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  padding: 4px 0;
+  border-radius: 8px;
+  background: #141518;
+  color: #ffb347;
+  font: 700 22px/1.1 ui-monospace, monospace;
+  text-shadow: 0 0 6px rgba(255, 179, 71, 0.7);
+}
+.lift-display .arrow {
+  font-size: 13px;
+  opacity: 0.18;
+}
+.lift-display .arrow.on {
+  opacity: 1;
+}
+.lift-floors {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lift-floors button,
+.lift-open {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid #9aa1a9;
+  border-radius: 10px;
+  background: linear-gradient(#fafbfc, #dde1e5);
+  color: var(--text);
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.lift-floors button:hover,
+.lift-open:hover {
+  filter: brightness(1.04);
+}
+.lift-floors kbd {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #8d949c;
+  background: radial-gradient(#f4f5f6, #c9ced3);
+  font: 700 14px system-ui, sans-serif;
+}
+.lift-floors button.lit kbd {
+  border-color: #ff9d2e;
+  color: #b45309;
+  box-shadow: 0 0 10px rgba(255, 157, 46, 0.9);
+}
+.lift-floors button.here {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.lift-floors span {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.lift-floors small {
+  font-weight: 400;
+  font-size: 11px;
+  color: #5a6068;
+}
+.lift-open {
+  justify-content: center;
+  margin-top: 7px;
+  font-size: 12.5px;
+}
+.lift-panel p {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: #444a51;
+  text-align: center;
 }
 @keyframes pop-in {
   from {

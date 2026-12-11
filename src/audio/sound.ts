@@ -35,7 +35,8 @@ export type Sfx =
   | 'page'
   | 'ding'
   | 'clack'
-  | 'squeak';
+  | 'squeak'
+  | 'chime';
 
 export type LoopKind = 'water' | 'fire' | 'fan' | 'motor' | 'tv' | 'bubbles';
 export type DrumKind = 'kick' | 'snare' | 'hat' | 'tom1' | 'tom2' | 'crash';
@@ -338,6 +339,11 @@ class SoundEngine {
         break;
       case 'squeak':
         this.tone(t, 900, 0.15, o, { type: 'square', gain: 0.05, to: 1300 });
+        break;
+      case 'chime':
+        // a lift arriving: a soft two-tone "ding-dong"
+        this.tone(t, 1175, 0.9, o, { gain: 0.14 });
+        this.tone(t + 0.3, 880, 1.3, o, { gain: 0.14 });
         break;
     }
   }

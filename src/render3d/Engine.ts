@@ -59,6 +59,7 @@ import { VehicleSummoner } from './VehicleSummoner';
 import { findSpawnSpot } from './vehicleSpots';
 import { useVehicles, type VehicleRequest } from '../store/vehicles';
 import { Interactions } from './Interactions';
+import { Lifts } from './Lifts';
 import { itemEvents } from './ItemLayer';
 import { PlotEdges } from './plotEdges';
 import { sound } from '../audio/sound';
@@ -107,6 +108,8 @@ export class Engine {
   private clockTimer = 0;
   private lampKey: unknown[] = [];
   readonly interactions: Interactions;
+  /** lifts in walk mode: cabins, landing doors, rides (render3d/Lifts.ts) */
+  readonly lifts = new Lifts();
   readonly games: MiniGames;
   private photoPending = false;
   private particles = new Particles();
@@ -291,6 +294,8 @@ export class Engine {
     this.scene.add(this.walk.character.root);
     this.walk.onShortcut = (code) => this.shortcut(code);
     this.interactions = new Interactions(this.scene);
+    this.lifts.pets = this.interactions;
+    this.interactions.extraChoices = (busy) => this.lifts.choices(busy);
     // driving: damage, tyre marks, repairs (play state, see render3d/drive/)
     this.drive = new DriveSystem(this.walk, this.interactions.particles);
     this.scene.add(this.drive.group);
@@ -337,9 +342,13 @@ export class Engine {
       add: (entry) => {
         const def = getFurniture(entry.item.catalogId);
         if (def) this.interactions.register(entry.item, def, entry.holder, (entry.holder.userData.body as THREE.Object3D) ?? entry.holder, null);
+        if (def?.lift) this.lifts.register(entry.item, def, entry.holder);
       },
       move: (entry) => this.interactions.updateItem(entry.item),
-      remove: (id) => this.interactions.unregister(id),
+      remove: (id) => {
+        this.interactions.unregister(id);
+        this.lifts.unregister(id);
+      },
     };
 
     const el = renderer.domElement;
@@ -506,6 +515,8 @@ export class Engine {
       const walk = this.walk;
       walk.night = this.atmosphere.night;
       walk.driveAssist = useDriveSettings.getState().assist;
+      // (the lifts first: a rider's frame reads where the cabin is now)
+      this.lifts.update(dt);
       walk.update(dt);
       this.games.update(dt);
       this.stars.update(dt, walk);
@@ -782,6 +793,8 @@ export class Engine {
   }
 
   private shortcut(code: string): boolean {
+    // standing in a lift: the numbers choose floors
+    if (this.lifts.key(code)) return true;
     if (EMOTES[code]) {
       this.emote(code);
       return true;
@@ -1208,6 +1221,7 @@ export class Engine {
   private buildWalkWorld(): WalkWorld {
     const { project } = useStore.getState();
     const world = emptyWorld();
+    this.lifts.beginWorld();
     const roads = this.roads;
     const rq = this.rq;
     world.groundAt = (x, y) => rq.groundAt(x, y);
@@ -1228,6 +1242,7 @@ export class Engine {
     world.surfaceAt = (x, y, feetY) => this.surfaceAt(x, y, feetY);
     world.occluders = [this.buildingsGroup];
 
+    let liftDecks: Array<{ level: number; poly: Vec2[] }> = [];
     const addItem = (
       f: FurnitureItem,
       origin: Pick<Building, 'x' | 'y' | 'rotation'>,
@@ -1250,6 +1265,12 @@ export class Engine {
       if (!ridden) world.seats.push(...seatsOf(def, p.x, p.y, rot, floorY, f.elevation, f.id, placedSeats(def, f, anchors)));
       // pets walk around and balls roll: they are not fixed obstacles
       if (def.actions?.some((a) => a.kind === 'pet' || a.kind === 'ball')) return;
+      if (def.lift) {
+        // the shaft, its landing doors, and the cabin floor on the upper floors it serves
+        const at = home ? home.levels.findIndex((l) => l.furniture.includes(f)) : -1;
+        liftDecks.push(...this.lifts.addToWorld(world, f, def, p, rot, floorY, at >= 0 ? home!.levels : null, Math.max(0, at)));
+        return;
+      }
       if (def.stair && rise !== null) {
         world.stairs.push({ x: p.x, y: p.y, rotation: rot, w: def.size.w, d: def.size.d, type: def.stair.type, y0: floorY, y1: floorY + rise });
         const bars = stairBarriers(def.stair.type, def.size.w, def.size.d);
@@ -1282,6 +1303,7 @@ export class Engine {
     for (const b of project.buildings) {
       const bv = this.buildings.get(b.id);
       const floors: WalkWorld['floors'][number] = { levels: [] };
+      liftDecks = [];
       b.levels.forEach((lvl, i) => {
         const y = levelElevation(b, i);
         const top = i === b.levels.length - 1;
@@ -1300,6 +1322,7 @@ export class Engine {
         const decks = deck.floors.map((poly) => poly.map((p) => toSite(b, p)));
         floors.levels.push({ y, rooms: getGraph(lvl.walls).rooms.map((r) => r.polygon.map((p) => toSite(b, p))), ...(decks.length ? { decks } : {}) });
       });
+      for (const d of liftDecks) if (floors.levels[d.level]) (floors.levels[d.level].decks ??= []).push(d.poly);
       world.floors.push(floors);
     }
     const origin = { x: 0, y: 0, rotation: 0 };
@@ -1495,12 +1518,14 @@ export class Engine {
       this.camera.fov = 62;
       this.camera.updateProjectionMatrix();
       this.interactions.enterWalk(this.walk, this.walk.world);
+      this.lifts.enterWalk(this.walk);
       this.startPhysics();
       this.interactions.particles.setViewport(this.height * this.renderer.getPixelRatio(), this.camera.fov);
     } else {
       this.games.stop();
       this.drive.reset();
       this.interactions.exitWalk();
+      this.lifts.exitWalk();
       this.walk.disable();
       // play state: the summoned vehicle goes, borrowed cars go back to the traffic
       this.summoner.clear(this.walk.world);
