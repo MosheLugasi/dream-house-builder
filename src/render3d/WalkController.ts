@@ -197,6 +197,8 @@ export interface Occupation {
   /** where to step when it ends */
   exit?: Vec2;
   label: string;
+  /** shown instead of "<label> · Esc to end" (a lift ride cannot be ended) */
+  hint?: string;
 }
 
 /**
@@ -1751,7 +1753,7 @@ export class WalkController {
 
     // hints
     let hint = '';
-    if (this.occupation) hint = `${this.occupation.label} · ${this.occupation.lockMovement ? 'Esc' : 'E / Esc'} לסיום`;
+    if (this.occupation) hint = this.occupation.hint ?? `${this.occupation.label} · ${this.occupation.lockMovement ? 'Esc' : 'E / Esc'} לסיום`;
     else if (this.pendingMount && !this.vehicle) hint = 'רגע… הנהג/ת יוצא/ת מהרכב';
     else if (this.onChoose && !this.vehicle) hint = '';
     // (short: it must fit one line between the action buttons and the emotes)

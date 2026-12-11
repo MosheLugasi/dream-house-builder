@@ -22,7 +22,7 @@ import {
 import { currentBuilding, currentLevel, useStore, type Selection } from '../store/store';
 import { balconyAt, balconyAtCursor, balconyProblem, balconyShape, levelBalconyShapes } from '../model/balcony';
 import { addBalcony, updateBalcony } from '../store/balconyActions';
-import { liftProblems, liftsArriving } from '../model/liftPlan';
+import { liftProblems, liftRect, liftsArriving, type PlanRect } from '../model/liftPlan';
 import {
   balconyDimensions,
   balconyHandlePatch,
@@ -1027,12 +1027,13 @@ export class PlanView {
   private drawLiftBadges(levels: Level[], index: number): void {
     const { ctx } = this;
     if (this.scale < 14) return;
-    const badges: Array<{ at: Vec2; text: string; warn: boolean }> = [];
-    for (const l of liftsArriving(levels, index)) badges.push({ at: { x: l.item.x, y: l.item.y }, text: 'מעלית', warn: false });
+    const badges: Array<{ rect: PlanRect; text: string; warn: boolean }> = [];
+    for (const l of liftsArriving(levels, index)) badges.push({ rect: liftRect(l.item, l.def), text: 'מעלית', warn: false });
     for (const f of levels[index]?.furniture ?? []) {
-      if (!getFurniture(f.catalogId)?.lift) continue;
+      const def = getFurniture(f.catalogId);
+      if (!def?.lift) continue;
       const warn = liftProblems({ levels }, index, f).length > 0;
-      badges.push({ at: { x: f.x, y: f.y }, text: warn ? '⚠ מעלית' : 'מעלית', warn });
+      badges.push({ rect: liftRect(f, def), text: warn ? '⚠ מעלית' : 'מעלית', warn });
     }
     if (!badges.length) return;
     ctx.save();
@@ -1040,7 +1041,13 @@ export class PlanView {
     ctx.textBaseline = 'middle';
     ctx.font = '600 11px system-ui, sans-serif';
     for (const b of badges) {
-      const s = this.toScreen(b.at);
+      // under the footprint, so the symbol stays readable
+      const r = b.rect;
+      const c = Math.cos(r.rotation);
+      const sn = Math.sin(r.rotation);
+      let bottom = -Infinity;
+      for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) bottom = Math.max(bottom, this.toScreen({ x: r.x + u * r.hw * c - v * r.hd * sn, y: r.y + u * r.hw * sn + v * r.hd * c }).y);
+      const s = { x: this.toScreen(r).x, y: bottom + 11 };
       const w = ctx.measureText(b.text).width + 12;
       ctx.fillStyle = b.warn ? 'rgba(226,112,58,0.95)' : 'rgba(255,255,255,0.88)';
       this.roundRect(s.x - w / 2, s.y - 9, w, 18, 9);

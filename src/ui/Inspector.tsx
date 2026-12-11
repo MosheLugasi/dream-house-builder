@@ -163,6 +163,7 @@ export function Inspector() {
       title = def.name;
       body = (
         <>
+          {def.lift && !isProp && <LiftFields item={item} levelIndex={levelIndex} levels={building.levels} onChange={(patch) => updateFurniture(item.id, patch)} />}
           <ItemEditor item={item} walls={isProp ? undefined : lvl.walls} onChange={(patch, transient) => updateFurniture(item.id, patch, transient)} />
           <div className="row">
             <button className="btn" onClick={() => updateFurniture(item.id, { rotation: item.rotation - Math.PI / 4 })}>
@@ -172,7 +173,6 @@ export function Inspector() {
               סיבוב 90°
             </button>
           </div>
-          {def.lift && !isProp && <LiftFields item={item} levelIndex={levelIndex} levels={building.levels} onChange={(patch) => updateFurniture(item.id, patch)} />}
           {def.mount !== 'ceiling' && !def.stair && !def.lift && !def.vehicle && (
             <NumberField
               label={def.mount === 'wall' ? 'גובה מהרצפה' : 'הגבהה מהרצפה'}
