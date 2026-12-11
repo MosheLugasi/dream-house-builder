@@ -12,7 +12,7 @@ import type { FurnitureDef, VehicleSpec } from '../types';
 import { D, INK, INK_SOFT, Kit, LINE_THIN, M, lighten, sym, tint, type Ctx2D } from '../kit';
 import { slot } from './_parts';
 import { VM, arcBandGeo, carSeat, cylX, lens, memo, plate, steeringWheel, type WheelSpec } from './_vehicleParts';
-import { carFamily } from './_vehicleCars';
+import { SEDAN, carFamily, sedanCar } from './_vehicleCars';
 import { modelCar, preloadCarModels, rearBench, seatFabric, vehicleLamps, type CarModel } from './_vehicleModels';
 import { assembleCar, greenhouse, hookLamps, hullOutline, lightBar, pane, rail, side, type CarWheel, type ZY } from './_vehicleShapes';
 
@@ -52,6 +52,8 @@ function labelMat(text: string, bg: string, fg: string, aspect: number, glow = f
     m.emissiveMap = map;
     m.emissiveIntensity = 0.55;
   }
+  // (merged per vehicle on their own, near only: see `CarModel.extras`)
+  m.userData.label = true;
   labelMats.set(key, m);
   return m;
 }
@@ -603,6 +605,18 @@ function sedanPlan(ctx: Ctx2D, c: Colors): void {
   carFamily.draw2d(ctx, c);
 }
 
+/** taxi: the sedan with the lit "מונית" roof sign */
+const TAXI_MODEL: CarModel = {
+  ...SEDAN,
+  extras: (k) => {
+    // the roof sign: a lit box reading "מונית" both ways
+    k.rbox(0.62, 0.04, 0.22, 0.02, VM.plastic(), 0, 1.44, -0.12);
+    k.rbox(0.56, 0.16, 0.18, 0.04, M.glow('#fff4c8', 0.9, '#fff6d8'), 0, 1.48, -0.12);
+    label(k, 'מונית', 0.46, 0.12, '#f4c81e', '#161616', 0, 1.56, -0.024, 0, true);
+    label(k, 'מונית', 0.46, 0.12, '#f4c81e', '#161616', 0, 1.56, -0.216, Math.PI, true);
+  },
+};
+
 export const carTaxi: FurnitureDef = {
   id: 'car-taxi',
   name: 'מונית',
@@ -613,22 +627,28 @@ export const carTaxi: FurnitureDef = {
   colors: [slot('body', 'צבע הרכב', '#f4c21b'), slot('seats', 'ריפוד', '#3b3d42')],
   noBake: true,
   vehicle: { ...carFamily.vehicle!, prompt: 'לנהוג במונית' },
-  build: (ctx) => {
-    const root = carFamily.build(ctx);
-    const k = new Kit();
-    // the roof sign: a lit box reading "מונית" both ways
-    k.rbox(0.62, 0.04, 0.22, 0.02, VM.plastic(), 0, 1.44, -0.12);
-    k.rbox(0.56, 0.16, 0.18, 0.04, M.glow('#fff4c8', 0.9, '#fff6d8'), 0, 1.48, -0.12);
-    label(k, 'מונית', 0.46, 0.12, '#f4c81e', '#161616', 0, 1.56, -0.024, 0, true);
-    label(k, 'מונית', 0.46, 0.12, '#f4c81e', '#161616', 0, 1.56, -0.216, Math.PI, true);
-    root.add(k.g);
-    return root;
-  },
+  build: ({ colors: c }) => sedanCar('car-taxi', c, TAXI_MODEL, carTaxi.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
       sedanPlan(ctx, c);
       D.rr(ctx, 0, -0.12, 0.6, 0.22, 0.04, '#fff4c8', INK, LINE_THIN);
     }),
+};
+
+/** police car: the sedan with a light bar, "משטרה" on the doors and a blue stripe */
+const POLICE_MODEL: CarModel = {
+  ...SEDAN,
+  beacon: ['#ff2a2a', '#2a5cff'],
+  extras: (k, _c, lamps) => {
+    for (const s of [-1, 1]) k.rbox(0.05, 0.03, 0.2, 0.01, VM.plastic(), s * 0.55, 1.42, -0.1);
+    lightBar(k, lamps, 1.45, -0.1, 1.2, 0.26);
+    // "משטרה" on both front doors
+    for (const s of [-1, 1]) {
+      label(k, 'משטרה', 0.72, 0.17, '#f4f6f8', '#1f4fa8', s * 0.955, 0.84, 0.15, (s * Math.PI) / 2);
+      // blue stripe along the doors
+      k.box(0.012, 0.09, 2.1, M.plastic('#1f4fa8'), s * 0.95, 0.62, 0.1);
+    }
+  },
 };
 
 export const carPolice: FurnitureDef = {
@@ -641,23 +661,7 @@ export const carPolice: FurnitureDef = {
   colors: [slot('body', 'צבע הרכב', '#f4f6f8'), slot('seats', 'ריפוד', '#3b3d42')],
   noBake: true,
   vehicle: { ...carFamily.vehicle!, special: 'police', maxSpeed: 16, acceleration: 3.4, prompt: 'לנהוג בניידת' },
-  build: (ctx) => {
-    const root = carFamily.build(ctx);
-    const lamps = vehicleLamps(['#ff2a2a', '#2a5cff']);
-    const k = new Kit();
-    for (const s of [-1, 1]) k.rbox(0.05, 0.03, 0.2, 0.01, VM.plastic(), s * 0.55, 1.42, -0.1);
-    lightBar(k, lamps, 1.45, -0.1, 1.2, 0.26);
-    // "משטרה" on both front doors
-    for (const s of [-1, 1]) {
-      label(k, 'משטרה', 0.72, 0.17, '#f4f6f8', '#1f4fa8', s * 0.955, 0.84, 0.15, (s * Math.PI) / 2);
-      // blue stripe along the doors
-      k.box(0.012, 0.09, 2.1, M.plastic('#1f4fa8'), s * 0.95, 0.62, 0.1);
-    }
-    root.add(k.g);
-    const rear = (root.userData.wheels as Array<{ spin: THREE.Object3D; radius: number }>)[2];
-    hookLamps(root, [k.g], lamps, rear.spin, rear.radius);
-    return root;
-  },
+  build: ({ colors: c }) => sedanCar('car-police', c, POLICE_MODEL, carPolice.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
       sedanPlan(ctx, c);

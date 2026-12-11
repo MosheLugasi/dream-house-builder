@@ -106,7 +106,8 @@ function flakes(): THREE.DataTexture | null {
   for (let y = 0; y < N; y++)
     for (let x = 0; x < N; x++) {
       const a = hash2(x, y) * Math.PI * 2;
-      const r = Math.sqrt(hash2(x + 17.3, y - 4.1)) * 0.55;
+      // (a flat corner: what the unpainted parts of the merged body material sample, see `FLAT_UV`)
+      const r = x < 8 && y < 8 ? 0 : Math.sqrt(hash2(x + 17.3, y - 4.1)) * 0.55;
       const nx = Math.cos(a) * r;
       const ny = Math.sin(a) * r;
       const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
@@ -129,6 +130,222 @@ function flakes(): THREE.DataTexture | null {
 
 /** metres of paint per repeat of the flake texture */
 const FLAKE_TILE = 0.3;
+/** flake-texture coordinate of its flat corner (no flakes) */
+export const FLAT_UV = 4 / 128;
+
+/* ------------------------------------------------------------------ merged body material */
+
+/**
+ * Slots of the merged vehicle body material (`VM.body`): one texel each in a small palette texture
+ * (colour; clear coat / roughness / metalness), picked by the geometry's `uv`. A whole car body – paint,
+ * chrome, rubber, plastics, cabin – is then one mesh with one material: one draw call.
+ */
+export const PALETTE = ['Paint', 'Paint2', 'Paint3', 'plastic', 'rubber', 'chrome', 'steel', 'brass', 'brushed', 'interior', 'seat', 'softtop', 'white', 'amber', 'marker', 'glass', 'Reverse', 'Headlight', 'Taillight', 'beaconA', 'beaconB', 'red', 'blue', 'yellow', 'lens'] as const;
+export type PaletteSlot = (typeof PALETTE)[number];
+const PALETTE_W = 64;
+/** texels after the named slots: free-form looks of one colour set (`VM.body(..., custom)`) */
+export const CUSTOM_SLOTS = PALETTE_W - PALETTE.length;
+/** `uv.x` of a palette slot, or of custom slot `i` (`uv.y` is 0.5) */
+export const paletteU = (slot: PaletteSlot | number): number => ((typeof slot === 'number' ? PALETTE.length + slot : PALETTE.indexOf(slot)) + 0.5) / PALETTE_W;
+
+/** colour, clear coat, roughness, metalness of a palette texel */
+export type SlotLook = [string, number, number, number];
+
+/** the look of a plain material as a palette texel (its colour map, if any, is dropped) */
+export function lookOfMaterial(mat: THREE.Material): SlotLook {
+  const m = mat as THREE.MeshPhysicalMaterial;
+  const r2 = (v: number | undefined) => Math.round((v ?? 0) * 100) / 100;
+  return [`#${m.color?.getHexString() ?? '808080'}`, r2(m.clearcoat), r2(m.roughness ?? 0.5), r2(m.metalness)];
+}
+
+/** the slot that stands in for a material (by its name) when parts with their own materials are merged */
+export function slotOfMaterial(mat: THREE.Material | string): PaletteSlot {
+  const name = typeof mat === 'string' ? mat : mat.name;
+  if ((PALETTE as readonly string[]).includes(name)) return name as PaletteSlot;
+  if (name === 'black') return 'plastic';
+  if (/^vehicle\|paint\|/.test(name)) return 'Paint';
+  if (/fabric|seatLeather|leather/.test(name)) return 'seat';
+  if (/cabin|liner/.test(name)) return 'interior';
+  if (/chrome|steel|alloy|metal/.test(name)) return 'chrome';
+  if (/rubber|tire|tyre/.test(name)) return 'rubber';
+  return 'plastic';
+}
+
+interface PaletteColors {
+  paint: string;
+  paint2: string;
+  paint3: string;
+  seats: string;
+}
+
+/** colour, clear coat, roughness, metalness of a slot */
+function slotLook(slot: PaletteSlot, c: PaletteColors): SlotLook {
+  const paint = (color: string): SlotLook => {
+    const solid = solidPaint(color);
+    return [color, 1, solid ? 0.34 : 0.4, solid ? 0.12 : 0.5];
+  };
+  switch (slot) {
+    case 'Paint':
+      return paint(c.paint);
+    case 'Paint2':
+      return paint(c.paint2);
+    case 'Paint3':
+      return paint(c.paint3);
+    case 'rubber':
+      return ['#19191b', 0, 0.84, 0];
+    case 'chrome':
+      return ['#e9ecef', 0, 0.08, 1];
+    case 'steel':
+      return ['#c3c8cd', 0.6, 0.24, 1];
+    case 'brass':
+      return ['#d4a64a', 0.4, 0.22, 1];
+    case 'brushed':
+      return ['#c2c6cb', 0, 0.34, 1];
+    case 'interior':
+      return ['#2a2c30', 0, 0.82, 0];
+    case 'seat':
+      return [c.seats, 0, 0.6, 0];
+    case 'softtop':
+      return ['#141516', 0, 0.92, 0];
+    case 'white':
+      return ['#e8e8e4', 0, 0.36, 0];
+    case 'amber':
+      return ['#f08a12', 1, 0.14, 0];
+    case 'marker':
+    case 'Taillight':
+      return ['#8e0d14', 1, 0.1, 0.1];
+    case 'glass':
+      return ['#10171a', 1, 0.04, 0];
+    case 'Reverse':
+    case 'lens':
+      return ['#e9ecef', 1, 0.08, 0.5];
+    case 'Headlight':
+      return ['#dfe4e8', 1, 0.06, 0.75];
+    case 'beaconA':
+    case 'red':
+      return ['#b3121a', 0.6, 0.3, 0];
+    case 'beaconB':
+    case 'blue':
+      return ['#1f4fa8', 0.6, 0.3, 0];
+    case 'yellow':
+      return ['#f2c21a', 0.6, 0.35, 0];
+    default:
+      return ['#16171a', 0, 0.58, 0];
+  }
+}
+
+/** light or saturated-yellow paints are solid colours (less metal, finer flakes) */
+function solidPaint(color: string): boolean {
+  const hsl = { h: 0, s: 0, l: 0 };
+  new THREE.Color(color).getHSL(hsl);
+  return hsl.l > 0.72 || (hsl.s > 0.6 && hsl.h > 0.1 && hsl.h < 0.2);
+}
+
+let flakeTex1: THREE.Texture | null | undefined;
+/** the flake normal map read through the second UV set (`uv1`; the first one picks the palette slot) */
+function flakes1(): THREE.Texture | null {
+  if (flakeTex1 !== undefined) return flakeTex1;
+  const f = flakes();
+  if (!f) return (flakeTex1 = null);
+  const t = f.clone();
+  t.channel = 1;
+  t.needsUpdate = true;
+  return (flakeTex1 = t);
+}
+
+const _pv = new THREE.Vector3();
+const _pn = new THREE.Vector3();
+const _pm = new THREE.Matrix3();
+
+/**
+ * `src` as a piece of a merged vehicle mesh: float positions / normals moved by `matrix`, `uv` picking the
+ * palette slot (`keepUV`: the source's own UVs instead, e.g. a number plate's texture), `uv1` the flake
+ * coordinates (a world-scale box projection on paint, the flat corner elsewhere). Always indexed.
+ */
+export function paletteGeometry(src: THREE.BufferGeometry, matrix: THREE.Matrix4 | null, slot: PaletteSlot | number, keepUV = false, flaked?: boolean): THREE.BufferGeometry {
+  const p = src.getAttribute('position');
+  const n = src.getAttribute('normal');
+  const srcUV = keepUV ? src.getAttribute('uv') : undefined;
+  const count = p.count;
+  const pos = new Float32Array(count * 3);
+  const nor = new Float32Array(count * 3);
+  const uv = new Float32Array(count * 2);
+  const uv1 = new Float32Array(count * 2);
+  if (matrix) _pm.getNormalMatrix(matrix);
+  const u = paletteU(slot);
+  const paint = flaked ?? (slot === 'Paint' || slot === 'Paint2' || slot === 'Paint3');
+  for (let i = 0; i < count; i++) {
+    _pv.fromBufferAttribute(p, i);
+    if (matrix) _pv.applyMatrix4(matrix);
+    if (n) {
+      _pn.fromBufferAttribute(n, i);
+      if (matrix) _pn.applyMatrix3(_pm);
+      _pn.normalize();
+    } else _pn.set(0, 1, 0);
+    pos[i * 3] = _pv.x;
+    pos[i * 3 + 1] = _pv.y;
+    pos[i * 3 + 2] = _pv.z;
+    nor[i * 3] = _pn.x;
+    nor[i * 3 + 1] = _pn.y;
+    nor[i * 3 + 2] = _pn.z;
+    if (srcUV) {
+      uv[i * 2] = srcUV.getX(i);
+      uv[i * 2 + 1] = srcUV.getY(i);
+    } else {
+      uv[i * 2] = u;
+      uv[i * 2 + 1] = 0.5;
+    }
+    if (paint) {
+      const ax = Math.abs(_pn.x);
+      const ay = Math.abs(_pn.y);
+      const az = Math.abs(_pn.z);
+      const [a, b] = ax >= ay && ax >= az ? [_pv.z, _pv.y] : ay >= az ? [_pv.x, _pv.z] : [_pv.x, _pv.y];
+      uv1[i * 2] = a / FLAKE_TILE;
+      uv1[i * 2 + 1] = b / FLAKE_TILE;
+    } else {
+      uv1[i * 2] = FLAT_UV;
+      uv1[i * 2 + 1] = FLAT_UV;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2));
+  const idx = src.index ? Uint32Array.from(src.index.array as ArrayLike<number>) : Uint32Array.from({ length: count }, (_, i) => i);
+  if (src.index && src.drawRange.count !== Infinity) {
+    // (only the drawn part of the index)
+    const end = Math.min(idx.length, src.drawRange.start + src.drawRange.count);
+    g.setIndex(new THREE.BufferAttribute(idx.slice(src.drawRange.start, end), 1));
+  } else g.setIndex(new THREE.BufferAttribute(idx, 1));
+  // a mirroring transform turns the triangles inside out
+  if (matrix && matrix.determinant() < 0) {
+    const a = g.index!.array as Uint32Array;
+    for (let i = 0; i < a.length; i += 3) [a[i + 1], a[i + 2]] = [a[i + 2], a[i + 1]];
+  }
+  return g;
+}
+
+/** Merge pieces made by `paletteGeometry` (null for none). */
+export function mergePalette(list: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
+  if (!list.length) return null;
+  const g = list.length === 1 ? list[0] : mergeGeometries(list);
+  if (!g) return null;
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return g;
+}
+
+function paletteTexture(data: Uint8Array, srgb: boolean, name: string): THREE.DataTexture {
+  const t = new THREE.DataTexture(data, PALETTE_W, 1, THREE.RGBAFormat);
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  t.name = name;
+  t.needsUpdate = true;
+  return t;
+}
 
 /**
  * World-scale box-projected UVs for painted geometry (the flake texture needs them): each vertex takes
@@ -238,6 +455,44 @@ function plateTexture(text: string): THREE.CanvasTexture | null {
 }
 
 export const VM = {
+  /**
+   * The merged body material of the photographic vehicles: clear-coat paint with flakes, chrome, rubber,
+   * plastics, lenses and the cabin in one material, picked per vertex from a palette (`PALETTE`,
+   * `paletteU`; flakes through `uv1`). One per colour set, shared by every vehicle painted alike.
+   */
+  body(paint: string, seats = '#3e4148', paint2 = paint, paint3 = paint, custom: readonly SlotLook[] = []): THREE.MeshPhysicalMaterial {
+    return cachedMat(`body|${paint}|${paint2}|${paint3}|${seats}|${custom.join(';')}`, () => {
+      const c = { paint, paint2, paint3, seats };
+      const col = new Uint8Array(PALETTE_W * 4);
+      const pbr = new Uint8Array(PALETTE_W * 4);
+      [...PALETTE.map((slot) => slotLook(slot, c)), ...custom.slice(0, CUSTOM_SLOTS)].forEach(([hex, coat, rough, metal], i) => {
+        const h = new THREE.Color(hex).getHex();
+        col.set([(h >> 16) & 255, (h >> 8) & 255, h & 255, 255], i * 4);
+        pbr.set([Math.round(coat * 255), Math.round(rough * 255), Math.round(metal * 255), 255], i * 4);
+      });
+      const look = paletteTexture(pbr, false, 'vehicle|palette-pbr');
+      const m = new THREE.MeshPhysicalMaterial({
+        color: '#ffffff',
+        map: paletteTexture(col, true, 'vehicle|palette'),
+        roughness: 1,
+        metalness: 1,
+        roughnessMap: look,
+        metalnessMap: look,
+        clearcoat: 1,
+        clearcoatMap: look,
+        clearcoatRoughness: 0.035,
+        envMapIntensity: 1.25,
+        specularIntensity: 0.9,
+      });
+      const f = flakes1();
+      if (f) {
+        m.normalMap = f;
+        const s = solidPaint(paint) ? 0.06 : 0.14;
+        m.normalScale.set(s, s);
+      }
+      return m;
+    });
+  },
   /**
    * Automotive paint: a metallic base coat with fine flakes (a noise normal on the base layer only) under a
    * deep, sharp clear coat that mirrors the sky. Light colours get less metal (solid white / yellow paints).
