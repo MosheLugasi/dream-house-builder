@@ -2,6 +2,20 @@
 .vp-modal .modal {
   width: min(980px, 94vw);
 }
+.vp-assist {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 2px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.vp-assist .segmented {
+  min-width: 240px;
+}
+.vp-assist .segmented button {
+  padding: 6px 12px;
+}
 .vp-section h3 {
   margin: 14px 0 6px;
   font-size: 16px;

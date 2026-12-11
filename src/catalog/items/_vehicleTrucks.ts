@@ -13,7 +13,7 @@ import { D, INK, INK_SOFT, Kit, LINE_THIN, M, lighten, sym, tint, type Ctx2D } f
 import { slot } from './_parts';
 import { VM, arcBandGeo, carSeat, cylX, lens, memo, plate, steeringWheel, type WheelSpec } from './_vehicleParts';
 import { carFamily } from './_vehicleCars';
-import { rearBench, seatFabric, vehicleLamps } from './_vehicleModels';
+import { modelCar, preloadCarModels, rearBench, seatFabric, vehicleLamps, type CarModel } from './_vehicleModels';
 import { assembleCar, greenhouse, hookLamps, hullOutline, lightBar, pane, rail, side, type CarWheel, type ZY } from './_vehicleShapes';
 
 type Colors = Record<string, string>;
@@ -86,6 +86,11 @@ function wheels4(x: number, zf: number, zr: number, spec: WheelSpec, rim: THREE.
 function driver(x: number, z: number, seatY: number, wheel: [number, number, number, number, number]): VehicleSpec['rider'] {
   const [, r, , dz, dy] = wheel;
   return { x, y: seatY, z, pose: 'sit', hands: { x: r * 0.92, y: seatY + dy, z: z + dz - 0.01 } };
+}
+
+/** Driver of a model vehicle: seat cushion [x, top, centre z] and the steering wheel (centre, radius). */
+function modelDriver(seat: [number, number, number], wheel: [number, number, number], r: number): VehicleSpec['rider'] {
+  return { x: seat[0], y: seat[1], z: seat[2] - 0.08, pose: 'sit', hands: { x: r * 0.92, y: wheel[1], z: wheel[2] - 0.01 } };
 }
 
 /** black wheel-arch flare (off-road look) */
@@ -161,12 +166,26 @@ function pickupStatic(c: Colors): THREE.Object3D {
   return k.g;
 }
 
+/** photographic crew-cab pickup with a tonneau cover (procedural pickup above while it loads) */
+const PICKUP_MODEL: CarModel = {
+  file: 'pickup',
+  wheelX: 0.885,
+  zf: 1.827,
+  zr: -1.761,
+  radius: 0.39,
+  plates: [
+    { dir: 'front', y: 0.85, z: 2.844, w: 0.32, h: 0.073 },
+    { dir: 'rear', y: 0.805, z: -2.714, w: 0.39, h: 0.085 },
+  ],
+  plateText: '58-311-24',
+};
+
 export const carPickup: FurnitureDef = {
   id: 'car-pickup',
   name: 'טנדר',
   category: 'vehicle',
   tags: ['טנדר', 'פיקאפ', 'משאית קטנה', 'מכונית'],
-  size: { w: 2.14, d: 5.52, h: 1.88 },
+  size: { w: 2.32, d: 5.7, h: 1.96 },
   resize: false,
   colors: [slot('body', 'צבע הרכב', '#b8312f'), slot('seats', 'ריפוד', '#5d5a55')],
   noBake: true,
@@ -175,28 +194,17 @@ export const carPickup: FurnitureDef = {
     engine: 'petrol',
     maxSpeed: 13,
     acceleration: 2.8,
-    wheelbase: PICKUP.zf - PICKUP.zr,
+    wheelbase: PICKUP_MODEL.zf - PICKUP_MODEL.zr,
     maxSteer: 0.5,
-    radius: 1.5,
-    rider: driver(PICKUP.hipX, PICKUP.hipZ, PICKUP.seat, PICKUP.wheel),
+    radius: 1.55,
+    rider: modelDriver([0.445, 0.89, 0.686], [0.436, 1.155, 1.026], 0.161),
     cameraDistance: 8.5,
     prompt: 'לנהוג בטנדר',
   },
-  build: ({ colors: c }) =>
-    assembleCar({
-      id: 'car-pickup',
-      colors: c,
-      statics: () => pickupStatic(c),
-      wheels: wheels4(PICKUP.x, PICKUP.zf, PICKUP.zr, PICKUP_WHEEL, VM.wheelAlloy()),
-      lamps: (k, l) => {
-        for (const s of [-1, 1]) {
-          lens(k, l.head, s * 0.72, 1.0, 2.64, 0.3, 0.16, 0.03, 'front');
-          lens(k, l.tail, s * 0.88, 1.08, -2.635, 0.12, 0.26, 0.02, 'rear');
-        }
-      },
-    }),
+  build: ({ colors: c }) => modelCar('car-pickup', c, PICKUP_MODEL, { key: 'car-pickup', statics: () => pickupStatic(c), wheel: PICKUP_WHEEL, rimMat: VM.wheelAlloy() }, carPickup.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
+      ctx.scale(1.04, 1.06);
       plan(ctx, c.body, 1.92, -2.66, 2.66, [[1.1, 0.45], [-0.38, -0.44]], [
         [0.8, PICKUP.zf, 0.39],
         [-0.8, PICKUP.zf, 0.39],
@@ -367,12 +375,26 @@ function sportsStatic(c: Colors): THREE.Object3D {
   return k.g;
 }
 
+/** photographic convertible roadster (procedural car above while it loads) */
+const ROADSTER: CarModel = {
+  file: 'roadster',
+  wheelX: 0.77,
+  zf: 1.208,
+  zr: -1.182,
+  radius: 0.328,
+  plates: [
+    { dir: 'front', y: 0.532, z: 2.048, w: 0.32, h: 0.073 },
+    { dir: 'rear', y: 0.447, z: -1.93, w: 0.39, h: 0.085 },
+  ],
+  plateText: '12-345-67',
+};
+
 export const carSports: FurnitureDef = {
   id: 'car-sports',
   name: 'מכונית ספורט פתוחה',
   category: 'vehicle',
-  tags: ['ספורט', 'קבריולט', 'מהירה', 'מכונית'],
-  size: { w: 1.98, d: 4.56, h: 1.17 },
+  tags: ['ספורט', 'קבריולט', 'מהירה', 'מכונית', 'רודסטר'],
+  size: { w: 2.1, d: 4.1, h: 1.23 },
   resize: false,
   colors: [slot('body', 'צבע הרכב', '#d8262b'), slot('seats', 'עור', '#e8ddc8')],
   noBake: true,
@@ -381,28 +403,17 @@ export const carSports: FurnitureDef = {
     engine: 'sport',
     maxSpeed: 19,
     acceleration: 5,
-    wheelbase: SPORTS.zf - SPORTS.zr,
+    wheelbase: ROADSTER.zf - ROADSTER.zr,
     maxSteer: 0.45,
-    radius: 1.25,
-    rider: driver(SPORTS.hipX, SPORTS.hipZ, SPORTS.seat, SPORTS.wheel),
+    radius: 1.15,
+    rider: modelDriver([0.42, 0.52, 0.06], [0.42, 0.87, 0.42], 0.17),
     cameraDistance: 7,
     prompt: 'לנהוג במכונית הספורט',
   },
-  build: ({ colors: c }) =>
-    assembleCar({
-      id: 'car-sports',
-      colors: c,
-      statics: () => sportsStatic(c),
-      wheels: wheels4(SPORTS.x, SPORTS.zf, SPORTS.zr, SPORTS_WHEEL, VM.wheelAlloy()),
-      lamps: (k, l) => {
-        for (const s of [-1, 1]) {
-          lens(k, l.head, s * 0.64, 0.58, 2.11, 0.32, 0.09, 0.03, 'front', s * 0.3);
-          lens(k, l.tail, s * 0.6, 0.73, -2.19, 0.36, 0.06, 0.015, 'rear');
-        }
-      },
-    }),
+  build: ({ colors: c }) => modelCar('car-sports', c, ROADSTER, { key: 'car-sports', statics: () => sportsStatic(c), wheel: SPORTS_WHEEL, rimMat: VM.wheelAlloy() }, carSports.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
+      ctx.scale(1.04, 0.92);
       plan(ctx, c.body, 1.86, -2.2, 2.2, [[0.96, 0.62]], [
         [0.8, SPORTS.zf, 0.33],
         [-0.8, SPORTS.zf, 0.33],
@@ -423,7 +434,11 @@ function golfStatic(c: Colors): THREE.Object3D {
   const paint = VM.paint(c.body);
   const white = M.plastic('#f3f3ef');
   const r = GOLF_WHEEL.r;
-  side(k, 'golf-cowl', [[1.2, 0.3], [1.22, 0.6], [1.06, 0.78], [0.55, 0.86], [0.42, 0.62], [0.46, 0.3]], 1.12, paint, 0.06);
+  // front cowl in two tiers (a wide lower body, a narrower rounded hood on top), black bumper and grille
+  side(k, 'golf-cowl', [[1.2, 0.3], [1.23, 0.5], [1.21, 0.68], [1.1, 0.72], [0.5, 0.72], [0.42, 0.5], [0.46, 0.3]], 1.12, paint, 0.05);
+  side(k, 'golf-hood', [[1.13, 0.66], [1.02, 0.8], [0.72, 0.88], [0.52, 0.88], [0.46, 0.66]], 0.92, paint, 0.06);
+  k.rbox(1.16, 0.1, 0.08, 0.035, VM.plastic(), 0, 0.27, 1.26);
+  k.rbox(0.34, 0.1, 0.03, 0.02, VM.plastic(), 0, 0.42, 1.27);
   for (const z of [GOLF.zf, GOLF.zr]) for (const s of [-1, 1]) k.geo(arcBandGeo(r + 0.03, r + 0.06, 0.1, Math.PI - 0.1, 0.22, 12), paint, s * GOLF.x, r, z);
   k.rbox(1.1, 0.07, 1.04, 0.02, M.rubber('#2e3034'), 0, 0.26, -0.02);
   side(k, 'golf-rear', [[-0.48, 0.28], [-0.48, 0.6], [-1.12, 0.62], [-1.18, 0.5], [-1.14, 0.28]], 1.14, white, 0.05, 0, false);
@@ -480,7 +495,7 @@ export const golfCart: FurnitureDef = {
       wheels: wheels4(GOLF.x, GOLF.zf, GOLF.zr, GOLF_WHEEL, M.paint('#d9dadb', 0.4)),
       lamps: (k, l) => {
         for (const s of [-1, 1]) {
-          lens(k, l.head, s * 0.32, 0.62, 1.205, 0.14, 0.09, 0.02, 'front');
+          lens(k, l.head, s * 0.33, 0.57, 1.272, 0.15, 0.08, 0.02, 'front');
           lens(k, l.tail, s * 0.4, 0.52, -1.17, 0.1, 0.06, 0.015, 'rear');
         }
       },
@@ -718,12 +733,34 @@ function ambulanceStatic(c: Colors): THREE.Object3D {
   return k.g;
 }
 
+/** photographic box-body ambulance: white, red band (`trim`), the red Magen David on the sides and back */
+const AMBULANCE_MODEL: CarModel = {
+  file: 'ambulance',
+  wheelX: 1.06,
+  zf: 2.4,
+  zr: -2.5,
+  radius: 0.39,
+  plates: [{ dir: 'rear', y: 0.66, z: -3.668, w: 0.46, h: 0.1 }],
+  plateText: '101-101',
+  paints: { Paint2: 'trim' },
+  beacon: ['#ff2a2a', '#2a5cff'],
+  extras: (k, c) => {
+    const red = M.plastic(c.trim);
+    const star = starGeo(0.36);
+    for (const s of [-1, 1]) {
+      const m = k.geo(star, red, s * 1.252, 2.25, -2.1);
+      m.rotation.y = Math.PI / 2;
+    }
+    k.geo(starGeo(0.3), red, 0, 1.5, -3.656);
+  },
+};
+
 export const ambulance: FurnitureDef = {
   id: 'ambulance',
   name: 'אמבולנס',
   category: 'vehicle',
   tags: ['אמבולנס', 'מד"א', 'חירום', 'סירנה', 'רפואה'],
-  size: { w: 2.46, d: 6.54, h: 2.94 },
+  size: { w: 2.78, d: 7.8, h: 2.98 },
   resize: false,
   colors: [slot('body', 'צבע', '#f6f6f2'), slot('trim', 'פס', '#d8242b'), slot('seats', 'ריפוד', '#3f5f8a')],
   noBake: true,
@@ -734,34 +771,17 @@ export const ambulance: FurnitureDef = {
     special: 'ambulance',
     maxSpeed: 14,
     acceleration: 2.8,
-    wheelbase: VANBOX.zf - VANBOX.zr,
+    wheelbase: AMBULANCE_MODEL.zf - AMBULANCE_MODEL.zr,
     maxSteer: 0.5,
-    radius: 1.7,
-    rider: driver(VANBOX.hipX, VANBOX.hipZ, VANBOX.seat, VANBOX.wheel),
-    cameraDistance: 10,
+    radius: 2.1,
+    rider: modelDriver([0.514, 1.285, 1.55], [0.515, 1.68, 1.795], 0.162),
+    cameraDistance: 11,
     prompt: 'לנהוג באמבולנס',
   },
-  build: ({ colors: c }) =>
-    assembleCar({
-      id: 'ambulance',
-      colors: c,
-      statics: () => ambulanceStatic(c),
-      wheels: vanWheels(M.paint('#e8e8e6', 0.5)),
-      beacon: ['#ff2a2a', '#ff2a2a'],
-      lamps: (k, l) => {
-        const V = VANBOX;
-        for (const s of [-1, 1]) {
-          lens(k, l.head, s * 0.75, 1.0, V.front - 0.005, 0.32, 0.16, 0.03, 'front');
-          lens(k, l.tail, s * 0.98, 0.8, V.rear - 0.06, 0.12, 0.3, 0.02, 'rear');
-          // corner beacons on the box
-          k.rbox(0.16, 0.1, 0.16, 0.04, s > 0 ? l.beaconA! : l.beaconB!, s * 0.98, V.boxTop + 0.02, V.cabRear - 0.12);
-          k.rbox(0.16, 0.1, 0.16, 0.04, s > 0 ? l.beaconB! : l.beaconA!, s * 0.98, V.boxTop + 0.02, V.rear + 0.12);
-        }
-        lightBar(k, l, V.roof - 0.02, 1.62, 1.3, 0.24);
-      },
-    }),
+  build: ({ colors: c }) => modelCar('ambulance', c, AMBULANCE_MODEL, { key: 'ambulance', statics: () => ambulanceStatic(c), wheel: VAN_WHEEL, rimMat: M.paint('#e8e8e6', 0.5) }, ambulance.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
+      ctx.scale(1.1, 1.19);
       vanPlan(ctx, c.body, '#fbfbf9');
       D.line(ctx, -0.5, -0.9, 0.5, -0.9, c.trim, 0.08);
       D.line(ctx, 0, -1.4, 0, -0.4, c.trim, 0.08);
@@ -802,12 +822,55 @@ function iceCreamStatic(c: Colors): THREE.Object3D {
   return k.g;
 }
 
+/** the ice-cream van's decorations on the photographic high-roof panel van (serving hatch on the kerb side) */
+function iceCreamDecor(k: Kit, c: Colors): void {
+  const X = 1.022;
+  const roof = 2.51;
+  const white = VM.paint(c.trim);
+  // serving window on the kerb side (-X): frame, glass, counter and a striped awning
+  k.box(0.02, 0.86, 1.7, M.plastic('#2b2d31'), -X, 1.18, -1.05);
+  k.box(0.02, 0.8, 1.64, VM.carGlass(), -X - 0.008, 1.21, -1.05);
+  k.rbox(0.28, 0.05, 1.8, 0.02, white, -X - 0.13, 1.14, -1.05);
+  for (let i = 0; i < 8; i++) {
+    const m = k.box(0.46, 0.02, 0.24, M.plastic(i % 2 ? '#ffffff' : '#ff7fb0'), -X - 0.2, 2.16, -1.89 + i * 0.24);
+    m.rotation.z = -0.35;
+  }
+  // dots along the sills
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 6; i++) {
+      const m = k.geo(new THREE.CircleGeometry(0.07, 16), M.plastic(['#ffd23f', '#7ad3f2', '#ffffff', '#b38cff', '#7ee08a', '#ff9b5c'][i]), s * (X + 0.004), 0.78 + (i % 2) * 0.14, -2.35 + i * 0.36);
+      m.rotation.y = (s * Math.PI) / 2;
+    }
+  }
+  // the giant ice cream on the roof: waffle cone + two scoops and a cherry
+  k.rbox(1.6, 0.1, 0.56, 0.04, white, 0, roof - 0.01, -1.0);
+  k.cyl(0.04, 0.66, M.wood('#d9a05b', 0.7), 0, roof + 0.08, -1.0, 0.25, 12);
+  k.sphere(0.26, M.plastic('#ff9cc4'), 0, roof + 0.9, -1.0, 1, 0.92, 1, 16);
+  k.sphere(0.21, M.plastic('#fff3d6'), 0, roof + 1.13, -1.0, 1, 0.92, 1, 16);
+  k.sphere(0.06, M.plastic('#e0303a'), 0, roof + 1.35, -1.0);
+  label(k, 'גלידה', 0.9, 0.24, '#ffffff', '#e8458b', 0, 2.2, -2.79, Math.PI);
+  label(k, 'גלידה', 1.3, 0.34, '#ffffff', '#e8458b', X + 0.006, 1.65, -1.2, Math.PI / 2);
+  label(k, 'גלידה', 1.1, 0.26, '#ffffff', '#e8458b', -X - 0.006, 0.86, -1.05, -Math.PI / 2);
+}
+
+/** photographic high-roof panel van, painted and dressed as an ice-cream van */
+const ICE_CREAM_MODEL: CarModel = {
+  file: 'panelvan',
+  wheelX: 0.907,
+  zf: 1.702,
+  zr: -1.698,
+  radius: 0.435,
+  plates: [{ dir: 'rear', y: 0.804, z: -2.763, w: 0.49, h: 0.112 }],
+  plateText: '35-777-12',
+  extras: (k, c) => iceCreamDecor(k, c),
+};
+
 export const iceCreamTruck: FurnitureDef = {
   id: 'ice-cream-truck',
   name: 'משאית גלידה',
   category: 'vehicle',
   tags: ['גלידה', 'משאית', 'מנגינה', 'קיץ'],
-  size: { w: 3.14, d: 6.54, h: 4.2 },
+  size: { w: 2.88, d: 5.72, h: 3.95 },
   resize: false,
   colors: [slot('body', 'צבע', '#ffb3d1'), slot('trim', 'לבן', '#fbfbf7'), slot('seats', 'ריפוד', '#5aa9d6')],
   noBake: true,
@@ -818,29 +881,17 @@ export const iceCreamTruck: FurnitureDef = {
     special: 'ice-cream',
     maxSpeed: 11,
     acceleration: 2.4,
-    wheelbase: VANBOX.zf - VANBOX.zr,
+    wheelbase: ICE_CREAM_MODEL.zf - ICE_CREAM_MODEL.zr,
     maxSteer: 0.5,
-    radius: 1.7,
-    rider: driver(VANBOX.hipX, VANBOX.hipZ, VANBOX.seat, VANBOX.wheel),
-    cameraDistance: 10,
+    radius: 1.6,
+    rider: modelDriver([0.469, 0.912, 1.182], [0.469, 1.409, 1.472], 0.172),
+    cameraDistance: 9.5,
     prompt: 'לנהוג במשאית הגלידה',
   },
-  build: ({ colors: c }) =>
-    assembleCar({
-      id: 'ice-cream-truck',
-      colors: c,
-      statics: () => iceCreamStatic(c),
-      wheels: vanWheels(M.paint('#e8e8e6', 0.5)),
-      lamps: (k, l) => {
-        const V = VANBOX;
-        for (const s of [-1, 1]) {
-          lens(k, l.head, s * 0.75, 1.0, V.front - 0.005, 0.32, 0.16, 0.03, 'front');
-          lens(k, l.tail, s * 0.98, 0.8, V.rear - 0.06, 0.12, 0.3, 0.02, 'rear');
-        }
-      },
-    }),
+  build: ({ colors: c }) => modelCar('ice-cream-truck', c, ICE_CREAM_MODEL, { key: 'ice-cream-truck', statics: () => iceCreamStatic(c), wheel: VAN_WHEEL, rimMat: M.paint('#e8e8e6', 0.5) }, iceCreamTruck.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
+      ctx.scale(1.0, 0.87);
       vanPlan(ctx, c.trim, tint(c.body, 0.2));
       D.circle(ctx, 0, -0.9, 0.27, '#ff9cc4', INK, LINE_THIN);
       D.circle(ctx, 0, -0.9, 0.15, '#fff3d6', INK, LINE_THIN);
@@ -918,12 +969,25 @@ function fireStatic(c: Colors): THREE.Object3D {
   return k.g;
 }
 
+/** photographic fire engine (pumper): red with a white band, warning lamps, chrome and brass fittings */
+const FIRE_MODEL: CarModel = {
+  file: 'firetruck',
+  wheelX: 1.07,
+  zf: 3.3,
+  zr: -1.65,
+  radius: 0.51,
+  plates: [{ dir: 'front', y: 0.62, z: 4.44, w: 0.46, h: 0.1 }],
+  plateText: '911-112',
+  paints: { Paint2: '#f2efe6', Paint3: '#f2c21a' },
+  beacon: ['#ff2a2a', '#2a5cff'],
+};
+
 export const fireTruck: FurnitureDef = {
   id: 'fire-truck',
   name: 'כבאית',
   category: 'vehicle',
   tags: ['כבאית', 'כבאים', 'סולם', 'חירום', 'סירנה', 'משאית'],
-  size: { w: 2.92, d: 8.52, h: 3.08 },
+  size: { w: 3.1, d: 9.3, h: 3.04 },
   resize: false,
   colors: [slot('body', 'צבע', '#d0201f'), slot('seats', 'ריפוד', '#2b2d31')],
   noBake: true,
@@ -933,31 +997,17 @@ export const fireTruck: FurnitureDef = {
     special: 'fire',
     maxSpeed: 12,
     acceleration: 2.1,
-    wheelbase: FIRE.zf - (FIRE.zr + FIRE.zr2) / 2,
+    wheelbase: FIRE_MODEL.zf - FIRE_MODEL.zr,
     maxSteer: 0.45,
-    radius: 2.5,
-    rider: driver(TRUCK_SEAT.hipX, FIRE.front - 0.72, TRUCK_SEAT.seat, TRUCK_SEAT.wheel),
-    cameraDistance: 13,
+    radius: 2.6,
+    rider: modelDriver([0.593, 1.425, 3.4], [0.593, 1.82, 3.645], 0.162),
+    cameraDistance: 13.5,
     prompt: 'לנהוג בכבאית',
   },
-  build: ({ colors: c }) =>
-    assembleCar({
-      id: 'fire-truck',
-      colors: c,
-      statics: () => fireStatic(c),
-      wheels: wheels4(FIRE.x, FIRE.zf, FIRE.zr, TRUCK_WHEEL, M.paint('#e8e8e6', 0.5), FIRE.zr2),
-      beacon: ['#ff2a2a', '#2a5cff'],
-      lamps: (k, l) => {
-        for (const s of [-1, 1]) {
-          lens(k, l.head, s * 0.88, 0.95, FIRE.front + 0.03, 0.26, 0.18, 0.03, 'front');
-          lens(k, l.tail, s * 1.05, 0.9, FIRE.end - 0.03, 0.14, 0.3, 0.02, 'rear');
-          k.rbox(0.18, 0.12, 0.18, 0.05, s > 0 ? l.beaconA! : l.beaconB!, s * 1.05, FIRE.top + 0.02, FIRE.end + 0.15);
-        }
-        lightBar(k, l, FIRE.roof - 0.02, 3.5, 1.7, 0.28);
-      },
-    }),
+  build: ({ colors: c }) => modelCar('fire-truck', c, FIRE_MODEL, { key: 'fire-truck', statics: () => fireStatic(c), wheel: TRUCK_WHEEL, rimMat: M.paint('#e8e8e6', 0.5) }, fireTruck.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
+      ctx.scale(1.06, 1.09);
       const F = FIRE;
       for (const z of [F.zf, F.zr, F.zr2]) for (const s of [-1, 1]) D.rr(ctx, s * F.x, z, 0.3, 1.0, 0.06, '#3b3d42', null);
       D.rr(ctx, 0, (F.front + F.rear) / 2, 2.4, F.front - F.rear, 0.18, tint(c.body, 0.15), INK, LINE_THIN);
@@ -1105,12 +1155,25 @@ function cityBusStatic(c: Colors): THREE.Object3D {
   return k.g;
 }
 
+/** photographic low-floor city bus (scaled to 10.7 m), dual rear wheels, route sign "5 בונים חלום" */
+const BUS_MODEL: CarModel = {
+  file: 'citybus',
+  wheelX: 0.982,
+  zf: 3.236,
+  zr: -3.1,
+  radius: 0.474,
+  wheelXRear: 0.859,
+  plates: [{ dir: 'rear', y: 0.49, z: -5.271, w: 0.43, h: 0.099 }],
+  plateText: '23-456-78',
+  extras: (k) => label(k, '5 בונים חלום', 0.86, 0.1, '#141518', '#ffb31a', 0, 2.49, 5.27, 0, true),
+};
+
 export const cityBus: FurnitureDef = {
   id: 'city-bus',
   name: 'אוטובוס עירוני',
   category: 'vehicle',
   tags: ['אוטובוס', 'תחבורה ציבורית', 'קו'],
-  size: { w: 3.06, d: 9.92, h: 3.24 },
+  size: { w: 2.72, d: 10.74, h: 3.02 },
   resize: false,
   colors: [slot('body', 'צבע', '#1f7fc4'), slot('trim', 'גג', '#f4f4f0'), slot('seats', 'ריפוד', '#c8372b')],
   noBake: true,
@@ -1120,28 +1183,17 @@ export const cityBus: FurnitureDef = {
     engine: 'diesel',
     maxSpeed: 11,
     acceleration: 1.8,
-    wheelbase: CITY.zf - CITY.zr,
+    wheelbase: BUS_MODEL.zf - BUS_MODEL.zr,
     maxSteer: 0.5,
-    radius: 2.9,
-    rider: driver(CITY.hipX, CITY.hipZ, CITY.seat, CITY.wheel),
+    radius: 3.0,
+    rider: modelDriver([0.506, 0.814, 4.318], [0.506, 1.058, 4.573], 0.151),
     cameraDistance: 15,
     prompt: 'לנהוג באוטובוס',
   },
-  build: ({ colors: c }) =>
-    assembleCar({
-      id: 'city-bus',
-      colors: c,
-      statics: () => cityBusStatic(c),
-      wheels: wheels4(CITY.x, CITY.zf, CITY.zr, BUS_WHEEL, M.paint('#d9dadb', 0.5)),
-      lamps: (k, l) => {
-        for (const s of [-1, 1]) {
-          lens(k, l.head, s * 0.95, 0.75, CITY.front + 0.03, 0.3, 0.16, 0.03, 'front');
-          lens(k, l.tail, s * 1.1, 1.0, CITY.rear - 0.03, 0.14, 0.4, 0.02, 'rear');
-        }
-      },
-    }),
+  build: ({ colors: c }) => modelCar('city-bus', c, BUS_MODEL, { key: 'city-bus', statics: () => cityBusStatic(c), wheel: BUS_WHEEL, rimMat: M.paint('#d9dadb', 0.5) }, cityBus.size),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
+      ctx.scale(0.89, 1.08);
       const B = CITY;
       for (const z of [B.zf, B.zr]) for (const s of [-1, 1]) D.rr(ctx, s * 1.02, z, 0.3, 1.0, 0.06, '#3b3d42', null);
       D.rr(ctx, 0, 0, B.w, B.front - B.rear, 0.2, tint(c.trim, 0.05), INK, LINE_THIN);
@@ -1152,3 +1204,5 @@ export const cityBus: FurnitureDef = {
 };
 
 export const TRUCKS: FurnitureDef[] = [carPickup, carJeep, carSports, carTaxi, carPolice, golfCart, goKart, ambulance, iceCreamTruck, fireTruck, garbageTruck, cityBus];
+
+preloadCarModels(['roadster', 'pickup', 'ambulance', 'panelvan', 'firetruck', 'citybus']);

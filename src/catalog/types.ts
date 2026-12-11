@@ -273,6 +273,31 @@ export interface VehicleSpec {
 export type VehicleEngine = 'petrol' | 'diesel' | 'electric' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad' | 'truck';
 
 /**
+ * What a mesh of a vehicle is, for damage (`mesh.userData.vehiclePart`, set on every mesh a vehicle's
+ * `build` returns – also on meshes that arrive later, such as a downloaded model replacing its stand-in).
+ */
+export type VehiclePart = 'body' | 'glass' | 'wheel' | 'light-front' | 'light-rear' | 'bumper-front' | 'bumper-rear' | 'hood' | 'door' | 'interior' | 'trim';
+
+/** Lamp state the driving code sets every frame (`VehicleLights.set`). */
+export interface VehicleLightState {
+  brake: boolean;
+  reverse: boolean;
+  headlights: boolean;
+  /** how much of the front / rear lamps are smashed, 0..1 (`true` = 1): they go dark and lose their shine */
+  broken?: { front: number | boolean; rear: number | boolean };
+}
+
+/**
+ * Lamps of a car-like vehicle (`object.userData.vehicleLights`, on the root `build` returns). Emissive
+ * materials only – no light sources. Without calls (parked cars, traffic without a driver model) the
+ * vehicle drives its own lamps: head / tail lamps after dusk while it moves, brake / reverse lamps from
+ * how its wheels turn.
+ */
+export interface VehicleLights {
+  set(s: VehicleLightState): void;
+}
+
+/**
  * Emergency / special lamps of a vehicle (`object.userData.beacons`): the game sets `on` while the
  * special equipment runs; the object animates its own lamps (in an onBeforeRender hook).
  */

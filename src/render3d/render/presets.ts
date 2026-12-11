@@ -47,6 +47,10 @@ export interface RenderPreset {
   /** photo: resolution multiplier and jittered samples per pixel */
   photoScale: number;
   photoSamples: number;
+  /** scales the distances at which items switch to their far level of detail (city buildings; default 1) */
+  lodScale?: number;
+  /** placed-item meshes smaller on screen than this (bounding radius / distance) are skipped (default 0.0018) */
+  minItemSize?: number;
 }
 
 export const PRESETS: Record<Quality, RenderPreset> = {
@@ -68,6 +72,8 @@ export const PRESETS: Record<Quality, RenderPreset> = {
     grass: 0,
     photoScale: 1,
     photoSamples: 1,
+    lodScale: 0.6,
+    minItemSize: 0.003,
   },
   high: {
     quality: 'high',
@@ -106,5 +112,6 @@ export const PRESETS: Record<Quality, RenderPreset> = {
     grass: 2,
     photoScale: 2,
     photoSamples: 6,
+    lodScale: 1.3,
   },
 };

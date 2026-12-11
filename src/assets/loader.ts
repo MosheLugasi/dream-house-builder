@@ -54,6 +54,8 @@ export function tieredPath(path: string, t: AssetTier = tier): string {
   if (t !== 'lite') return path;
   if (/^textures\/.+\/(color|normal|rough)\.webp$/.test(path)) return path.replace(/\.webp$/, '-lo.webp');
   if (/^vehicles\/[a-z0-9_]+\.glb$/.test(path) && !path.endsWith('-lo.glb')) return path.replace(/\.glb$/, '-lo.glb');
+  // sky panoramas, plant / furniture models and their textures: every file has a `-lo` copy
+  if (/^(sky|plants|furniture)\/[a-z0-9_/-]+\.(webp|glb)$/.test(path) && !/-lo\.(webp|glb)$/.test(path)) return path.replace(/\.(webp|glb)$/, '-lo.$1');
   return path;
 }
 

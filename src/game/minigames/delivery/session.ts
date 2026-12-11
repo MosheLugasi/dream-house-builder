@@ -46,7 +46,7 @@ export function startDelivery(ctx: MiniGameContext): MiniGameSession {
   const shopBuilding = project.buildings
     .filter((b) => b.id.startsWith('v-delivery-'))
     .sort((a, b) => Math.hypot(a.x - shop.x, a.y - shop.y) - Math.hypot(b.x - shop.x, b.y - shop.y))[0];
-  const customers = customersOf(project.buildings, project.site.roads, (b) => b === shopBuilding || Math.hypot(b.x - shop.x, b.y - shop.y) < 18);
+  const customers = customersOf(project.buildings, project.site.roads, (b) => b === shopBuilding || Math.hypot(b.x - shop.x, b.y - shop.y) < 18, project.site);
 
   // ---- props of the round -----------------------------------------------------------------------
   const ring = groundRing(PICKUP_R, '#ffb02e');

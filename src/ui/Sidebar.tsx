@@ -9,6 +9,7 @@ import { useStore, type Tool } from '../store/store';
 import { Icon } from './icons';
 import { requestThumbnail } from './thumbnails';
 import { BalconyPicker } from './BalconyPanel';
+import { StreetKinds } from './StreetPanel';
 
 type Tab = 'build' | 'openings' | 'furniture' | 'finishes' | 'site' | 'buildings' | 'props';
 
@@ -360,10 +361,13 @@ function FinishesTab() {
 
 function SiteTab() {
   const { tool, pick } = useTool();
+  const streetKind = tool.type === 'street' ? tool.kind : 'residential';
   const tools: { tool: Tool; label: string; icon: string; desc: string; site?: boolean }[] = [
     { tool: { type: 'select' }, label: 'בחירה והזזה', icon: 'select', desc: 'גררו מבנים ופריטים · לחיצה כפולה נכנסת למבנה' },
     { tool: { type: 'road' }, label: 'כביש', icon: 'road', desc: 'גררו כדי לסלול; מדרכות וצמתים נוצרים לבד', site: true },
-    { tool: { type: 'erase' }, label: 'מחיקה', icon: 'erase', desc: 'לחצו על כביש, שטח או פריט' },
+    { tool: { type: 'street', kind: streetKind }, label: 'רחוב מתעקל', icon: 'map', desc: 'לחצו נקודה אחר נקודה: שדרות, כבישים מהירים, סמטאות', site: true },
+    { tool: { type: 'roundabout' }, label: 'כיכר', icon: 'area', desc: 'לחצו על צומת או על רחוב', site: true },
+    { tool: { type: 'erase' }, label: 'מחיקה', icon: 'erase', desc: 'לחצו על כביש, רחוב, שטח או פריט' },
   ];
   const grounds = finishes.list.filter((f) => f.kinds.includes('ground'));
   return (
@@ -381,6 +385,7 @@ function SiteTab() {
           </button>
         ))}
       </div>
+      <StreetKinds />
       <h4>שטחים: גינה, רחבה, מגרש משחקים, בריכה</h4>
       <p className="note">בחרו כיסוי קרקע וגררו מלבן על המפה.</p>
       <div className="grid">

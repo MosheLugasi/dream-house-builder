@@ -39,7 +39,9 @@ import { STRUCTURE } from './items/structure';
 import { PLAYGROUND } from './items/playground';
 import { STREET } from './items/street';
 import { PUBLIC } from './items/public';
+import { CITY } from './items/city';
 import { VEHICLES } from './items/vehicles';
+import { tagVehicleParts } from './items/_vehicleModels';
 import { REAL_PETS } from './items/realpets';
 
 export * from './types';
@@ -151,6 +153,8 @@ function wrap(raw: FurnitureDef): FurnitureDef {
       if (raw.noBake) {
         const fresh = raw.build({ ...ctx, colors, size });
         fresh.userData.furnitureId = raw.id;
+        // every mesh of a vehicle says which part it is (damage, see `VehiclePart`)
+        if (raw.vehicle) tagVehicleParts(fresh);
         return fresh;
       }
       const key = `${raw.id}|${(raw.colors ?? []).map((s) => colors[s.key]).join(',')}${size ? `|${sizeKey(size)}` : ''}`;
@@ -219,6 +223,7 @@ const RAW: FurnitureDef[] = [
   ...PLAYGROUND,
   ...STREET,
   ...PUBLIC,
+  ...CITY,
   ...VEHICLES,
   ...GAME_SIGNS,
   ...GAME_ITEMS_A,
