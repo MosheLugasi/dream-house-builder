@@ -57,6 +57,57 @@ export function readTarget(file) {
   return t;
 }
 
+// ---- ara3d-data ".pack": gzip("MHP1", u32 header length, JSON header, typed arrays) ------------------------------------
+const PACK_TYPES = { Uint32Array, Float32Array, Uint8Array, Uint16Array, Int16Array, Int32Array };
+export function readPack(file) {
+  const d = gunzipSync(readFileSync(file));
+  if (d.toString('latin1', 0, 4) !== 'MHP1') throw new Error('not a pack: ' + file);
+  const n = d.readUInt32LE(4);
+  const h = JSON.parse(d.toString('utf8', 8, 8 + n));
+  const arrays = {};
+  for (const a of h.arrays) {
+    const C = PACK_TYPES[a.type];
+    const start = d.byteOffset + 8 + n + a.offset;
+    arrays[a.name] = new C(d.buffer.slice(start, start + a.length * C.BYTES_PER_ELEMENT));
+  }
+  return { meta: h.meta, ...arrays };
+}
+
+/**
+ * The MakeHuman targets of ara3d-data's `targets.pack` (CC0), by name ('nose/nose-scale-horiz-incr'): per target
+ * `[offset, count, scale]` into index / x,y,z arrays, both delta-coded within the target (the vertex indices as
+ * increments, the offsets as int16 increments split in low / high bytes, times the scale).
+ */
+export function packTargets(file) {
+  const p = readPack(file);
+  const cache = new Map();
+  return (name) => {
+    let t = cache.get(name);
+    if (t) return t;
+    const e = p.meta.targets[name];
+    if (!e) throw new Error('no target ' + name);
+    const [o, c, sc] = e;
+    const idx = new Int32Array(c);
+    const d = new Float64Array(c * 3);
+    let acc = 0;
+    const prev = [0, 0, 0];
+    for (let k = 0; k < c; k++) {
+      acc += p.idx[o + k];
+      idx[k] = acc;
+      for (let a = 0; a < 3; a++) {
+        const ax = 'xyz'[a];
+        let v = (p[ax + 'hi'][o + k] << 8) | p[ax + 'lo'][o + k];
+        if (v > 32767) v -= 65536;
+        prev[a] += v;
+        d[k * 3 + a] = prev[a] * sc;
+      }
+    }
+    t = { idx, d };
+    cache.set(name, t);
+    return t;
+  };
+}
+
 // ---- macro modifiers (gender, age, muscle, weight, height, proportions, ethnicity) ----------------------------
 
 /** Weights of the two neighbouring categories of a piecewise-linear macro variable. */
@@ -117,11 +168,11 @@ export function macroTargets(dir, m) {
   return out;
 }
 
-/** Base positions + weighted targets. */
+/** Base positions + weighted targets (a target file, or a decoded target `{ idx, d }`). */
 export function applyTargets(base, targets) {
   const out = Float64Array.from(base);
   for (const [file, w] of targets) {
-    const t = readTarget(file);
+    const t = typeof file === 'string' ? readTarget(file) : file;
     for (let k = 0; k < t.idx.length; k++) {
       const i = t.idx[k] * 3;
       out[i] += t.d[k * 3] * w;

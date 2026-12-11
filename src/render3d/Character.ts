@@ -25,7 +25,7 @@ import { takeHuman } from './character/human/service';
 import { acquireHumanMaterials, releaseHumanMaterials } from './character/human/materials';
 import { type PropParts, buildProp, disposeProp } from './character/props';
 import { specOf } from './character/spec';
-import { modestLook } from './character/options';
+import { FACE_COUNT, modestLook } from './character/options';
 
 export { DEFAULT_LOOK } from './characterTypes';
 export type { Activity, BodyBuildStyle, CharacterLook, CharacterMotion, Gesture, HairStyle, LegacyLook, Pose, Prop, VehicleRig } from './characterTypes';
@@ -33,7 +33,7 @@ export type { Activity, BodyBuildStyle, CharacterLook, CharacterMotion, Gesture,
 const HAIR_STYLES: HairStyle[] = ['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald', 'bob', 'buzz'];
 const BUILD_STYLES: BodyBuildStyle[] = ['regular', 'slim', 'heavy', 'athletic'];
 /** face shapes of the realistic bodies (`CharacterLook.face`) */
-const FACE_SHAPES = 4;
+const FACE_SHAPES = FACE_COUNT;
 
 /** Realistic bodies not built yet cost tens of milliseconds: at most one such build per this many ms. */
 let heavyGapMs = 150;

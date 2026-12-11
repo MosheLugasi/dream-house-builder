@@ -157,13 +157,15 @@ Generated offline by `tools/people/build-humans.mjs` and `tools/people/bake-text
 
 | File | Made from | Licence |
 |---|---|---|
-| `humans.bin` (gzip) | MPFB2 base mesh `3dobjs/base.obj` (hm08: body, eyelash and skirt / hair helper groups), `targets/macrodetails` (gender, age, muscle, weight, height, proportions, ethnic mixes for the face shapes), default rig weights `rigs/standard/weights.default.json`; MakeHuman high-poly eye proxy `eyes/high-poly` | CC0 1.0 |
+| `humans.bin` (gzip) | MPFB2 base mesh `3dobjs/base.obj` (hm08: body, eyelash and skirt / hair helper groups), `targets/macrodetails` (gender, age, muscle, weight, height, proportions, ethnic mixes for the face shapes), default rig weights `rigs/standard/weights.default.json`; MakeHuman high-poly eye proxy `eyes/high-poly`; MakeHuman face modifier targets (chin, cheek, eyebrows, eyes, forehead, head, mouth, neck, nose) from `assets/targets.pack` of the npm package [ara3d-data@1.3.0](https://www.npmjs.com/package/ara3d-data) (CC0 1.0, its LICENSE.txt) | CC0 1.0 |
 | `skin.webp`, `skin-lo.webp`, `skin-mask.webp`, `skin-mask-lo.webp` | MPFB2 masks `textures/mpfb_lips.jpg`, `mpfb_eyelids.jpg`, `mpfb_ears.jpg`, `mpfb_fingernails.jpg`, `mpfb_toenails.jpg` + procedural detail, eyebrows, beard area | CC0 1.0 |
 | `eye.webp`, `eye-lo.webp` | MakeHuman `eyes/materials/brown_eye.png` (iris desaturated for tinting, iris mask in alpha) | CC0 1.0 |
 | `lashes.webp`, `lashes-lo.webp`, `knit.webp`, `denim.webp`, `fleece.webp`, `pores.webp` (+ `-lo`) | procedural (eyelash strands in the hm08 eyelash UVs, tiling fabric / pore normal maps) | CC0 1.0 |
 | `hair.bin` (gzip), `hair-<style>.webp` + `-lo` (short-m, short-f, buzz, bob, long, ponytail, braid, afro, bun) | hair proxies and textures of the npm package [ara3d-data@1.3.0](https://www.npmjs.com/package/ara3d-data) (`assets/proxies`, `assets/textures`; "derived from MakeHuman … released under CC0 1.0", its LICENSE.txt): MakeHuman system hair short02, short03, short04, bob02, long01, ponytail01, braid01, afro01 and the community hair01 pack's bun by RehmanPolanski (pack authors: Margaret Toigo, Elvaerwyn, culturalibre, RehmanPolanski, aethelraed, mindfront, wdg) | CC0 1.0 |
 
 Changes: the macro targets mixed into girl / boy / woman / man and four builds (regular, slim, heavy, athletic),
+face modifiers per body type (men: stronger jaw, brow ridge, nose and neck; women: softer jaw, finer nose, fuller lips)
+and per face shape (six),
 re-posed into the game's rest pose, the rig weights folded onto the game's 30-bone rig, decimated into levels of
 detail (meshoptimizer), quantised; textures resized and converted to WebP. Hair (`tools/people/build-hair.mjs`,
 `bake-hair.py`): the proxies' fitting data re-indexed onto the game's vertex pool and quantised, levels of detail by

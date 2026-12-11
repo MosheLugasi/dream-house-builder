@@ -14,6 +14,7 @@ import { B, Builder, SLOTS, type W, clamp01, lerp, smooth } from '../builder';
 import { buildBackpack, buildHoodieExtras } from '../body';
 import { type HairInfo, buildHair } from '../hair';
 import { SLEEVE, skirtHemY } from '../modesty';
+import { FACE_COUNT } from '../options';
 import { HEAD_ZC, buildCap, buildGlasses, capLineY, type HeadCtx } from '../head';
 import { type Spec, specOf } from '../spec';
 import type { BuildName, HumanData, MeasuredSpec, PartName } from './data';
@@ -79,7 +80,7 @@ export function fromArrays(a: HumanArrays): HumanBuild {
 
 const BUILDS: BuildName[] = ['regular', 'slim', 'heavy', 'athletic'];
 export const buildOf = (l: CharacterLook): BuildName => (l.build && BUILDS.includes(l.build) ? l.build : 'regular');
-export const faceOf = (l: CharacterLook): number => (typeof l.face === 'number' && Number.isFinite(l.face) ? Math.max(0, Math.min(3, Math.round(l.face))) : 0);
+export const faceOf = (l: CharacterLook): number => (typeof l.face === 'number' && Number.isFinite(l.face) ? Math.max(0, Math.min(FACE_COUNT - 1, Math.round(l.face))) : 0);
 
 export const humanKey = (l: CharacterLook) =>
   [l.body, buildOf(l), faceOf(l), l.hairStyle, l.topStyle, l.topStyle === 'dress' ? '-' : l.bottomStyle, l.accessory].join('|');

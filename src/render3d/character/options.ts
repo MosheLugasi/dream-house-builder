@@ -21,13 +21,17 @@ export const BUILD_OPTIONS: Option<BodyBuildStyle>[] = [
   { id: 'athletic', label: 'ספורטיבי' },
 ];
 
-/** Face shapes of the realistic body (`CharacterLook.face` 0..3). */
-export const FACE_OPTIONS: Option<'0' | '1' | '2' | '3'>[] = [
+/** Face shapes of the realistic body (`CharacterLook.face` 0..5; men's faces 1, 3 and 5 carry stubble or a beard). */
+export const FACE_OPTIONS: Option<'0' | '1' | '2' | '3' | '4' | '5'>[] = [
   { id: '0', label: 'א' },
   { id: '1', label: 'ב' },
   { id: '2', label: 'ג' },
   { id: '3', label: 'ד' },
+  { id: '4', label: 'ה' },
+  { id: '5', label: 'ו' },
 ];
+/** number of face shapes */
+export const FACE_COUNT = FACE_OPTIONS.length;
 
 export const HAIR_STYLE_OPTIONS: Option<HairStyle>[] = [
   { id: 'ponytail', label: 'קוקו' },
@@ -167,6 +171,6 @@ export function randomLook(seed?: number): CharacterLook {
   if (accessory === 'cap' || accessory === 'backpack' || accessory === 'bow') look.accessoryColor = pick(ACCESSORY_COLORS);
   // (drawn last: the choices above stay what they were for a seed)
   look.build = weighted<BodyBuildStyle>([['regular', 5], ['slim', 2], ['heavy', 1.5], ['athletic', 1.5]]);
-  look.face = Math.floor(r() * 4);
+  look.face = Math.floor(r() * FACE_COUNT);
   return look;
 }

@@ -34,7 +34,7 @@ export interface CharacterLook {
   height?: number;
   /** figure (optional; 'regular' when missing) */
   build?: BodyBuildStyle;
-  /** face shape 0..3 (optional; 0 when missing) */
+  /** face shape 0..5 (optional; 0 when missing) */
   face?: number;
 }
 

@@ -50,11 +50,11 @@ function linear(hex: string): THREE.Color {
 function keyOf(name: string, look: CharacterLook): string {
   switch (name) {
     case 'skin':
-      return `skin|${look.skin}|${look.hair}|${look.body}`;
+      return `skin|${look.skin}|${look.hair}|${look.body}|${beardOf(look)}|${scalpOf(look)}`;
     case 'eye':
       return `eye|${look.eyes ?? DEFAULT_EYES}`;
     case 'lashes':
-      return `lashes|${look.hair}`;
+      return `lashes|${look.hair}|${look.body}`;
     case 'top':
       return `top|${look.top}|${fabricOf('top', look)}`;
     case 'bottom':
@@ -72,6 +72,25 @@ function keyOf(name: string, look: CharacterLook): string {
   }
 }
 
+/** men's stubble / short beard by face shape (`CharacterLook.face`): clean-shaven, stubble, a short beard */
+const BEARD = [0.2, 0.55, 0.14, 0.85, 0.3, 0.68];
+function beardOf(look: CharacterLook): number {
+  if (look.body !== 'man') return 0;
+  const f = typeof look.face === 'number' && Number.isFinite(look.face) ? Math.round(look.face) : 0;
+  return BEARD[Math.max(0, Math.min(BEARD.length - 1, f))];
+}
+/** how much of the hair colour the scalp under the hair takes (no hairline of bare skin between the strands) */
+function scalpOf(look: CharacterLook): number {
+  return look.hairStyle === 'bald' ? 0 : look.hairStyle === 'buzz' ? 0.9 : 0.85;
+}
+/** lip colour (multiplies the skin colour on the lips) */
+const LIP_TINT: Record<CharacterLook['body'], [number, number, number]> = {
+  woman: [0.97, 0.8, 0.86],
+  girl: [0.98, 0.84, 0.88],
+  man: [0.97, 0.9, 0.89],
+  boy: [0.99, 0.91, 0.9],
+};
+
 function skinMaterial(look: CharacterLook): THREE.Material {
   const tx = humanTextures;
   const m = new THREE.MeshStandardMaterial({ color: look.skin, roughness: 0.52, metalness: 0 });
@@ -87,11 +106,15 @@ function skinMaterial(look: CharacterLook): THREE.Material {
     m.normalScale.set(0.14, 0.14);
   }
   const child = look.body === 'girl' || look.body === 'boy';
-  const brow = new THREE.Color(look.hair).lerp(new THREE.Color('#1c1410'), 0.25);
+  // brows a little darker than the hair (fair hair's brows are not as pale as the hair)
+  const brow = new THREE.Color(look.hair).lerp(new THREE.Color('#1c1410'), 0.38);
   const uniforms = {
     browColor: { value: brow },
-    browAmount: { value: child ? 0.62 : look.body === 'woman' ? 0.85 : 1.0 },
-    beardAmount: { value: look.body === 'man' ? 0.16 : 0 },
+    browAmount: { value: child ? 0.8 : look.body === 'woman' ? 0.95 : 1.0 },
+    beardAmount: { value: beardOf(look) },
+    scalpAmount: { value: scalpOf(look) },
+    hairColor: { value: new THREE.Color(look.hair) },
+    lipTint: { value: new THREE.Vector3(...LIP_TINT[look.body]) },
     skinMask: { value: tx.skinMask },
   };
   m.onBeforeCompile = (sh) => {
@@ -100,25 +123,31 @@ function skinMaterial(look: CharacterLook): THREE.Material {
       .replace('#include <lights_physical_pars_fragment>', SKIN_DIFFUSE)
       .replace(
         'void main() {',
-        'uniform vec3 browColor;\nuniform float browAmount;\nuniform float beardAmount;\n#ifdef USE_MAP\nuniform sampler2D skinMask;\n#endif\nvoid main() {',
+        'uniform vec3 browColor;\nuniform float browAmount;\nuniform float beardAmount;\nuniform float scalpAmount;\nuniform vec3 hairColor;\nuniform vec3 lipTint;\n#ifdef USE_MAP\nuniform sampler2D skinMask;\n#endif\nvoid main() {',
       )
       .replace(
         '#include <map_fragment>',
         `float lipMask = 0.0;
 #ifdef USE_MAP
 	diffuseColor.rgb *= texture2D( map, vMapUv ).rgb * 2.0;
-	vec3 skm = texture2D( skinMask, vMapUv ).rgb;
+	vec4 skm = texture2D( skinMask, vMapUv );
+	diffuseColor.rgb = mix( diffuseColor.rgb, hairColor * 0.6, skm.a * scalpAmount );
 	diffuseColor.rgb = mix( diffuseColor.rgb, browColor, clamp( skm.r * browAmount, 0.0, 1.0 ) );
 	diffuseColor.rgb = mix( diffuseColor.rgb, browColor * 0.8, clamp( skm.g * beardAmount, 0.0, 1.0 ) );
 	lipMask = skm.b;
+	diffuseColor.rgb *= mix( vec3( 1.0 ), lipTint, lipMask );
 #endif`,
       )
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n\troughnessFactor = mix( roughnessFactor, 0.36, lipMask );');
   };
-  m.customProgramCacheKey = () => 'human-skin-1';
+  m.customProgramCacheKey = () => 'human-skin-2';
   return m;
 }
 
+/**
+ * Eyes: the eyeball texture with the iris in the eye colour, a soft shadow under the upper lid and in the corners
+ * (from the eyeball's rest-pose normal: the eyes do not turn) and a wet catchlight that follows the ambient light.
+ */
 function eyeMaterial(look: CharacterLook): THREE.Material {
   const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.07, metalness: 0, envMapIntensity: 1.2 });
   m.name = 'human-eye';
@@ -127,17 +156,38 @@ function eyeMaterial(look: CharacterLook): THREE.Material {
   const iris = { value: linear(look.eyes ?? DEFAULT_EYES) };
   m.onBeforeCompile = (sh) => {
     sh.uniforms.irisColor = iris;
-    sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform vec3 irisColor;\nvoid main() {').replace(
-      '#include <map_fragment>',
-      `#ifdef USE_MAP
+    sh.vertexShader = sh.vertexShader
+      .replace('void main() {', 'varying vec3 vEyeN;\nvoid main() {')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n\tvEyeN = objectNormal;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'uniform vec3 irisColor;\nvarying vec3 vEyeN;\nvoid main() {')
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef USE_MAP
 	vec4 eyeTex = texture2D( map, vMapUv );
 	diffuseColor.rgb *= mix( eyeTex.rgb, irisColor * eyeTex.rgb * 3.6, eyeTex.a );
 #endif`,
-    );
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+	{
+		vec3 en = normalize( vEyeN );
+		float lid = 1.0 - 0.5 * smoothstep( -0.05, 0.3, en.y ) - 0.25 * smoothstep( 0.3, 0.6, abs( en.x ) );
+		reflectedLight.directDiffuse *= lid;
+		reflectedLight.indirectDiffuse *= lid;
+		float wet = pow( max( 0.0, dot( normal, normalize( vec3( -0.35, 0.45, 1.0 ) ) ) ), 160.0 );
+		float amb = dot( irradiance, vec3( 0.3333 ) );
+		reflectedLight.directSpecular += vec3( wet * clamp( amb * 0.6, 0.04, 0.75 ) * lid );
+	}`,
+      );
   };
-  m.customProgramCacheKey = () => 'human-eye-1';
+  m.customProgramCacheKey = () => 'human-eye-2';
   return m;
 }
+
+/** eyelash length by body (the lash texture's R runs from the root to the tip) */
+const LASH_LENGTH: Record<CharacterLook['body'], number> = { woman: 1.0, girl: 0.9, man: 0.6, boy: 0.68 };
 
 /**
  * Hair cards: alpha-tested (alpha-to-coverage where the canvas is multisampled), the coverage kept up in the
@@ -187,6 +237,10 @@ function hairMaterial(look: CharacterLook, style: HairProxyName): THREE.Material
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
+	// (the cards' normals are not flipped on their back sides: the plain specular would turn into a white Fresnel
+	// rim there; the strand highlight below stands in for it)
+	reflectedLight.directSpecular *= 0.12;
+	reflectedLight.indirectSpecular *= 0.2;
 #if NUM_DIR_LIGHTS > 0
 	{
 		vec3 U = normalize( vHairUp );
@@ -207,7 +261,7 @@ function hairMaterial(look: CharacterLook, style: HairProxyName): THREE.Material
 #endif`,
       );
   };
-  m.customProgramCacheKey = () => 'human-hair-1';
+  m.customProgramCacheKey = () => 'human-hair-2';
   return m;
 }
 
@@ -220,11 +274,25 @@ function create(name: string, look: CharacterLook): THREE.Material {
     case 'eye':
       return eyeMaterial(look);
     case 'lashes': {
-      const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.hair).lerp(new THREE.Color('#0d0a08'), 0.7), roughness: 0.7, side: THREE.DoubleSide });
+      const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.hair).lerp(new THREE.Color('#120d0a'), 0.72), roughness: 0.7, side: THREE.DoubleSide });
       m.name = 'human-lashes';
       if (tx.lashes) {
         m.map = tx.lashes;
-        m.alphaTest = 0.4;
+        m.alphaTest = 0.35;
+        m.alphaToCoverage = true;
+        const len = { value: LASH_LENGTH[look.body] };
+        m.onBeforeCompile = (sh) => {
+          sh.uniforms.lashLength = len;
+          sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform float lashLength;\nvoid main() {').replace(
+            '#include <map_fragment>',
+            `#ifdef USE_MAP
+	vec4 lashTex = texture2D( map, vMapUv );
+	diffuseColor.a *= lashTex.a * ( 1.0 - smoothstep( lashLength - 0.1, lashLength, lashTex.r ) );
+	diffuseColor.rgb *= 0.6 + 0.5 * lashTex.r;
+#endif`,
+          );
+        };
+        m.customProgramCacheKey = () => 'human-lashes-2';
       } else m.visible = false;
       return m;
     }

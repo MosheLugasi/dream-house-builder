@@ -21,7 +21,7 @@ import { Character, setRealisticBuildGap } from '/src/render3d/Character.ts';
 import { preloadHumans, setHumansEnabled } from '/src/render3d/character/human/asset.ts';
 import { useHumanWorker } from '/src/render3d/character/human/service.ts';
 import { DEFAULT_LOOK, type Activity, type BodyType, type CharacterLook, type Gesture, type Prop } from '/src/render3d/characterTypes.ts';
-import { randomLook } from '/src/render3d/character/options.ts';
+import { FACE_COUNT, randomLook } from '/src/render3d/character/options.ts';
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('mode') ?? 'lineup';
@@ -350,6 +350,15 @@ if (mode === 'lineup') {
     f(c);
     actors.push({ c, label, x: i, yaw });
   });
+  spacing = 0.42;
+} else if (mode === 'faces' && q.get('all') === '1') {
+  // the face shapes of one body type (from f0, n of them)
+  const f0 = Number(q.get('f0') ?? 0);
+  for (let f = f0; f < Math.min(FACE_COUNT, f0 + Number(q.get('n') ?? FACE_COUNT)); f++) {
+    const c = new Character({ ...lookOf(body), face: f });
+    run(c, 0.2);
+    actors.push({ c, label: `${body} ${f}`, x: f, yaw: Number(q.get('fy') ?? 0.3) });
+  }
   spacing = 0.42;
 } else if (mode === 'faces') {
   ALL.forEach((b, i) => {

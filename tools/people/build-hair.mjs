@@ -6,10 +6,10 @@
 //
 // usage: node tools/people/build-hair.mjs <mpfb2 src/mpfb/data> <ara3d-data assets> <out dir>
 // (textures: tools/people/bake-hair.py)
-import { gunzipSync, gzipSync } from 'node:zlib';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { readObj, groupVerts, poolOfBase } from './mh.mjs';
+import { readObj, groupVerts, poolOfBase, readPack } from './mh.mjs';
 
 const [, , MPFB, ASSETS, OUT] = process.argv;
 if (!OUT) {
@@ -29,22 +29,6 @@ export const STYLES = {
   afro01: ['afro'],
   rehmanpolanski_hair_bun_brown: ['bun'],
 };
-
-// ---- ara3d-data ".pack": gzip("MHP1", u32 header length, JSON header, typed arrays) ------------------------------------
-const T = { Uint32Array, Float32Array, Uint8Array, Uint16Array, Int16Array, Int32Array };
-function readPack(file) {
-  const d = gunzipSync(readFileSync(file));
-  if (d.toString('latin1', 0, 4) !== 'MHP1') throw new Error('not a pack: ' + file);
-  const n = d.readUInt32LE(4);
-  const h = JSON.parse(d.toString('utf8', 8, 8 + n));
-  const arrays = {};
-  for (const a of h.arrays) {
-    const C = T[a.type];
-    const start = d.byteOffset + 8 + n + a.offset;
-    arrays[a.name] = new C(d.buffer.slice(start, start + a.length * C.BYTES_PER_ELEMENT));
-  }
-  return { meta: h.meta, ...arrays };
-}
 
 // ---- the pool of humans.bin (same order as build-humans.mjs) ------------------------------------------------------------
 const obj = readObj(join(MPFB, '3dobjs', 'base.obj'));
