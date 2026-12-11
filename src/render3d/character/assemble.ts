@@ -22,6 +22,9 @@ export interface BodyBuild {
   refs: number;
 }
 
+/** What the animator needs of a body (procedural or realistic). */
+export type RigBuild = Pick<BodyBuild, 'spec' | 'rest' | 'parents' | 'eyeHeight' | 'lidTravel' | 'hair'>;
+
 const cache = new Map<string, BodyBuild>();
 
 export const buildKey = (l: CharacterLook) =>

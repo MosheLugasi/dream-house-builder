@@ -11,7 +11,8 @@ interface Model {
   patch: Patch;
   master: GainNode;
   level: number;
-  update(speed: number, throttle: number, now: number): void;
+  /** `rpm` (0…1 of the redline) and `gear` come from the driving simulation when it runs the vehicle */
+  update(speed: number, throttle: number, now: number, rpm?: number, gear?: number): void;
 }
 
 /** Sawtooth → high-pass → resonances: every cycle of the saw becomes one little "tick" / "chug". */
@@ -164,16 +165,23 @@ function engine(g: Graph, voice: Voice, out: AudioNode): Model {
   const sAir = new Smooth(air.gain, 0.2);
   let gear = 0;
   let revs = 0;
+  let simGear: number | undefined;
+  let shiftAt = -1;
 
   return {
     kind: voice,
     patch: p,
     master,
     level: C.level,
-    update(speed, throttle, now) {
+    update(speed, throttle, now, simRpm, gearIn) {
       const v = Math.abs(speed);
       let rpm: number;
-      if (!C.gears.length) {
+      if (simRpm !== undefined) {
+        // the simulation's engine: idle sits at ~12 % of the redline
+        rpm = clamp((simRpm - 0.12) / 0.88, 0, 1.1);
+        if (gearIn !== undefined && simGear !== undefined && gearIn !== simGear) shiftAt = now;
+        simGear = gearIn;
+      } else if (!C.gears.length) {
         // variomatic: the revs jump with the throttle and climb a little with the speed
         const want = 0.12 + throttle * 0.62 + clamp(v / (C.vmax ?? 12), 0, 1.1) * 0.3;
         revs += (want - revs) * 0.25;
@@ -196,7 +204,9 @@ function engine(g: Graph, voice: Voice, out: AudioNode): Model {
       sF[2].set(f / 2, now);
       sP?.set(f, now);
       sLp.set(C.lp0 + C.lpT * throttle * (0.45 + 0.55 * rpm) + C.lpR * rpm, now);
-      sEng.set((0.62 + 0.3 * throttle) * (0.85 + 0.15 * rpm), now);
+      // a gear change: the drive is off for a moment – the note dips and comes back
+      const shift = shiftAt >= 0 && now - shiftAt < 0.18 ? 0.55 : 1;
+      sEng.set((0.62 + 0.3 * throttle) * (0.85 + 0.15 * rpm) * shift, now, shift < 1 ? 0.03 : undefined);
       sCl.set(C.clatter * (0.35 + 0.65 * throttle), now);
       const road = Math.pow(clamp(v / 16, 0, 1.2), 1.4);
       sTyre.set((heavy ? 0.55 : 0.5) * road, now);
@@ -415,10 +425,34 @@ export function voiceOf(v: Pick<VehicleSound, 'kind' | 'engine'>): string {
   }
 }
 
+/** Tyre screech: a squealing, slightly wavering band of noise with a tonal core. */
+interface Screech {
+  patch: Patch;
+  sG: Smooth;
+  sF: Smooth;
+  sT: Smooth;
+}
+
+function screech(g: Graph, out: AudioNode): Screech {
+  const p = new Patch(g);
+  const master = p.gain(0);
+  master.connect(out);
+  const band = p.bq('bandpass', 1250, 5);
+  chain(p.noise('pink'), band, p.gain(1.6), master);
+  chain(p.noise('white'), p.bq('bandpass', 2600, 9), p.gain(0.5), master);
+  // the squeal itself: a wavering tone
+  const tone = p.osc('triangle', 1180);
+  chain(chain(p.noise('brown'), p.bq('lowpass', 9, 0.7), p.gain(900)), tone.detune);
+  chain(tone, p.bq('bandpass', 1200, 3), p.gain(0.22), master);
+  return { patch: p, sG: new Smooth(master.gain, 0.05), sF: new Smooth(band.frequency, 0.1), sT: new Smooth(tone.frequency, 0.1) };
+}
+
 export class VehicleSynth {
   private cur: Model | null = null;
   private dying: { m: Model; at: number }[] = [];
   private lastCall = -1;
+  private squeal: Screech | null = null;
+  private squealOn = false;
 
   constructor(
     private readonly g: Graph,
@@ -434,6 +468,7 @@ export class VehicleSynth {
     if (v && this.cur && this.cur.kind !== voice) this.stop(now);
     if (!v) {
       this.stop(now);
+      this.setSkid(0, 0, now);
       return;
     }
     if (!this.cur) {
@@ -451,8 +486,22 @@ export class VehicleSynth {
       m.master.gain.setTargetAtTime(m.level, now, 0.12);
       this.cur = m;
     }
-    this.cur.update(Number.isFinite(v.speed) ? v.speed : 0, clamp(Number.isFinite(v.throttle) ? v.throttle : 0, 0, 1), now);
+    const rpm = v.rpm !== undefined && Number.isFinite(v.rpm) ? v.rpm : undefined;
+    this.cur.update(Number.isFinite(v.speed) ? v.speed : 0, clamp(Number.isFinite(v.throttle) ? v.throttle : 0, 0, 1), now, rpm, v.gear);
+    this.setSkid(Number.isFinite(v.skid) ? (v.skid ?? 0) : 0, Number.isFinite(v.speed) ? Math.abs(v.speed) : 0, now);
     this.lastCall = now;
+  }
+
+  /** tyres sliding: 0…1 (made on first use, kept while driving) */
+  private setSkid(level: number, speed: number, now: number): void {
+    const on = level > 0.03 && speed > 1;
+    if (!on && !this.squealOn) return;
+    this.squealOn = on;
+    const s = (this.squeal ??= screech(this.g, this.out));
+    const k = on ? Math.pow(clamp(level, 0, 1), 1.2) * clamp(speed / 6, 0.35, 1) : 0;
+    s.sG.set(0.26 * k, now);
+    s.sF.set(1050 + 500 * k + speed * 12, now);
+    s.sT.set(1100 + speed * 18, now);
   }
 
   private stop(now: number): void {
@@ -466,6 +515,7 @@ export class VehicleSynth {
   /** housekeeping: frees faded-out models and stops a vehicle the game forgot about */
   pump(now: number): void {
     if (this.cur && now - this.lastCall > 0.6) this.stop(now);
+    if (this.squealOn && now - this.lastCall > 0.3) this.setSkid(0, 0, now);
     if (this.dying.length) {
       this.dying = this.dying.filter((d) => {
         if (d.at > now) return true;
@@ -478,6 +528,9 @@ export class VehicleSynth {
   dispose(): void {
     this.cur?.patch.dispose();
     this.cur = null;
+    this.squeal?.patch.dispose();
+    this.squeal = null;
+    this.squealOn = false;
     for (const d of this.dying) d.m.patch.dispose();
     this.dying = [];
   }

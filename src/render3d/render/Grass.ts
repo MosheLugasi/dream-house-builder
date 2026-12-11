@@ -3,6 +3,7 @@ import { applyShaderPatches } from '../../materials/shaderPatches';
 import { getGraph } from '../../model/graph';
 import { ROAD_CELL, toSite, type Project } from '../../model/types';
 import { windStrength, windTime } from '../effects';
+import { fillStreetFootprint } from '../../editor2d/streets2d';
 
 /**
  * Blades of grass around the camera (high: a lighter, smaller patch; ultra: the full one). One instanced draw call: tufts sit on a
@@ -186,7 +187,7 @@ vGrassTint = mix( mix( vec3( 0.075, 0.2, 0.03 ), vec3( 0.17, 0.36, 0.055 ), gras
   /** Rebuild the lawn mask when the ground, areas, roads or buildings changed. */
   setProject(project: Project): void {
     const site = project.site;
-    const key = [site.ground, site.areas, site.roads, project.buildings, site.size];
+    const key = [site.ground, site.areas, site.roads, project.buildings, site.size, site.streets];
     if (key.every((v, i) => v === this.key[i])) return;
     this.key = key;
     if (typeof document === 'undefined') return;
@@ -207,6 +208,11 @@ vGrassTint = mix( mix( vec3( 0.075, 0.2, 0.03 ), vec3( 0.17, 0.36, 0.055 ), gras
     }
     ctx.fillStyle = '#000000';
     for (const [i, j] of site.roads) ctx.fillRect(px(i * ROAD_CELL), px(j * ROAD_CELL), ROAD_CELL / res, ROAD_CELL / res);
+    // the street network
+    ctx.save();
+    ctx.setTransform(1 / res, 0, 0, 1 / res, half / res, half / res);
+    fillStreetFootprint(ctx, site);
+    ctx.restore();
     // buildings: every room plus a margin for the walls
     ctx.strokeStyle = '#000000';
     ctx.lineWidth = 0.8 / res;

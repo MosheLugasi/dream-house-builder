@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { HdriEnvironment } from './render/HdriEnvironment';
+import { PhotoSky, type SkyWeather } from './render/PhotoSky';
 import { SkyEnvironment } from './render/SkyEnvironment';
 import { installAtmosphericFog } from './render/AtmosphericFog';
 
@@ -47,7 +48,15 @@ export class Atmosphere {
   /** average colour of the sky dome (linear, for light coming in through windows) */
   readonly skyColor = new THREE.Color();
   hours = -1;
+  private lastHours = 12;
   private sky = new Sky();
+  /** the photographed sky that replaces `sky` once its pictures have loaded (render/PhotoSky.ts) */
+  readonly photoSky = new PhotoSky();
+  /** clear (cumulus by day) or overcast; the photographed sky follows it */
+  weather: SkyWeather = 'clear';
+  /** the haze colour of the palette for the current time (before the photographed sky's horizon tints it) */
+  private fogBase = new THREE.Color();
+  private photoDrawn = false;
   private hemi = new THREE.HemisphereLight('#fff9f0', '#b3a78f', 0.35);
   private stars: THREE.Points;
   private moon: THREE.Sprite;
@@ -112,6 +121,8 @@ export class Atmosphere {
 			gl_FragColor = vec4( texColor, 1.0 );`,
       );
     scene.add(this.sky);
+    scene.add(this.photoSky.mesh);
+    this.photoSky.load();
 
     // stars
     const n = 1800;
@@ -193,6 +204,7 @@ export class Atmosphere {
 
   setTime(hours: number): void {
     hours = ((hours % 24) + 24) % 24;
+    this.lastHours = hours;
     if (Math.abs(hours - this.hours) < 1e-4) return;
     this.hours = hours;
     Atmosphere.sunDirection(hours, this.sunDir);
@@ -205,10 +217,10 @@ export class Atmosphere {
 
     // sky dome
     this.sky.material.uniforms.sunPosition.value.copy(this.sunDir);
-    (this.stars.material as THREE.PointsMaterial).opacity = night * 0.95;
+    (this.stars.material as THREE.PointsMaterial).opacity = night * (this.photoDrawn ? 0.45 : 0.95);
     this.stars.visible = night > 0.01;
     this.moon.material.opacity = night;
-    this.moon.visible = night > 0.01;
+    this.moon.visible = night > 0.01 && !this.photoDrawn;
 
     // main light: the sun, handing over to the moon after dusk
     const L = this.look;
@@ -240,7 +252,8 @@ export class Atmosphere {
     mix('zenith', this.envUniforms.zenith.value);
     mix('horizon', this.envUniforms.horizon.value);
     mix('ground', this.envUniforms.ground.value);
-    mix('fog', this.fog.color);
+    mix('fog', this.fogBase);
+    this.fog.color.copy(this.fogBase);
     this.fog.near = DAY.haze * day + DUSK.haze * dusk + NIGHT.haze * night;
     const su = this.sky.material.uniforms;
     su.nightZenith.value.copy(this.nightSky.zenith);
@@ -261,6 +274,39 @@ export class Atmosphere {
     this.sky.material.uniforms.cloudDensity.value = 0.45 - 0.2 * night;
   }
 
+  private photoSun = new THREE.Color();
+
+  /** The photographed sky follows the clock; once it is on screen the procedural dome steps aside. */
+  private updatePhotoSky(camera: THREE.Camera): void {
+    const [day, dusk, night] = this.moment;
+    const elev = this.sunDir.y;
+    // the sun's colour as seen in the sky: warm and strong at sunset, white at noon, gone at night
+    this.photoSun.copy(this.look.lowSunColor).lerp(this.look.sunColor, smooth(0.0, 0.35, elev));
+    this.photoSky.update(
+      { moment: [day, dusk, night], sunDir: this.sunDir, moonDir: this.lightDir, sunColor: this.photoSun, glow: smooth(-0.06, 0.02, elev), weather: this.weather },
+      camera,
+    );
+    const drawn = this.photoSky.drawn(camera);
+    if (drawn !== this.photoDrawn) {
+      this.photoDrawn = drawn;
+      this.sky.visible = !drawn;
+      // (the photo has its own moon and stars: the sprite steps aside, the point stars fade a little)
+      this.hours = -1;
+      this.setTime(this.lastHours);
+    }
+    if (drawn) {
+      // the haze at the horizon takes on the photographed horizon's colour
+      this.fog.color.copy(this.fogBase).lerp(this.photoSky.horizon, 0.55);
+    }
+  }
+
+  /** Clear sky (cumulus clouds by day) or overcast. */
+  setWeather(w: SkyWeather): void {
+    if (w === this.weather) return;
+    this.weather = w;
+    this.refreshEnvironment();
+  }
+
   /**
    * Mix the photographed skies into the image-based light (fast connection on a capable device: see
    * assets/tiers.ts). They download and pre-filter in idle slots; until then the gradient sky lights.
@@ -279,6 +325,7 @@ export class Atmosphere {
     this.sky.position.copy(camera.position);
     this.stars.position.copy(camera.position);
     this.moon.position.copy(camera.position).addScaledVector(this.lightDir, 850);
+    this.updatePhotoSky(camera);
     // the environment follows the clock in small steps (cheap: render/SkyEnvironment.ts)
     this.envCooldown -= dt;
     if (Math.abs(this.hours - this.envHours) > 0.01 && this.envCooldown <= 0) {
@@ -330,6 +377,7 @@ export class Atmosphere {
   }
 
   dispose(): void {
+    this.photoSky.dispose();
     this.hdri.dispose();
     this.env.dispose();
   }

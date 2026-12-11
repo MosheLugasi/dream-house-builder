@@ -18,6 +18,8 @@ import './ui/styles.css';
 (window as unknown as { __walk?: typeof useWalk }).__walk = useWalk;
 (window as unknown as { __minigame?: typeof useMiniGame }).__minigame = useMiniGame;
 (window as unknown as { __missionsUi?: typeof useMissions }).__missionsUi = useMissions;
+// development only: window.__cityDemo() lays a demo city district (src/dev/cityDemo.ts)
+if (import.meta.env.DEV) void import('./dev/cityDemo').then((m) => m.installCityDemo(useStore));
 
 // browsers only allow sound after a user gesture: wake both engines on the first one
 const unlockAudio = (): void => {

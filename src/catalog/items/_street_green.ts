@@ -4,6 +4,7 @@ import type { FurnitureDef } from '../types';
 import { D, INK_SOFT, Kit, LINE_THIN, M, blobGeo, darken, extrudeZ, latheGeo, lighten, mix, organicGeo, rng, sym, tint } from '../kit';
 import { slot } from './_parts';
 import { axisCyl, bendGeo, gnarlGeo, polyShape } from './_street_shared';
+import { modelPlant, type PlantSpec } from './_modelPlants';
 
 /* ------------------------------------------------------------------ timber picket fence + gate */
 
@@ -410,60 +411,66 @@ function oliveBlobs(): Array<[number, number, number, number]> {
   return blobs;
 }
 
+/** generated olive (see `GEN` in outdoor.ts); the procedural one below stays as the fallback */
+const OLIVE_MODEL: PlantSpec = { file: 'olive', leaves: '#74876a', trunk: '#6b5a4a', overhang: 1.2, anchorBase: true, wind: 0.6 };
+
+function oliveFallback(c: Record<string, string>): THREE.Object3D {
+  const k = new Kit();
+  const bark = M.bark(c.trunk);
+  // short, thick, twisted bole with buttress roots
+  const bole = latheGeo(
+    [
+      [0.56, 0],
+      [0.42, 0.06],
+      [0.32, 0.22],
+      [0.26, 0.5],
+      [0.24, 0.85],
+      [0.27, 1.15],
+      [0.25, 1.32],
+      [0.1, 1.42],
+    ],
+    16,
+  );
+  k.geo(organicGeo(gnarlGeo(bole, 5, 0.17, 2.6, 2), 0.025, 2.4, 6), bark, 0, 0.02, 0);
+  // crooked limbs
+  const r = rng(19);
+  const limbEnds: Array<[number, number, number]> = [];
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.5 + r() * 0.4;
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    const k1 = 0.34 + r() * 0.1;
+    const p0: [number, number, number] = [dx * 0.1, 1.22, dz * 0.1];
+    const p1: [number, number, number] = [dx * k1 + dz * 0.12, 1.75 + r() * 0.1, dz * k1 - dx * 0.12];
+    const p2: [number, number, number] = [dx * 0.78 - dz * 0.1, 2.2 + r() * 0.15, dz * 0.78 + dx * 0.1];
+    const p3: [number, number, number] = [dx * 1.12, 2.5, dz * 1.12];
+    k.rod(p0, p1, 0.13, bark, 0.095, 7);
+    k.sphere(0.097, bark, p1[0], p1[1], p1[2], 1, 1, 1, 7);
+    k.rod(p1, p2, 0.095, bark, 0.065, 7);
+    k.sphere(0.066, bark, p2[0], p2[1], p2[2], 1, 1, 1, 7);
+    k.rod(p2, p3, 0.065, bark, 0.035, 6);
+    // secondary branch towards the centre top
+    k.rod(p1, [dx * 0.3, 2.75, dz * 0.3], 0.07, bark, 0.03, 6);
+    limbEnds.push(p3);
+  }
+  // airy silver-green canopy
+  const mats = [M.foliage(c.leaves), M.foliage(lighten(c.leaves, 0.14)), M.foliage(darken(c.leaves, 0.14))];
+  oliveBlobs().forEach(([x, y, z, br], i) => {
+    const m = k.geo(blobGeo(br, 2, 70 + i * 3, 0.16, 2.4), mats[i % 3], x, y, z);
+    m.scale.y = 0.74;
+    m.rotation.y = i * 1.7;
+  });
+  return k.g;
+}
+
 const oliveTree: FurnitureDef = {
   id: 'olive-tree',
   name: 'עץ זית',
   category: 'street',
   size: { w: OLIVE.w, d: OLIVE.w, h: OLIVE.h },
   colors: [slot('leaves', 'עלווה', '#74876a'), slot('trunk', 'גזע', '#6b5a4a')],
-  build: ({ colors: c }) => {
-    const k = new Kit();
-    const bark = M.bark(c.trunk);
-    // short, thick, twisted bole with buttress roots
-    const bole = latheGeo(
-      [
-        [0.56, 0],
-        [0.42, 0.06],
-        [0.32, 0.22],
-        [0.26, 0.5],
-        [0.24, 0.85],
-        [0.27, 1.15],
-        [0.25, 1.32],
-        [0.1, 1.42],
-      ],
-      16,
-    );
-    k.geo(organicGeo(gnarlGeo(bole, 5, 0.17, 2.6, 2), 0.025, 2.4, 6), bark, 0, 0.02, 0);
-    // crooked limbs
-    const r = rng(19);
-    const limbEnds: Array<[number, number, number]> = [];
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + 0.5 + r() * 0.4;
-      const dx = Math.cos(a);
-      const dz = Math.sin(a);
-      const k1 = 0.34 + r() * 0.1;
-      const p0: [number, number, number] = [dx * 0.1, 1.22, dz * 0.1];
-      const p1: [number, number, number] = [dx * k1 + dz * 0.12, 1.75 + r() * 0.1, dz * k1 - dx * 0.12];
-      const p2: [number, number, number] = [dx * 0.78 - dz * 0.1, 2.2 + r() * 0.15, dz * 0.78 + dx * 0.1];
-      const p3: [number, number, number] = [dx * 1.12, 2.5, dz * 1.12];
-      k.rod(p0, p1, 0.13, bark, 0.095, 7);
-      k.sphere(0.097, bark, p1[0], p1[1], p1[2], 1, 1, 1, 7);
-      k.rod(p1, p2, 0.095, bark, 0.065, 7);
-      k.sphere(0.066, bark, p2[0], p2[1], p2[2], 1, 1, 1, 7);
-      k.rod(p2, p3, 0.065, bark, 0.035, 6);
-      // secondary branch towards the centre top
-      k.rod(p1, [dx * 0.3, 2.75, dz * 0.3], 0.07, bark, 0.03, 6);
-      limbEnds.push(p3);
-    }
-    // airy silver-green canopy
-    const mats = [M.foliage(c.leaves), M.foliage(lighten(c.leaves, 0.14)), M.foliage(darken(c.leaves, 0.14))];
-    oliveBlobs().forEach(([x, y, z, br], i) => {
-      const m = k.geo(blobGeo(br, 2, 70 + i * 3, 0.16, 2.4), mats[i % 3], x, y, z);
-      m.scale.y = 0.74;
-      m.rotation.y = i * 1.7;
-    });
-    return k.g;
-  },
+  noBake: true,
+  build: ({ colors: c }) => modelPlant('olive-tree', c, OLIVE_MODEL, oliveTree.size, () => oliveFallback(c)),
   draw2d: (ctx, c) =>
     sym(ctx, () => {
       const R = OLIVE.w / 2 - 0.08;

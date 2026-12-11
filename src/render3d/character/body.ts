@@ -662,7 +662,7 @@ function buildShoe(b: Builder, s: Spec, L: boolean): void {
 // hoodie: hood resting on the back, pocket, drawstrings
 // =====================================================================================================
 
-function buildHoodieExtras(b: Builder, s: Spec, shirtR: (th: number, y: number) => number, waistY: number, collarY: number): void {
+export function buildHoodieExtras(b: Builder, s: Spec, shirtR: (th: number, y: number) => number, waistY: number, collarY: number): void {
   const k = s.H / 1.78;
   const chest = w1(B.chest);
   // hood: a thick roll around the back of the neck that droops into a bag between the shoulder blades
@@ -709,8 +709,8 @@ function buildHoodieExtras(b: Builder, s: Spec, shirtR: (th: number, y: number) 
   {
     const yB = s.hipY + 0.035 * k;
     const yT = waistY + 0.07 * k;
-    const cols = 8;
-    const rowsN = 3;
+    const cols = 12;
+    const rowsN = 6;
     const grid: number[][] = [];
     for (let i = 0; i <= rowsN; i++) {
       const v = i / rowsN;
@@ -751,7 +751,7 @@ function buildHoodieExtras(b: Builder, s: Spec, shirtR: (th: number, y: number) 
 // backpack
 // =====================================================================================================
 
-function buildBackpack(b: Builder, s: Spec, shirtR: (th: number, y: number) => number): void {
+export function buildBackpack(b: Builder, s: Spec, shirtR: (th: number, y: number) => number): void {
   const k = s.H / 1.78;
   const kk = s.child ? k * 1.12 : k;
   const chest = w1(B.chest);

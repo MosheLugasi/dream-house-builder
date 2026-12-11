@@ -10,6 +10,7 @@ import { estimateThroughput, pickAssetTier, readDownloads, readNetInfo } from '.
 import { getFurniture, itemSize, type ItemAnchors } from '../catalog';
 import { placedBoxes, placedLight, placedSeats } from '../catalog/placed';
 import { setWindowGlow } from '../catalog/openings';
+import { setCityGlow } from '../catalog/items/city/cityMaterials';
 import { finishes, onFinishTexturesUpdated, pauseFinishUpgrades } from '../materials/finishes';
 import { setMaxAnisotropy } from '../materials/textureGen';
 import { snapTo } from '../model/geom';
@@ -35,7 +36,10 @@ import {
 import { currentBuilding, currentLevel, useStore, type Mode, type ViewOptions } from '../store/store';
 import { Atmosphere } from './Atmosphere';
 import { BuildingView } from './BuildingView';
-import { buildSite, DEPTH_LAYER, groundHeight, roadPieces, roadSet, setDepthLayer, SIDEWALK_HEIGHT } from './buildSite';
+import { buildSite, DEPTH_LAYER, roadPieces, roadSet, setDepthLayer, SIDEWALK_HEIGHT } from './buildSite';
+import { roadQuery, type RoadQuery } from '../model/roads/query';
+import { RoadView } from './roads/RoadView';
+import { addSurfaces } from './walkSurfaces';
 import { updateEffects } from './effects';
 import { ItemLayer, makeItemHolder, type ItemEntry } from './ItemLayer';
 import { itemBatches, StaticBatches } from './StaticBatches';
@@ -58,9 +62,12 @@ import { itemEvents } from './ItemLayer';
 import { PlotEdges } from './plotEdges';
 import { sound } from '../audio/sound';
 import { useWalk } from '../store/walk';
-import { normalizeLook, type Activity } from './Character';
+import { Character, normalizeLook, type Activity } from './Character';
 
 import { DAY_MOMENTS, momentOf, type TimeOfDay } from './dayMoments';
+import { DriveSystem, isRepairSpot } from './drive/DriveSystem';
+import { groundKindAt } from './drive/ground';
+import { useDriveSettings } from '../store/driveSettings';
 export { DAY_MOMENTS, momentOf, type TimeOfDay };
 
 const EMOTES: Record<string, { activity: Activity; seconds: number; text: string }> = {
@@ -125,6 +132,11 @@ export class Engine {
   private props = new ItemLayer();
   /** garden walls / hedges along the homes' sidewalks (generated: render3d/plotEdges.ts) */
   private plots = new PlotEdges();
+  /** the streets of the network (curves, junctions, bridges) and their furniture (render3d/roads) */
+  private roadView = new RoadView();
+  private groundSize = 900;
+  /** what is where on the roads (grid cells + network): ground height, lanes, bridges */
+  private rq: RoadQuery = roadQuery({ roads: [] });
   /** draws the placed items' meshes in a few draw calls (see StaticBatches.ts) */
   readonly batches = new StaticBatches();
   private siteGroup: THREE.Group | null = null;
@@ -134,6 +146,8 @@ export class Engine {
   private ghost: { catalogId: string; holder: THREE.Group } | null = null;
   private ghostRotation = 0;
   readonly walk: WalkController;
+  /** vehicle damage, tyre marks, repairs */
+  readonly drive: DriveSystem;
   private mode: Mode = 'plan';
   private running = false;
   private raf = 0;
@@ -214,17 +228,13 @@ export class Engine {
 
     // ground (the finish library adds its own large-scale variation, so plain tiling UVs in meters are enough)
     // (tessellated: depth is interpolated more precisely over small triangles than over two 900 m ones)
-    const groundGeo = new THREE.PlaneGeometry(900, 900, 60, 60).rotateX(-Math.PI / 2);
-    const uv = groundGeo.attributes.uv;
-    const gp = groundGeo.attributes.position;
-    for (let i = 0; i < gp.count; i++) uv.setXY(i, gp.getX(i), gp.getZ(i));
-    this.ground = new THREE.Mesh(groundGeo);
+    this.ground = new THREE.Mesh(groundGeometry(900));
     this.ground.receiveShadow = true;
     // areas, roads and floors lie millimetres above the ground: push it back in depth (no far-away z-fighting)
     setDepthLayer(this.ground, DEPTH_LAYER.ground);
     this.scene.add(this.ground);
 
-    this.scene.add(this.buildingsGroup, this.props.group, this.plots.group);
+    this.scene.add(this.buildingsGroup, this.props.group, this.plots.group, this.roadView.group);
     // placed items are drawn through a few batches (one per material) instead of a draw call per mesh;
     // the batches follow their items right before each render (after the world matrices are updated)
     itemBatches.current = this.batches;
@@ -242,7 +252,7 @@ export class Engine {
     this.controls.dampingFactor = 0.08;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.04;
     this.controls.minDistance = 2;
-    this.controls.maxDistance = 320;
+    this.controls.maxDistance = 420;
     this.controls.target.set(6, 0.5, 4.5);
 
     this.walk = new WalkController(this.camera, renderer.domElement);
@@ -278,6 +288,18 @@ export class Engine {
     this.scene.add(this.walk.character.root);
     this.walk.onShortcut = (code) => this.shortcut(code);
     this.interactions = new Interactions(this.scene);
+    // driving: damage, tyre marks, repairs (play state, see render3d/drive/)
+    this.drive = new DriveSystem(this.walk, this.interactions.particles);
+    this.scene.add(this.drive.group);
+    this.walk.vehicleCondition = (id) => this.drive.condition(id);
+    this.walk.onRepair = () => this.drive.repair();
+    this.walk.groundKind = (x, z) => {
+      // asphalt on any street at grade, and on bridge decks / ramps (the vehicle rides above the ground there)
+      const rq = this.rq;
+      const onDeck = this.walk.y - rq.groundAt(x, z) > 0.5 && rq.levelsAt(x, z).length > 0;
+      return groundKindAt(useStore.getState().project.site, rq.onRoad(x, z) || onDeck ? 1 : 0, x, z);
+    };
+    this.drive.repairSpots = () => this.repairSpots();
     // lamps are lit by the light manager: after dark by themselves, or when someone flips the switch
     this.interactions.lamps = {
       isOn: (id) => this.lights.isOn(id, this.atmosphere.night),
@@ -295,7 +317,7 @@ export class Engine {
       camera: this.camera,
       walk: this.walk,
       props: this.props,
-      groundAt: (x, y) => groundHeight(this.roads, x, y),
+      groundAt: (x, y) => this.rq.groundAt(x, y),
       night: () => this.atmosphere.night,
       hour: () => this.time,
       emit: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
@@ -367,6 +389,7 @@ export class Engine {
     this.warm.clear();
     this.unsubFinishes();
     this.games.dispose();
+    this.drive.dispose();
     this.stop();
     this.unsub();
     this.unsubLook();
@@ -388,6 +411,7 @@ export class Engine {
     this.controls.dispose();
     for (const v of this.buildings.values()) v.dispose();
     this.plots.dispose();
+    this.roadView.dispose();
     if (itemBatches.current === this.batches) itemBatches.current = null;
     this.batches.dispose();
     this.realism.dispose();
@@ -409,6 +433,9 @@ export class Engine {
   private applyQuality(q: Quality): void {
     this.quality = q;
     this.realism.setQuality(q, this.width, this.height, this.autoQuality ? this.governor.step : NEUTRAL_STEP);
+    // far levels of detail sooner and small far items skipped on weaker presets
+    this.batches.lodScale = this.realism.preset.lodScale ?? 1;
+    this.batches.minSize = this.realism.preset.minItemSize ?? 0.0018;
     useQualityInfo.setState({ preset: q });
   }
 
@@ -475,17 +502,25 @@ export class Engine {
     if (this.mode === 'walk') {
       const walk = this.walk;
       walk.night = this.atmosphere.night;
+      walk.driveAssist = useDriveSettings.getState().assist;
       walk.update(dt);
       this.games.update(dt);
       this.stars.update(dt, walk);
       this.summoner.update();
       this.traffic.update(dt, walk, () => audio.play('horn', { volume: 0.45 }), this.summoner.vehicle?.holder.position);
+      this.drive.update(dt, { night: this.atmosphere.night, listener: this.camera.position });
+      if (this.drive.added) {
+        // (dents' scuff overlays, a fallen bumper: their shaders are prepared before they are drawn)
+        this.drive.added = false;
+        this.warmTimer = 0;
+      }
       this.updateHeadlight();
     } else this.controls.update();
     this.particles.update(dt);
     this.atmosphere.update(dt, this.camera);
     updateEffects(dt);
     const focus = this.mode === 'walk' ? this.walk.character.root.position : this.controls.target;
+    this.roadView.tick(dt, this.atmosphere.night);
     this.lights.update(dt, focus, this.atmosphere.night);
     // a far-away overview needs a farther near plane to keep roads and floors from z-fighting
     const near = this.mode === 'walk' ? 0.1 : Math.max(0.1, Math.min(3, this.camera.position.distanceTo(this.controls.target) / 150));
@@ -502,7 +537,7 @@ export class Engine {
     // anything that appears later waits (hidden) until its shaders are ready
     this.warmTimer -= dt;
     if (big) this.warm.scan(this.scene, { all: true, hold: 5000 });
-    else if (changed || this.warmTimer <= 0) {
+    else if (changed || Character.takeMeshChanges() || this.warmTimer <= 0) {
       this.warmTimer = 0.5;
       this.warm.scan(this.scene);
     }
@@ -610,7 +645,7 @@ export class Engine {
         const fx = -Math.sin(sign.rotation);
         const fy = Math.cos(sign.rotation);
         const p = { x: sign.x + fx * 2.2, y: sign.y + fy * 2.2 };
-        this.walk.teleport(p, Math.atan2(fx, fy), groundHeight(this.roads, p.x, p.y));
+        this.walk.teleport(p, Math.atan2(fx, fy), this.rq.groundAt(p.x, p.y));
       }
     };
     // let the walk world (and a freshly built venue) appear first: built, spawned and its shaders ready
@@ -631,7 +666,7 @@ export class Engine {
     if (!def?.vehicle) return null;
     const walk = this.walk;
     let from = opts.at ?? walk.pos;
-    let y = opts.at ? groundHeight(this.roads, opts.at.x, opts.at.y) : walk.y;
+    let y = opts.at ? this.rq.groundAt(opts.at.x, opts.at.y) : walk.y;
     let heading = opts.heading ?? walk.facing;
     let exact = !!opts.at;
     const cur = walk.currentVehicle;
@@ -695,6 +730,8 @@ export class Engine {
 
   /** On a road: the heading along it (the longer run of road cells); elsewhere the camera's direction. */
   private roadHeading(p: Vec2): number {
+    const along = this.rq.headingAt(p.x, p.y);
+    if (along !== null) return along;
     const i = Math.floor(p.x / ROAD_CELL);
     const j = Math.floor(p.y / ROAD_CELL);
     const has = (a: number, b: number) => this.roads.has(`${a},${b}`);
@@ -788,6 +825,8 @@ export class Engine {
     const before = this.atmosphere.night;
     this.atmosphere.setTime(this.time);
     const night = this.atmosphere.night;
+    // the city's windows, signs and lamps (seen from anywhere, also from inside a house)
+    setCityGlow(night);
     if (before > 0.45 !== night > 0.45) this.interactions.refreshLights();
     // lit windows glow for whoever looks at a house from outside; from inside the panes stay dark
     const indoors = this.mode === 'walk' && this.walk.indoors;
@@ -822,7 +861,8 @@ export class Engine {
     const lamp = this.lights.headlight;
     const v = this.walk.currentVehicle;
     const on = !!v && this.atmosphere.night > 0.35 && v.def.vehicle!.kind !== 'scooter';
-    lamp.intensity += ((on ? 260 : 0) - lamp.intensity) * 0.15;
+    // (smashed headlamps: the beam goes dark)
+    lamp.intensity += ((on ? 260 * (1 - 0.9 * this.drive.headlampsOut(v.id)) : 0) - lamp.intensity) * 0.15;
     if (!v) return;
     const phi = v.holder.rotation.y;
     const fx = Math.sin(phi);
@@ -830,6 +870,16 @@ export class Engine {
     const front = v.def.size.d / 2;
     lamp.position.set(v.holder.position.x + fx * front, v.holder.position.y + Math.min(0.9, v.def.size.h * 0.45), v.holder.position.z + fz * front);
     lamp.target.position.set(lamp.position.x + fx * 16, 0, lamp.position.z + fz * 16);
+  }
+
+  /** garages and petrol stations of the neighborhood: a slow drive-by repairs the vehicle */
+  private repairSpots(): Array<{ x: number; y: number }> {
+    const out: Array<{ x: number; y: number }> = [];
+    for (const e of this.props.entries.values()) {
+      const def = getFurniture(e.item.catalogId);
+      if (def && isRepairSpot(def)) out.push({ x: e.item.x, y: e.item.y });
+    }
+    return out;
   }
 
   /** What the floor is made of at a place (for footsteps). */
@@ -858,9 +908,9 @@ export class Engine {
       }
     }
     if (feetY > 1) return 'wood'; // stairs
-    const g = groundHeight(this.roads, x, y);
-    if (g >= SIDEWALK_HEIGHT - 1e-3) return 'stone';
-    if (g > 0) return 'asphalt';
+    const kind = feetY < 0.5 ? this.rq.kindAt(x, y) : this.rq.hits(x, y).some((h) => Math.abs(h.top - feetY) < 0.4) ? 'asphalt' : null;
+    if (kind === 'sidewalk' || kind === 'island') return 'stone';
+    if (kind) return 'asphalt';
     for (let i = project.site.areas.length - 1; i >= 0; i--) {
       const a = project.site.areas[i];
       if (x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1) return fromFinish(a.finish);
@@ -1002,6 +1052,13 @@ export class Engine {
     const walking = this.mode === 'walk';
     const active = st.scope === 'building' && !walking ? currentBuilding(project) : null;
 
+    // (a bigger neighborhood gets a bigger ground)
+    const groundSize = Math.max(900, Math.ceil(((project.site.size ?? 150) * 2 + 260) / 100) * 100);
+    if (groundSize !== this.groundSize) {
+      this.groundSize = groundSize;
+      this.ground.geometry.dispose();
+      this.ground.geometry = groundGeometry(groundSize);
+    }
     if (project.site.ground !== this.groundFinish) {
       this.groundFinish = project.site.ground;
       // shared material: never clone it, the library upgrades its textures in place
@@ -1040,7 +1097,7 @@ export class Engine {
     }
 
     // roads, areas, props
-    const siteKey = [project.site.roads, project.site.areas];
+    const siteKey = [project.site.roads, project.site.areas, project.site.streets];
     if (siteKey.some((v, i) => v !== this.siteKey[i])) {
       this.siteKey = siteKey;
       if (this.siteGroup) {
@@ -1050,17 +1107,19 @@ export class Engine {
       this.siteGroup = buildSite(project.site);
       this.scene.add(this.siteGroup);
       this.roads = roadSet(project.site);
+      this.rq = roadQuery(project.site);
       changed = true;
     }
+    if (this.roadView.update(project.site)) changed = true;
     if (this.props.sync(project.site.props, { levelHeight: 2.7, rise: 3, lights: false })) {
       changed = true;
       // props stand on the ground, which is a little higher on sidewalks
-      for (const e of this.props.entries.values()) e.holder.position.y = e.item.elevation + groundHeight(this.roads, e.item.x, e.item.y);
+      for (const e of this.props.entries.values()) e.holder.position.y = e.item.elevation + this.rq.groundAt(e.item.x, e.item.y);
     }
     if (this.plots.update(project.site, project.buildings)) changed = true;
 
     // lamps of the site and of every furnished building
-    const lampKey: unknown[] = [project.site.props, ...project.buildings.flatMap((b) => [b, this.buildings.get(b.id)?.levels[0]?.items.entries.size ?? 0])];
+    const lampKey: unknown[] = [project.site.props, project.site.streets, ...project.buildings.flatMap((b) => [b, this.buildings.get(b.id)?.levels[0]?.items.entries.size ?? 0])];
     if (lampKey.length !== this.lampKey.length || lampKey.some((v, i) => v !== this.lampKey[i])) {
       this.lampKey = lampKey;
       this.lights.setSources(this.collectLamps());
@@ -1125,7 +1184,7 @@ export class Engine {
         distance: l.distance * Math.sqrt(grow),
       });
     };
-    for (const f of project.site.props) add(f, { x: 0, y: 0, rotation: 0 }, groundHeight(this.roads, f.x, f.y), 0, this.props.entries.get(f.id)?.holder);
+    for (const f of project.site.props) add(f, { x: 0, y: 0, rotation: 0 }, this.rq.groundAt(f.x, f.y), 0, this.props.entries.get(f.id)?.holder);
     for (const b of project.buildings) {
       const bv = this.buildings.get(b.id);
       b.levels.forEach((lvl, i) => {
@@ -1134,6 +1193,7 @@ export class Engine {
         for (const entry of layer.entries.values()) add(entry.item, b, levelElevation(b, i), lvl.height - 2.7, entry.holder);
       });
     }
+    out.push(...this.roadView.lamps);
     return out;
   }
 
@@ -1142,13 +1202,22 @@ export class Engine {
     const { project } = useStore.getState();
     const world = emptyWorld();
     const roads = this.roads;
-    world.groundAt = (x, y) => groundHeight(roads, x, y);
+    const rq = this.rq;
+    world.groundAt = (x, y) => rq.groundAt(x, y);
     world.items = [];
     // sidewalks are raised: props standing on them rest on these (physics)
     world.raised = [];
     for (const [i, j] of project.site.roads) {
       for (const [x0, y0, x1, y1] of roadPieces(roads, i, j).sidewalk) world.raised.push([x0, y0, x1, y1, SIDEWALK_HEIGHT]);
     }
+    // the street network: bridge decks and ramps to stand / drive on, their barriers, the piers under
+    // them and the street furniture
+    const net = rq.walk();
+    world.raised.push(...net.raised);
+    addSurfaces(world, net.decks);
+    for (const b of net.barriers) world.walls.push({ a: b.a, b: b.b, half: b.half, y0: b.y0, y1: b.y1 });
+    for (const p of net.piers) world.boxes.push({ x: p.x, y: p.y, hw: p.hw, hd: p.hd, rotation: p.rotation, y0: p.y0, y1: p.y1 });
+    world.boxes.push(...this.roadView.boxes);
     world.surfaceAt = (x, y, feetY) => this.surfaceAt(x, y, feetY);
     world.occluders = [this.buildingsGroup];
 
@@ -1229,7 +1298,7 @@ export class Engine {
     const origin = { x: 0, y: 0, rotation: 0 };
     for (const f of project.site.props) {
       const entry = this.props.entries.get(f.id);
-      addItem(f, origin, groundHeight(roads, f.x, f.y), null, entry?.holder, null);
+      addItem(f, origin, rq.groundAt(f.x, f.y), null, entry?.holder, null);
       const def = getFurniture(f.catalogId);
       if (def?.vehicle && entry) world.vehicles.push({ id: f.id, def, holder: entry.holder });
     }
@@ -1239,7 +1308,7 @@ export class Engine {
       collideCircle(world, at, 0.35, h);
       return Math.hypot(at.x - x, at.y - y) < 0.3;
     });
-    this.traffic.setRoads(project.site.roads, world.groundAt, randomLook);
+    this.traffic.setRoads(project.site.roads, world.groundAt, randomLook, rq);
     world.boxes.push(...this.traffic.boxes);
     // every car on the street can be borrowed (its driver gets out), and the summoned vehicle joins in
     world.vehicles.push(...this.traffic.vehicles);
@@ -1284,6 +1353,7 @@ export class Engine {
 
   private onImpact = (e: ImpactEvent): void => {
     const plan = playCrash(e, this.interactions.particles, this.camera.position);
+    this.drive.onImpact(e, this.camera.position);
     if (plan.shake > 0) this.walk.shakeCamera(plan.shake);
     // a lamp post knocked over goes dark
     if (e.broke && e.kind !== 'player' && getFurniture(this.props.entries.get(e.id)?.item.catalogId ?? '')?.light && !this.brokenLamps.has(e.id)) {
@@ -1408,7 +1478,7 @@ export class Engine {
       const vs = this.vehicleStart;
       if (vs?.at) {
         start = { ...vs.at };
-        y = groundHeight(this.roads, start.x, start.y);
+        y = this.rq.groundAt(start.x, start.y);
         vs.heading ??= this.roadHeading(start);
         yaw = vs.heading + Math.PI;
       }
@@ -1422,6 +1492,7 @@ export class Engine {
       this.interactions.particles.setViewport(this.height * this.renderer.getPixelRatio(), this.camera.fov);
     } else {
       this.games.stop();
+      this.drive.reset();
       this.interactions.exitWalk();
       this.walk.disable();
       // play state: the summoned vehicle goes, borrowed cars go back to the traffic
@@ -1688,4 +1759,14 @@ function makeStars(): THREE.Points {
   p.visible = false;
   p.renderOrder = -1;
   return p;
+}
+
+/** the ground plane, `size` meters square (UVs in meters; tessellated so far-away depth stays precise) */
+function groundGeometry(size: number): THREE.BufferGeometry {
+  const n = Math.round((60 * size) / 900);
+  const g = new THREE.PlaneGeometry(size, size, n, n).rotateX(-Math.PI / 2);
+  const uv = g.attributes.uv;
+  const gp = g.attributes.position;
+  for (let i = 0; i < gp.count; i++) uv.setXY(i, gp.getX(i), gp.getZ(i));
+  return g;
 }

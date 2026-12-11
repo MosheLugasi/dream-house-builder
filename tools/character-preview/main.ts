@@ -17,12 +17,20 @@
  */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { Character } from '/src/render3d/Character.ts';
+import { Character, setRealisticBuildGap } from '/src/render3d/Character.ts';
+import { preloadHumans, setHumansEnabled } from '/src/render3d/character/human/asset.ts';
+import { useHumanWorker } from '/src/render3d/character/human/service.ts';
 import { DEFAULT_LOOK, type Activity, type BodyType, type CharacterLook, type Gesture, type Prop } from '/src/render3d/characterTypes.ts';
 import { randomLook } from '/src/render3d/character/options.ts';
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('mode') ?? 'lineup';
+// realistic bodies (default) or the procedural ones (&proc=1)
+if (q.get('proc') === '1') setHumansEnabled(false);
+else await preloadHumans();
+// deterministic: every body built at once, on this thread
+useHumanWorker(false);
+setRealisticBuildGap(0);
 const DT = 1 / 60;
 
 const canvas = document.getElementById('gl') as HTMLCanvasElement;

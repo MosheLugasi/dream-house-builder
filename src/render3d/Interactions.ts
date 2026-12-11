@@ -14,6 +14,7 @@ import { useMiniGame } from '../game/minigames/store';
 import type { Activity, Prop } from './Character';
 import { Particles, Screens, TV_CHANNELS, type Channel } from './fx';
 import { collideCircle, RADIUS, type Occupation, type OccupationFrame, type WalkController, type WalkWorld } from './WalkController';
+import { dodge } from './drive/dodge';
 
 interface RestXf {
   p: THREE.Vector3;
@@ -208,6 +209,7 @@ export const INSTRUMENT_KEYS = { piano: PIANO_KEYS, guitar: GUITAR_CHORDS, drums
 
 const tmpV = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
+const dodgeStep = { x: 0, y: 0 };
 const AX = new THREE.Vector3(1, 0, 0);
 const AY = new THREE.Vector3(0, 1, 0);
 const AZ = new THREE.Vector3(0, 0, 1);
@@ -621,6 +623,8 @@ export class Interactions {
       const special = walk.specialAction();
       const list: Choice[] = [{ id: 'vehicle', label: vehicle.label, icon: vehicle.icon, run: vehicle.run }];
       if (special) list.push({ id: 'special', label: special.label, icon: special.icon, run: special.run });
+      const fix = walk.repairAction();
+      if (fix) list.push({ id: 'repair', label: fix.label, icon: fix.icon, run: fix.run });
       return list;
     }
     if (walk.occupation) {
@@ -1626,8 +1630,14 @@ export class Interactions {
     const beforeY = pet.pos.y;
     pet.pos.x += Math.sin(pet.heading) * pet.speed * dt;
     pet.pos.y += Math.cos(pet.heading) * pet.speed * dt;
+    // a vehicle coming: out of its way at once (animals are never run over)
+    const mover = walk.vehicleMover;
+    if (mover && !bird && dodge(pet.pos, mover, dt, dodgeStep, pet.radius + 0.3)) {
+      pet.pos.x += dodgeStep.x;
+      pet.pos.y += dodgeStep.y;
+    }
     // keep out of the character's way
-    if (dMe < RADIUS + pet.radius) {
+    if (!mover && dMe < RADIUS + pet.radius) {
       const k = (RADIUS + pet.radius - dMe) / Math.max(dMe, 1e-3);
       pet.pos.x -= (me.x - pet.pos.x) * k;
       pet.pos.y -= (me.y - pet.pos.y) * k;

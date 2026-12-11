@@ -36,6 +36,7 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
   borrowed (traffic) vehicles are play state (`WalkVehicle.transient`), never written to `Project`. Mini-games use
   `engine.summonVehicle(catalogId, { at?, heading?, mount? })` / `dismissVehicle()`; spawn / exit spots come from
   `render3d/vehicleSpots.ts` (never in walls, boxes, water). Q = siren / tune (`VehicleSpec.special`), H = horn.
+- Driving: motor vehicles run the pure `physics/vehicleSim.ts` (params derived from the catalog in `physics/vehicleParams.ts`) through `render3d/drive/MotorDriver.ts`; Space = handbrake (bikes and boards hop). Damage (`physics/damage.ts`, reads `userData.vehiclePart` tags), tyre marks and repairs (X) are play state in `render3d/drive/`; the easy / realistic assist is a device setting (`store/driveSettings.ts`, localStorage `dhb.drive`).
 - Placed items can be resized and mirrored (`item.size`, `item.mirror`); always read sizes through `itemSize(def, item)` and
   item-local points through `src/catalog/placed.ts` (never `def.size` / `def.seats` / `def.light` directly for a placed item).
   `parametric` items rebuild at the size and publish `userData.anchors`; the rest are stretched (docs/catalog-authoring.md).
@@ -54,6 +55,8 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
 - Quality: "auto" (default) starts by the device tier (`render3d/render/deviceTier.ts`) and steps down / carefully back up via
   `render3d/render/AdaptiveQuality.ts`; the idle editor draws every other frame. Downloads follow the network tier
   (`src/assets/tiers.ts`): every new texture needs a `*-lo.webp` half-size copy (`loader.ts#tieredPath`).
+- Streets: grid cells `Site.roads` + the optional network `Site.streets` (curves, junctions, roundabouts, bridges); every consumer
+  reads both through `model/roads/query.ts#roadQuery(site)` (ground, lanes, walk decks). 3D `render3d/roads/`, editing `model/roads/edit.ts`.
 - Neighborhood mini-games: `src/game/minigames/` (contract `types.ts`, one folder per game, venues installed into plots by
   `plots.ts#installVenue`, runtime `render3d/MiniGames.ts`). Game modules are imported by `sampleProject()`: never import
   `store/store.ts` from them at module level (circular import) – use the `MiniGameContext`. Vehicle games list their

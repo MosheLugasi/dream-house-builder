@@ -45,6 +45,32 @@ interface Item {
   insts: Inst[];
   /** meshes under the root when it was batched (models that load later change it: then re-batch) */
   meshes: number;
+  /** levels of detail under the root (see `Lod`) */
+  lods: Lod[];
+}
+
+/**
+ * An item with two levels of detail (the city buildings): a node with `userData.lodDistance` and two child
+ * groups `lod-near` / `lod-far`. Beyond the distance the far group is shown instead of the near one.
+ */
+interface Lod {
+  node: THREE.Object3D;
+  near: THREE.Object3D;
+  far: THREE.Object3D;
+  dist: number;
+  isFar: boolean;
+}
+
+function findLods(root: THREE.Object3D): Lod[] {
+  const out: Lod[] = [];
+  root.traverse((o) => {
+    const dist = o.userData?.lodDistance;
+    if (typeof dist !== 'number') return;
+    const near = o.children.find((c) => c.name === 'lod-near');
+    const far = o.children.find((c) => c.name === 'lod-far');
+    if (near && far) out.push({ node: o, near, far, dist, isFar: far.visible && !near.visible });
+  });
+  return out;
 }
 
 const countMeshes = (root: THREE.Object3D): number => {
@@ -98,7 +124,9 @@ export class StaticBatches {
   enabled = true;
   private frame = 0;
   /** instances and draw calls of the last frame (diagnostics) */
-  stats = { meshes: 0, batches: 0, culled: 0 };
+  stats = { meshes: 0, batches: 0, culled: 0, lodFar: 0 };
+  /** scales the level-of-detail distances (lower = the far models sooner) */
+  lodScale = 1;
 
   constructor() {
     this.group.name = 'static-batches';
@@ -108,7 +136,7 @@ export class StaticBatches {
   add(id: string, root: THREE.Object3D): void {
     this.remove(id);
     if (!this.enabled) return;
-    const item: Item = { root, insts: [], meshes: countMeshes(root) };
+    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root) };
     root.updateWorldMatrix(true, true);
     root.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -238,7 +266,21 @@ export class StaticBatches {
     const min = this.minSize;
     let meshes = 0;
     let culled = 0;
+    let lodFar = 0;
     for (const [id, item] of this.items) {
+      // levels of detail first (they decide which meshes the scene graph shows)
+      for (const lod of item.lods) {
+        const e = lod.node.matrixWorld.elements;
+        const dist = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z);
+        const limit = lod.dist * this.lodScale;
+        const far = lod.isFar ? dist > limit * 0.92 : dist > limit;
+        if (far !== lod.isFar) {
+          lod.isFar = far;
+          lod.near.visible = !far;
+          lod.far.visible = far;
+        }
+        if (far) lodFar++;
+      }
       for (let i = 0; i < item.insts.length; i++) {
         const inst = item.insts[i];
         const mesh = inst.mesh;
@@ -278,6 +320,7 @@ export class StaticBatches {
     }
     this.stats.meshes = meshes;
     this.stats.culled = culled;
+    this.stats.lodFar = lodFar;
     this.stats.batches = this.batches.size;
   }
 

@@ -1,5 +1,6 @@
 import type { FurnitureItem, Project } from '../model/types';
 import { sanitizeBalconies } from '../model/balcony';
+import { sanitizeStreets } from '../model/roads/types';
 
 /**
  * Local persistence (localStorage) + backup files.
@@ -222,7 +223,7 @@ export function watchOtherTabs(onChange: (id: string, rev: string | undefined, b
 /** Optional per-item size / mirror (added within v2): drop anything that is not a sane value. */
 function cleanItem(f: FurnitureItem): void {
   const sz = f.size as unknown;
-  const ok = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0.005 && v < 100;
+  const ok = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0.005 && v < 1000;
   if (sz !== undefined) {
     const o = sz as Record<string, unknown> | null;
     if (!o || typeof o !== 'object' || !ok(o.w) || !ok(o.d) || !ok(o.h)) delete f.size;
@@ -252,6 +253,10 @@ export function parseProject(raw: string): Project {
   site.areas ??= [];
   site.props ??= [];
   site.props.forEach(cleanItem);
+  // the street network (optional): drop what does not hold together
+  const streets = sanitizeStreets(site.streets);
+  if (streets) site.streets = streets;
+  else delete site.streets;
   data.site = site as Project['site'];
   for (const b of data.buildings) {
     if (!Array.isArray(b.levels) || !b.levels.length) throw new Error('קובץ פגום: חסרות קומות');
