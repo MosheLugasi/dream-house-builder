@@ -124,3 +124,22 @@ Downsampled from 2k to 1k (equirectangular Radiance `.hdr`).
 | `kloofendal_48d_partly_cloudy_puresky_1k.hdr` (day) | https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky (M) | Greg Zaal, Poly Haven | CC0 1.0 |
 | `highway_bridge_sunset_1k.hdr` (sunset) | https://polyhaven.com/a/highway_bridge_sunset (M) | Dario Barresi, Jenelle van Heerden, Poly Haven | CC0 1.0 |
 | `modern_buildings_night_1k.hdr` (night) | https://polyhaven.com/a/modern_buildings_night (M) | Greg Zaal, Poly Haven | CC0 1.0 |
+
+## People – `people/` (CC0)
+
+The realistic characters are built from the MakeHuman assets, all released under **CC0 1.0** ("The base mesh and
+proxies, targets and modifiers, textures, rigs […] have been released under CC0 1.0 Universal" – LICENSE.md of both
+repositories): https://github.com/makehumancommunity/makehuman (`makehuman/data`, commit a8bc2d5) and
+https://github.com/makehumancommunity/mpfb2 (`src/mpfb/data`, commit 3dd4b20). No MakeHuman / MPFB code is used.
+Generated offline by `tools/people/build-humans.mjs` and `tools/people/bake-textures.py` (not shipped).
+
+| File | Made from | Licence |
+|---|---|---|
+| `humans.bin` (gzip) | MPFB2 base mesh `3dobjs/base.obj` (hm08: body, eyelash and skirt / hair helper groups), `targets/macrodetails` (gender, age, muscle, weight, height, proportions, ethnic mixes for the face shapes), default rig weights `rigs/standard/weights.default.json`; MakeHuman high-poly eye proxy `eyes/high-poly` | CC0 1.0 |
+| `skin.webp`, `skin-lo.webp`, `skin-mask.webp`, `skin-mask-lo.webp` | MPFB2 masks `textures/mpfb_lips.jpg`, `mpfb_eyelids.jpg`, `mpfb_ears.jpg`, `mpfb_fingernails.jpg`, `mpfb_toenails.jpg` + procedural detail, eyebrows, beard area | CC0 1.0 |
+| `eye.webp`, `eye-lo.webp` | MakeHuman `eyes/materials/brown_eye.png` (iris desaturated for tinting, iris mask in alpha) | CC0 1.0 |
+| `lashes.webp`, `lashes-lo.webp`, `knit.webp`, `denim.webp`, `fleece.webp`, `pores.webp` (+ `-lo`) | procedural (eyelash strands in the hm08 eyelash UVs, tiling fabric / pore normal maps) | CC0 1.0 |
+
+Changes: the macro targets mixed into girl / boy / woman / man and four builds (regular, slim, heavy, athletic),
+re-posed into the game's rest pose, the rig weights folded onto the game's 30-bone rig, decimated into levels of
+detail (meshoptimizer), quantised; textures resized and converted to WebP.

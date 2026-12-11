@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Activity, CharacterMotion, Gesture, Pose, VehicleRig } from '../characterTypes';
-import type { BodyBuild } from './assemble';
+import type { RigBuild } from './assemble';
 import { B, clamp01, lerp, smooth } from './builder';
 
 /**
@@ -132,7 +132,7 @@ export class Animator {
   rig: VehicleRig = {};
 
   private bones: THREE.Bone[];
-  private bb: BodyBuild;
+  private bb: RigBuild;
   private off: THREE.Vector3[] = [];
   private L1: number;
   private L2: number;
@@ -190,7 +190,7 @@ export class Animator {
   private P = new Float32Array(I.N);
   private T = new Float32Array(I.N);
 
-  constructor(bones: THREE.Bone[], bb: BodyBuild) {
+  constructor(bones: THREE.Bone[], bb: RigBuild) {
     this.bones = bones;
     this.bb = bb;
     this.seed = 1234567 + 7919 * instanceCounter++;
@@ -206,7 +206,7 @@ export class Animator {
   }
 
   /** Point the animator at a new rig (after the look changed) keeping the motion state. */
-  rebind(bones: THREE.Bone[], bb: BodyBuild): void {
+  rebind(bones: THREE.Bone[], bb: RigBuild): void {
     this.bones = bones;
     this.bb = bb;
     const s = bb.spec;

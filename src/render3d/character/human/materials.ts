@@ -1,0 +1,233 @@
+/**
+ * Materials of the realistic characters, shared per colour (reference counted). Skin: the baked detail texture
+ * (a ratio around 0.5 = ×1) tinted by the skin colour, eyebrows / stubble in the hair colour from a mask, fine pores
+ * and a wrap-lighting term that lets light bleed reddish past the terminator (a cheap stand-in for subsurface
+ * scattering). Eyes: one eyeball texture whose iris is tinted by the eye colour. Eyelashes: alpha-tested strands.
+ * Clothes: tiling fabric normal maps. Every variant of a kind shares one shader program.
+ */
+import * as THREE from 'three';
+import type { CharacterLook } from '../../characterTypes';
+import { SLOTS, type Slot } from '../builder';
+import { DEFAULT_EYES, acquireMaterials, releaseMaterials } from '../materials';
+import { humanTextures } from './asset';
+
+interface Entry {
+  mat: THREE.Material;
+  refs: number;
+}
+const cache = new Map<string, Entry>();
+
+const SOCK = '#f2f1ec';
+const SOLE = '#eeece4';
+
+const SKIN_DIFFUSE = THREE.ShaderChunk.lights_physical_pars_fragment.replace(
+  'reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );',
+  `#ifdef HUMAN_SKIN
+	float nlRaw = dot( geometryNormal, directLight.direction );
+	vec3 sssW = vec3( 0.42, 0.2, 0.14 );
+	vec3 wrapped = clamp( ( vec3( nlRaw ) + sssW ) / ( 1.0 + sssW ), 0.0, 1.0 );
+	reflectedLight.directDiffuse += wrapped * directLight.color * diffuseBRDF * ( 1.0 - F );
+	#else
+	reflectedLight.directDiffuse += irradiance * diffuseBRDF * ( 1.0 - F );
+	#endif`,
+);
+
+type Fabric = 'knit' | 'denim' | 'fleece';
+/** texture repeats per meter of the garments' UVs (`build.ts` maps them in meters) */
+const FABRIC_REPEAT: Record<Fabric, number> = { knit: 34, denim: 26, fleece: 18 };
+
+export function fabricOf(key: string, look: CharacterLook): Fabric {
+  if (key === 'top') return look.topStyle === 'hoodie' ? 'fleece' : 'knit';
+  return look.bottomStyle === 'skirt' || look.topStyle === 'dress' ? 'knit' : 'denim';
+}
+
+function linear(hex: string): THREE.Color {
+  return new THREE.Color(hex);
+}
+
+/** cache key of a material (everything that makes it differ) */
+function keyOf(name: string, look: CharacterLook): string {
+  switch (name) {
+    case 'skin':
+      return `skin|${look.skin}|${look.hair}|${look.body}`;
+    case 'eye':
+      return `eye|${look.eyes ?? DEFAULT_EYES}`;
+    case 'lashes':
+      return `lashes|${look.hair}`;
+    case 'top':
+      return `top|${look.top}|${fabricOf('top', look)}`;
+    case 'bottom':
+      return `bottom|${look.bottom}|${fabricOf('bottom', look)}`;
+    case 'shoes':
+      return `shoes|${look.shoes}`;
+    case 'sock':
+      return 'sock';
+    case 'sole':
+      return 'sole';
+    default:
+      return name;
+  }
+}
+
+function skinMaterial(look: CharacterLook): THREE.Material {
+  const tx = humanTextures;
+  const m = new THREE.MeshStandardMaterial({ color: look.skin, roughness: 0.52, metalness: 0 });
+  m.name = 'human-skin';
+  m.defines = { HUMAN_SKIN: '' };
+  if (tx.skin && tx.skinMask) {
+    m.map = tx.skin;
+    m.userData.skinMask = tx.skinMask;
+  }
+  if (tx.pores) {
+    tx.pores.repeat.set(26, 26);
+    m.normalMap = tx.pores;
+    m.normalScale.set(0.14, 0.14);
+  }
+  const child = look.body === 'girl' || look.body === 'boy';
+  const brow = new THREE.Color(look.hair).lerp(new THREE.Color('#1c1410'), 0.25);
+  const uniforms = {
+    browColor: { value: brow },
+    browAmount: { value: child ? 0.62 : look.body === 'woman' ? 0.85 : 1.0 },
+    beardAmount: { value: look.body === 'man' ? 0.16 : 0 },
+    skinMask: { value: tx.skinMask },
+  };
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <lights_physical_pars_fragment>', SKIN_DIFFUSE)
+      .replace(
+        'void main() {',
+        'uniform vec3 browColor;\nuniform float browAmount;\nuniform float beardAmount;\n#ifdef USE_MAP\nuniform sampler2D skinMask;\n#endif\nvoid main() {',
+      )
+      .replace(
+        '#include <map_fragment>',
+        `float lipMask = 0.0;
+#ifdef USE_MAP
+	diffuseColor.rgb *= texture2D( map, vMapUv ).rgb * 2.0;
+	vec3 skm = texture2D( skinMask, vMapUv ).rgb;
+	diffuseColor.rgb = mix( diffuseColor.rgb, browColor, clamp( skm.r * browAmount, 0.0, 1.0 ) );
+	diffuseColor.rgb = mix( diffuseColor.rgb, browColor * 0.8, clamp( skm.g * beardAmount, 0.0, 1.0 ) );
+	lipMask = skm.b;
+#endif`,
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n\troughnessFactor = mix( roughnessFactor, 0.36, lipMask );');
+  };
+  m.customProgramCacheKey = () => 'human-skin-1';
+  return m;
+}
+
+function eyeMaterial(look: CharacterLook): THREE.Material {
+  const m = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.07, metalness: 0, envMapIntensity: 1.2 });
+  m.name = 'human-eye';
+  const tex = humanTextures.eye;
+  if (tex) m.map = tex;
+  const iris = { value: linear(look.eyes ?? DEFAULT_EYES) };
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.irisColor = iris;
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform vec3 irisColor;\nvoid main() {').replace(
+      '#include <map_fragment>',
+      `#ifdef USE_MAP
+	vec4 eyeTex = texture2D( map, vMapUv );
+	diffuseColor.rgb *= mix( eyeTex.rgb, irisColor * eyeTex.rgb * 3.6, eyeTex.a );
+#endif`,
+    );
+  };
+  m.customProgramCacheKey = () => 'human-eye-1';
+  return m;
+}
+
+function create(name: string, look: CharacterLook): THREE.Material {
+  const tx = humanTextures;
+  switch (name) {
+    case 'skin':
+      return skinMaterial(look);
+    case 'eye':
+      return eyeMaterial(look);
+    case 'lashes': {
+      const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.hair).lerp(new THREE.Color('#0d0a08'), 0.7), roughness: 0.7, side: THREE.DoubleSide });
+      m.name = 'human-lashes';
+      if (tx.lashes) {
+        m.map = tx.lashes;
+        m.alphaTest = 0.4;
+      } else m.visible = false;
+      return m;
+    }
+    case 'top':
+    case 'bottom': {
+      const fabric = fabricOf(name, look);
+      const m = new THREE.MeshStandardMaterial({
+        color: name === 'top' ? look.top : look.bottom,
+        roughness: fabric === 'denim' ? 0.88 : 0.92,
+        metalness: 0,
+        side: THREE.DoubleSide,
+      });
+      m.name = `human-${name}`;
+      const nm = tx[fabric];
+      if (nm) {
+        nm.repeat.set(FABRIC_REPEAT[fabric], FABRIC_REPEAT[fabric]);
+        m.normalMap = nm;
+        m.normalScale.set(0.55, 0.55);
+      }
+      if (fabric === 'fleece' || fabric === 'knit') {
+        // a soft sheen at grazing angles, like fibres catching the light
+        m.roughness = 0.95;
+      }
+      return m;
+    }
+    case 'shoes': {
+      const m = new THREE.MeshStandardMaterial({ color: look.shoes, roughness: 0.6, metalness: 0 });
+      m.name = 'human-shoes';
+      return m;
+    }
+    case 'sock': {
+      const m = new THREE.MeshStandardMaterial({ color: SOCK, roughness: 0.95, metalness: 0, side: THREE.DoubleSide });
+      if (tx.knit) m.normalMap = tx.knit;
+      m.name = 'human-sock';
+      return m;
+    }
+    case 'sole': {
+      const m = new THREE.MeshStandardMaterial({ color: SOLE, roughness: 0.75, metalness: 0 });
+      m.name = 'human-sole';
+      return m;
+    }
+  }
+  return new THREE.MeshStandardMaterial({ color: '#ff00ff' });
+}
+
+/** The materials for a merged character geometry's material keys (`HumanBuild.mats`), in order. */
+export function acquireHumanMaterials(look: CharacterLook, names: string[]): THREE.Material[] {
+  let proc: THREE.MeshStandardMaterial[] | null = null;
+  const out = names.map((name) => {
+    if (name.startsWith('proc-')) {
+      proc ??= acquireMaterials(look);
+      return proc[SLOTS.indexOf(name.slice(5) as Slot)];
+    }
+    const key = keyOf(name, look);
+    let e = cache.get(key);
+    if (!e) {
+      e = { mat: create(name, look), refs: 0 };
+      cache.set(key, e);
+    }
+    e.refs++;
+    return e.mat;
+  });
+  return out;
+}
+
+export function releaseHumanMaterials(look: CharacterLook, names: string[]): void {
+  let proc = false;
+  for (const name of names) {
+    if (name.startsWith('proc-')) {
+      proc = true;
+      continue;
+    }
+    const key = keyOf(name, look);
+    const e = cache.get(key);
+    if (!e) continue;
+    if (--e.refs <= 0) {
+      e.mat.dispose();
+      cache.delete(key);
+    }
+  }
+  if (proc) releaseMaterials(look);
+}
