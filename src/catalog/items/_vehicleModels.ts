@@ -1093,7 +1093,13 @@ export function modelMoto(rig: MotoRig, model: MotoModel, c: Colors): void {
   }
   rig.root.userData.ready = hasDom && !warmBuild
     ? loadCarModel(model.file)
-        .then((m) => attachMoto(rig, m, model, c))
+        .then((m) => new Promise<void>((resolve) => applySoon(() => {
+          try {
+            attachMoto(rig, m, model, c);
+          } finally {
+            resolve();
+          }
+        }, placeOf(rig.root))))
         .catch(() => undefined)
     : Promise.resolve();
 }
