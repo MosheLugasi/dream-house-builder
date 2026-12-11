@@ -166,6 +166,8 @@ function tieRing(b: Builder, c: V3, axis: V3, r: number, w: W, col: RGB = WHITE)
 }
 
 export function buildHair(b: Builder, h: HeadCtx, style: HairStyle, cap: boolean, bow: boolean): HairInfo {
+  // (the realistic characters' bob and buzz cut: the short cut here)
+  if (style === 'bob' || style === 'buzz') style = 'short';
   const { s, abs, scalp, u } = h;
   const kid = s.child;
   const info: HairInfo = {

@@ -32,6 +32,8 @@ export const FACE_OPTIONS: Option<'0' | '1' | '2' | '3'>[] = [
 export const HAIR_STYLE_OPTIONS: Option<HairStyle>[] = [
   { id: 'ponytail', label: 'קוקו' },
   { id: 'short', label: 'קצר' },
+  { id: 'bob', label: 'קארה' },
+  { id: 'buzz', label: 'קצוץ' },
   { id: 'long', label: 'ארוך' },
   { id: 'bun', label: 'פקעת' },
   { id: 'curly', label: 'מתולתל' },

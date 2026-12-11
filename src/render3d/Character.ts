@@ -29,7 +29,7 @@ import { specOf } from './character/spec';
 export { DEFAULT_LOOK } from './characterTypes';
 export type { Activity, BodyBuildStyle, CharacterLook, CharacterMotion, Gesture, HairStyle, LegacyLook, Pose, Prop, VehicleRig } from './characterTypes';
 
-const HAIR_STYLES: HairStyle[] = ['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald'];
+const HAIR_STYLES: HairStyle[] = ['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald', 'bob', 'buzz'];
 const BUILD_STYLES: BodyBuildStyle[] = ['regular', 'slim', 'heavy', 'athletic'];
 /** face shapes of the realistic bodies (`CharacterLook.face`) */
 const FACE_SHAPES = 4;

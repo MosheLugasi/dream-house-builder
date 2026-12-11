@@ -13,10 +13,11 @@ import type { BodyType, BottomStyle, CharacterLook, TopStyle } from '../../chara
 import { B, Builder, SLOTS, type W, clamp01, lerp, smooth } from '../builder';
 import { buildBackpack, buildHoodieExtras } from '../body';
 import { type HairInfo, buildHair } from '../hair';
-import { HEAD_ZC, buildCap, buildGlasses, type HeadCtx } from '../head';
+import { HEAD_ZC, buildCap, buildGlasses, capLineY, type HeadCtx } from '../head';
 import { type Spec, specOf } from '../spec';
 import type { BuildName, HumanData, MeasuredSpec, PartName } from './data';
-import { type PartGeometry, WMesh, type WVert, addRims, boundaryEdges, cutMesh, mixWeights, toGeometry } from './mesh';
+import type { HairProxy, HairProxyName } from './hairData';
+import { type PartGeometry, type V3, WMesh, type WVert, addRims, boundaryEdges, cutMesh, mixWeights, toGeometry } from './mesh';
 
 /** A built body as plain data (what the worker sends back). */
 export interface HumanArrays {
@@ -1100,7 +1101,15 @@ export function buildHumanArrays(data: HumanData, look: CharacterLook): HumanArr
   const head = headContext(data, v, spec, ms, top, surf.shirtR);
   const cap = look.accessory === 'cap';
   const b = new Builder();
-  const hairInfo = buildHair(b, head, look.hairStyle, cap, look.accessory === 'bow');
+  const proxy = hairProxyOf(data, look);
+  let hairInfo: HairInfo;
+  if (proxy) {
+    const centre = head.abs([0, 0.6, HEAD_ZC]);
+    parts.push(hairCards(data, v, proxy, ms, centre, cap ? head : null));
+    hairInfo = { pivotA: head.abs([0, 0.7, -0.45]), pivotB: head.abs([0, 0.4, -0.6]), parentA: 'head', chain: true, swing: 0 };
+    // (the bow on its own: a bald head with a bow)
+    if (look.accessory === 'bow') buildHair(b, head, 'bald', cap, true);
+  } else hairInfo = buildHair(b, head, look.hairStyle, cap, look.accessory === 'bow');
   if (look.accessory === 'glasses') buildGlasses(b, head);
   if (cap) buildCap(b, head);
   // (a little off the fabric: its surface between the measured samples may bulge more)
@@ -1125,6 +1134,166 @@ export function buildHumanArrays(data: HumanData, look: CharacterLook): HumanArr
     hair: hairInfo,
     ...merged,
   };
+}
+
+// ---- hair cards ---------------------------------------------------------------------------------------------------------
+
+/** The hair cards for a look (null: the procedural hair: bald, or no hair data). */
+function hairProxyOf(data: HumanData, look: CharacterLook): HairProxy | null {
+  const hair = data.hair;
+  if (!hair) return null;
+  const fem = look.body === 'girl' || look.body === 'woman';
+  const name: HairProxyName | null =
+    look.hairStyle === 'short' ? (fem ? 'short-f' : 'short-m')
+    : look.hairStyle === 'bob' ? 'bob'
+    : look.hairStyle === 'buzz' ? 'buzz'
+    : look.hairStyle === 'long' ? 'long'
+    : look.hairStyle === 'ponytail' ? 'ponytail'
+    : look.hairStyle === 'bun' ? 'bun'
+    : look.hairStyle === 'curly' ? 'afro'
+    : look.hairStyle === 'braids' ? 'braid'
+    : null;
+  return name ? (hair.styles.get(name) ?? null) : null;
+}
+
+/**
+ * Fit hair cards to a variant: every proxy vertex is a weighted sum of three pool vertices plus an offset scaled
+ * by the head's size along each axis. Skin weights come from the reference vertices; hair below the jaw follows
+ * the neck and then the chest (it lies on the shoulders and the back). Normals lean outwards from the head (soft,
+ * no flat cards).
+ */
+function hairCards(data: HumanData, v: Variant, h: HairProxy, ms: MeasuredSpec, centre: V3, capHead: HeadCtx | null): PartGeometry {
+  const P = v.pos;
+  const k = ms.H / 1.78;
+  const sc = h.scale.map(([a, b, f], c) => Math.abs(P[a * 3 + c] - P[b * 3 + c]) / f);
+  const n = h.proxyVerts;
+  const pos = new Float32Array(n * 3);
+  const si: [number, number, number, number][] = [];
+  const sw: [number, number, number, number][] = [];
+  const bw = new Map<number, number>();
+  for (let i = 0; i < n; i++) {
+    bw.clear();
+    for (let c = 0; c < 3; c++) {
+      let x = h.d[i * 3 + c] * sc[c];
+      for (let r = 0; r < 3; r++) x += h.w[i * 3 + r] * P[h.ref[i * 3 + r] * 3 + c];
+      pos[i * 3 + c] = x;
+    }
+    for (let r = 0; r < 3; r++) {
+      const w = Math.max(0, h.w[i * 3 + r]);
+      const p = h.ref[i * 3 + r];
+      for (let q = 0; q < 4; q++) {
+        const sk = data.skinWeight[p * 4 + q];
+        if (sk) bw.set(data.skinIndex[p * 4 + q], (bw.get(data.skinIndex[p * 4 + q]) ?? 0) + (w * sk) / 255);
+      }
+    }
+    // below the jaw: the head's share hands over to the neck, then to the chest
+    const y = pos[i * 3 + 1];
+    const head = smooth(ms.shoulderY + 0.01 * k, ms.chinY + 0.01 * k, y);
+    const chest = smooth(ms.chinY - 0.04 * k, ms.shoulderY - 0.06 * k, y);
+    let total = 0;
+    for (const w of bw.values()) total += w;
+    const hs = total > 0 ? (bw.get(B.head) ?? 0) / total : 1;
+    const out = new Map<number, number>();
+    for (const [bone, w] of bw) if (bone !== B.head) out.set(bone, (w / (total || 1)) * head);
+    out.set(B.head, hs * head);
+    out.set(B.neck, (out.get(B.neck) ?? 0) + (1 - head) * (1 - chest));
+    out.set(B.chest, (out.get(B.chest) ?? 0) + (1 - head) * chest);
+    const list = [...out].filter(([, w]) => w > 1e-3).sort((a, b) => b[1] - a[1]).slice(0, 4);
+    const sum = list.reduce((s0, [, w]) => s0 + w, 0) || 1;
+    const a: [number, number, number, number] = [B.head, 0, 0, 0];
+    const b: [number, number, number, number] = [0, 0, 0, 0];
+    list.forEach(([bone, w], q) => {
+      a[q] = bone;
+      b[q] = w / sum;
+    });
+    if (!list.length) b[0] = 1;
+    si.push(a);
+    sw.push(b);
+  }
+  // under a cap: the hair above its edge is pressed flat inside the cap's dome (`buildCap`)
+  if (capHead) {
+    const o = capHead.abs([0, 0, 0]);
+    const u = capHead.u;
+    const C = [0, 0.5, HEAD_ZC];
+    for (let i = 0; i < n; i++) {
+      const hx = pos[i * 3] / u;
+      const hy = (pos[i * 3 + 1] - o[1]) / u;
+      const hz = (pos[i * 3 + 2] - o[2]) / u;
+      const th = Math.atan2(hx, hz - HEAD_ZC);
+      const line = capLineY(th);
+      const f = smooth(line - 0.1, line + 0.02, hy);
+      if (f <= 0) continue;
+      // the skull's surface on the ray from the cap's centre through the vertex (a fraction of the way)
+      let lo = 0;
+      let hi = 1.5;
+      for (let it = 0; it < 14; it++) {
+        const mid = (lo + hi) / 2;
+        const qy = C[1] + (hy - C[1]) * mid;
+        const qr = Math.hypot(C[0] + (hx - C[0]) * mid, C[2] + (hz - C[2]) * mid - HEAD_ZC);
+        const sp = capHead.scalp(th, qy);
+        if (qy > 1.0 || qr > Math.hypot(sp[0], sp[2] - HEAD_ZC)) hi = mid;
+        else lo = mid;
+      }
+      const dv = Math.hypot(hx - C[0], hy - C[1], hz - C[2]) || 1;
+      // just outside the skull (the cap stands 0.034 out)
+      const lim = lo + 0.016 / dv;
+      if (lim >= 1) continue;
+      const t = 1 + (lim - 1) * f;
+      pos[i * 3] = (C[0] + (hx - C[0]) * t) * u;
+      pos[i * 3 + 1] = o[1] + (C[1] + (hy - C[1]) * t) * u;
+      pos[i * 3 + 2] = o[2] + (C[2] + (hz - C[2]) * t) * u;
+    }
+  }
+  // normals: the cards' own (turned outwards) blended with the direction away from the head (an axis below it)
+  const radial = (i: number): V3 => {
+    const x = pos[i * 3];
+    const y = pos[i * 3 + 1];
+    const z = pos[i * 3 + 2];
+    const dx = x - centre[0];
+    const dy = y > centre[1] ? y - centre[1] : 0;
+    const dz = z - centre[2];
+    const l = Math.hypot(dx, dy, dz) || 1;
+    return [dx / l, dy / l, dz / l];
+  };
+  const acc = new Float32Array(n * 3);
+  const t0 = h.lods[0];
+  for (let i = 0; i < t0.length; i += 3) {
+    const ia = h.src[t0[i]];
+    const ib = h.src[t0[i + 1]];
+    const ic = h.src[t0[i + 2]];
+    const e1 = [pos[ib * 3] - pos[ia * 3], pos[ib * 3 + 1] - pos[ia * 3 + 1], pos[ib * 3 + 2] - pos[ia * 3 + 2]];
+    const e2 = [pos[ic * 3] - pos[ia * 3], pos[ic * 3 + 1] - pos[ia * 3 + 1], pos[ic * 3 + 2] - pos[ia * 3 + 2]];
+    let fn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const r = radial(ia);
+    if (fn[0] * r[0] + fn[1] * r[1] + fn[2] * r[2] < 0) fn = [-fn[0], -fn[1], -fn[2]];
+    for (const q of [ia, ib, ic]) {
+      acc[q * 3] += fn[0];
+      acc[q * 3 + 1] += fn[1];
+      acc[q * 3 + 2] += fn[2];
+    }
+  }
+  const m = new WMesh(3);
+  for (let j = 0; j < h.verts; j++) {
+    const i = h.src[j];
+    const r = radial(i);
+    const l = Math.hypot(acc[i * 3], acc[i * 3 + 1], acc[i * 3 + 2]) || 1;
+    const nx = 0.4 * (acc[i * 3] / l) + 0.6 * r[0];
+    const ny = 0.4 * (acc[i * 3 + 1] / l) + 0.6 * r[1];
+    const nz = 0.4 * (acc[i * 3 + 2] / l) + 0.6 * r[2];
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    m.add({
+      p: [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]],
+      n: [nx / nl, ny / nl, nz / nl],
+      uv: [h.uv[j * 2] / 65535, h.uv[j * 2 + 1] / 65535],
+      si: si[i],
+      sw: sw[i],
+      key: -1 - j,
+    });
+  }
+  h.lods.forEach((t, level) => {
+    for (let i = 0; i < t.length; i += 3) m.tri(level, t[i], t[i + 1], t[i + 2]);
+  });
+  return toGeometry(m, [`hair:${h.name}`]);
 }
 
 /** The body with the hidden triangles left out of every level (vertices are shared). */
@@ -1365,7 +1534,8 @@ function headContext(data: HumanData, v: Variant, spec: Spec, ms: MeasuredSpec, 
     const tc = fc - c0;
     const r = (aa: number, cc: number) => tab[aa * NY + cc];
     let out = lerp(lerp(r(a0, c0), r(a1, c0), ta), lerp(r(a0, c1), r(a1, c1), ta), tc);
-    if (y > 0.86 * crown) out *= Math.sqrt(Math.max(0, 1 - Math.pow((y - 0.86 * crown) / (0.14 * crown), 2))) * 0.35 + 0.65 * smooth(crown, 0.86 * crown, y);
+    // (the table measured the skull up to its top: only above it the radius closes)
+    if (y > crown) out *= Math.sqrt(Math.max(0, 1 - Math.pow((y - crown) / (0.05 * crown), 2)));
     return out;
   };
   const abs = (p: readonly [number, number, number]): [number, number, number] => [p[0] * u, chinY + p[1] * u, z0 + p[2] * u];

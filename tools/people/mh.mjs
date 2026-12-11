@@ -175,3 +175,28 @@ export function fitProxy(clo, pos) {
 export function listDir(dir) {
   return existsSync(dir) ? readdirSync(dir) : [];
 }
+
+// ---- the vertex pool of humans.bin: base mesh vertices of these groups, in this order (+ the eye proxy after them) ----
+export const LASH_GROUPS = ['helper-l-eyelashes-1', 'helper-l-eyelashes-2', 'helper-r-eyelashes-1', 'helper-r-eyelashes-2'];
+export const PART_GROUPS = {
+  body: ['body'],
+  lashes: LASH_GROUPS,
+  skirt: ['helper-skirt'],
+  hair: ['helper-hair'],
+};
+/** `map`: pool index of every base mesh vertex (-1: not in the pool); `list`: base vertex of every pool index. */
+export function poolOfBase(obj, groups) {
+  const map = new Int32Array(obj.v.length / 3).fill(-1);
+  const list = [];
+  for (const gs of Object.values(PART_GROUPS)) {
+    for (const g of gs) {
+      for (const v of groups.get(g)) {
+        if (map[v] < 0) {
+          map[v] = list.length;
+          list.push(v);
+        }
+      }
+    }
+  }
+  return { map, list };
+}

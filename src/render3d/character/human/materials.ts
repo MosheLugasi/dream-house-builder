@@ -9,7 +9,8 @@ import * as THREE from 'three';
 import type { CharacterLook } from '../../characterTypes';
 import { SLOTS, type Slot } from '../builder';
 import { DEFAULT_EYES, acquireMaterials, releaseMaterials } from '../materials';
-import { humanTextures } from './asset';
+import { hairTextures, humanTextures } from './asset';
+import type { HairProxyName } from './hairData';
 
 interface Entry {
   mat: THREE.Material;
@@ -65,6 +66,8 @@ function keyOf(name: string, look: CharacterLook): string {
     case 'sole':
       return 'sole';
     default:
+      // hair cards: 'hair:<style>'
+      if (name.startsWith('hair:')) return `${name}|${look.hair}`;
       return name;
   }
 }
@@ -136,8 +139,81 @@ function eyeMaterial(look: CharacterLook): THREE.Material {
   return m;
 }
 
+/**
+ * Hair cards: alpha-tested (alpha-to-coverage where the canvas is multisampled), the coverage kept up in the
+ * smaller mip levels (distant hair does not thin out), lit from soft normals on both sides, and a strand highlight
+ * (Kajiya-Kay: a sharp white lobe and a wider one in the hair's colour, the strands assumed to run down from the
+ * crown) that follows the sun where it reaches the hair.
+ */
+function hairMaterial(look: CharacterLook, style: HairProxyName): THREE.Material {
+  const m = new THREE.MeshStandardMaterial({ color: look.hair, roughness: 0.62, metalness: 0, side: THREE.DoubleSide });
+  m.name = 'human-hair';
+  const tex = hairTextures[style];
+  if (!tex) {
+    m.visible = false;
+    return m;
+  }
+  m.map = tex;
+  m.alphaTest = 0.5;
+  m.alphaToCoverage = true;
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('void main() {', 'varying vec3 vHairUp;\nvoid main() {')
+      .replace(
+        '#include <skinnormal_vertex>',
+        `#include <skinnormal_vertex>
+#ifdef USE_SKINNING
+	vHairUp = normalMatrix * ( skinMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz;
+#else
+	vHairUp = normalMatrix * vec3( 0.0, 1.0, 0.0 );
+#endif`,
+      );
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'varying vec3 vHairUp;\nvoid main() {')
+      .replace(
+        '#include <alphatest_fragment>',
+        `#ifdef USE_MAP
+	{
+		vec2 tc = vMapUv * vec2( textureSize( map, 0 ) );
+		vec2 ddx = dFdx( tc );
+		vec2 ddy = dFdy( tc );
+		float mip = 0.5 * log2( max( dot( ddx, ddx ), dot( ddy, ddy ) ) );
+		diffuseColor.a *= 1.0 + max( 0.0, mip ) * 0.22;
+	}
+#endif
+#include <alphatest_fragment>`,
+      )
+      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+#if NUM_DIR_LIGHTS > 0
+	{
+		vec3 U = normalize( vHairUp );
+		vec3 T = U - normal * dot( U, normal );
+		float tl = length( T );
+		T = tl > 1e-3 ? T / tl : U;
+		vec3 Lh = directionalLights[ 0 ].direction;
+		vec3 Hh = normalize( Lh + normalize( vViewPosition ) );
+		float d1 = dot( normalize( T + normal * 0.12 ), Hh );
+		float d2 = dot( normalize( T - normal * 0.1 ), Hh );
+		float s1 = pow( sqrt( max( 0.0, 1.0 - d1 * d1 ) ), 110.0 );
+		float s2 = pow( sqrt( max( 0.0, 1.0 - d2 * d2 ) ), 24.0 );
+		vec3 sunC = directionalLights[ 0 ].color;
+		float albedo = max( dot( diffuseColor.rgb, vec3( 0.3333 ) ), 0.02 );
+		float lit = clamp( dot( reflectedLight.directDiffuse, vec3( 0.3333 ) ) * 3.1416 / albedo / max( dot( sunC, vec3( 0.3333 ) ), 1e-3 ), 0.0, 1.0 );
+		reflectedLight.directSpecular += sunC * lit * ( 0.07 * s1 + 0.12 * s2 * diffuseColor.rgb / albedo * 0.5 );
+	}
+#endif`,
+      );
+  };
+  m.customProgramCacheKey = () => 'human-hair-1';
+  return m;
+}
+
 function create(name: string, look: CharacterLook): THREE.Material {
   const tx = humanTextures;
+  if (name.startsWith('hair:')) return hairMaterial(look, name.slice(5) as HairProxyName);
   switch (name) {
     case 'skin':
       return skinMaterial(look);

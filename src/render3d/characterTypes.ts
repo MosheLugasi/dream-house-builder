@@ -1,6 +1,7 @@
 /** Appearance of a person (the player or a neighbor). Plain data: saved in localStorage. */
 export type BodyType = 'girl' | 'boy' | 'woman' | 'man';
-export type HairStyle = 'ponytail' | 'short' | 'long' | 'bun' | 'curly' | 'braids' | 'bald';
+/** ('bob' and 'buzz' came later: the procedural characters draw them as 'short') */
+export type HairStyle = 'ponytail' | 'short' | 'long' | 'bun' | 'curly' | 'braids' | 'bald' | 'bob' | 'buzz';
 export type TopStyle = 'tshirt' | 'longsleeve' | 'hoodie' | 'dress';
 export type BottomStyle = 'pants' | 'shorts' | 'skirt';
 export type Accessory = 'none' | 'glasses' | 'cap' | 'backpack' | 'bow';

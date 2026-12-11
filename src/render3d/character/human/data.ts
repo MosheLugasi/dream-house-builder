@@ -6,6 +6,7 @@
  * Layout: "DHBH", u32 header length, JSON header, 4-byte aligned typed arrays (named "blobs").
  */
 import type { BodyBuildStyle, BodyType } from '../../characterTypes';
+import type { HairData } from './hairData';
 
 export type BuildName = BodyBuildStyle;
 export type PartName = 'body' | 'eyes' | 'lashes' | 'skirt' | 'hair';
@@ -78,6 +79,8 @@ export class HumanData {
   readonly skinIndex: Uint8Array;
   readonly skinWeight: Uint8Array;
   readonly parts: Record<PartName, HumanPart>;
+  /** the hair cards (`hair.bin`), when loaded (else the procedural hair is used) */
+  hair: HairData | null = null;
   private header: Header;
   private bytes: Uint8Array;
   private base: number;

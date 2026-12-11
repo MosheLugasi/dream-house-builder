@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import * as THREE from 'three';
 import { MeshoptSimplifier } from 'meshoptimizer';
-import { applyTargets, fitProxy, groupVerts, macroTargets, readMhclo, readObj } from './mh.mjs';
+import { PART_GROUPS, applyTargets, fitProxy, groupVerts, macroTargets, poolOfBase as poolOfBaseIndex, readMhclo, readObj } from './mh.mjs';
 
 const [, , MPFB, MHDATA, OUT] = process.argv;
 if (!MPFB || !MHDATA || !OUT) {
@@ -100,25 +100,7 @@ const jointCenter = (pos, name) => {
 const meanJ = (pos, names) => names.map((n) => jointCenter(pos, n)).reduce((a, b) => a.add(b), new THREE.Vector3()).multiplyScalar(1 / names.length);
 
 // ---- the vertex pool: base mesh vertices used by any part + the eye proxy's vertices ------------------------------
-const LASH_GROUPS = ['helper-l-eyelashes-1', 'helper-l-eyelashes-2', 'helper-r-eyelashes-1', 'helper-r-eyelashes-2'];
-const PART_GROUPS = {
-  body: ['body'],
-  lashes: LASH_GROUPS,
-  skirt: ['helper-skirt'],
-  hair: ['helper-hair'],
-};
-const poolOfBase = new Int32Array(NBASE).fill(-1);
-const poolBase = [];
-for (const gs of Object.values(PART_GROUPS)) {
-  for (const g of gs) {
-    for (const v of groups.get(g)) {
-      if (poolOfBase[v] < 0) {
-        poolOfBase[v] = poolBase.length;
-        poolBase.push(v);
-      }
-    }
-  }
-}
+const { map: poolOfBase, list: poolBase } = poolOfBaseIndex(obj, groups);
 const NEYE = eyeClo.refs.length;
 const NPOOL = poolBase.length + NEYE;
 const EYE0 = poolBase.length;
