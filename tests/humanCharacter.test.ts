@@ -4,6 +4,7 @@ import { Character, normalizeLook, setRealisticBuildGap } from '../src/render3d/
 import { installHumanData, setHumansEnabled } from '../src/render3d/character/human/asset';
 import { HumanData } from '../src/render3d/character/human/data';
 import { DEFAULT_LOOK, randomLook, type CharacterLook } from '../src/render3d/characterTypes';
+import { FACE_COUNT } from '../src/render3d/character/options';
 
 const nodeModule = (name: string): Promise<any> => import(/* @vite-ignore */ name);
 
@@ -15,7 +16,7 @@ describe('looks of the realistic bodies', () => {
     const bad = normalizeLook({ ...DEFAULT_LOOK, build: 'giant' as never, face: 'x' as never });
     expect(bad.build).toBeUndefined();
     expect(bad.face).toBeUndefined();
-    expect(normalizeLook({ ...DEFAULT_LOOK, face: 9.4 }).face).toBe(3);
+    expect(normalizeLook({ ...DEFAULT_LOOK, face: 9.4 }).face).toBe(FACE_COUNT - 1);
     expect(normalizeLook({ ...DEFAULT_LOOK, face: -1 }).face).toBe(0);
   });
 
@@ -31,7 +32,7 @@ describe('looks of the realistic bodies', () => {
     const a = randomLook(42);
     expect(a.build).toMatch(/^(regular|slim|heavy|athletic)$/);
     expect(a.face).toBeGreaterThanOrEqual(0);
-    expect(a.face).toBeLessThan(4);
+    expect(a.face).toBeLessThan(FACE_COUNT);
     expect(randomLook(42)).toEqual(a);
   });
 });
