@@ -6,6 +6,8 @@ import { DriveGauges, useDriving } from './DriveGauges';
 import { WalkExtras } from './GameHud';
 import { MiniGamesButton } from './MiniGameHud';
 import { VehiclesButton } from './VehiclePicker';
+import { FlightHud } from './FlightHud';
+import { useFlight } from '../store/flight';
 import { LiftPanel } from './LiftPanel';
 import { useStore } from '../store/store';
 import { useWalk } from '../store/walk';
@@ -133,6 +135,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
   const flash = useWalk((s) => s.flash);
   const muted = useWalk((s) => s.muted);
   const instrument = useWalk((s) => s.instrument);
+  const flying = useFlight((s) => s.active);
   const view = useStore((s) => s.view);
   const setView = useStore((s) => s.setView);
   const setMode = useStore((s) => s.setMode);
@@ -182,7 +185,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
       </div>
       {score > 0 && <div className="score">⭐ {score}</div>}
 
-      {driving && <DriveGauges engine={engine} />}
+      {driving && !flying && <DriveGauges engine={engine} />}
       {!instrument && !driving && (
         <div className="emote-bar">
           {EMOTES.map((e) => (
@@ -219,6 +222,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
       )}
 
       <InstrumentPanel engine={engine} />
+      <FlightHud />
       <LiftPanel />
 
       <div className="toasts">
@@ -249,6 +253,9 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
           </div>
           <div>
             <kbd>B</kbd> – לבחור כלי רכב · ברכב: <kbd>רווח</kbd> – בלם יד · <kbd>H</kbd> – צופר · <kbd>Q</kbd> – סירנה / מנגינה · <kbd>X</kbd> – תיקון · <kbd>E</kbd> – לרדת
+          </div>
+          <div>
+            בטיסה: <kbd>1</kbd>–<kbd>5</kbd> – מנוע (<kbd>0</kbd> – סרק) · <kbd>↓</kbd> – אף למעלה · <kbd>↑</kbd> – אף למטה · <kbd>←</kbd> <kbd>→</kbd> – הטיה · <kbd>Z</kbd> <kbd>X</kbd> – הגה כיוון · <kbd>R</kbd> – ליישר · <kbd>E</kbd> – נחיתה / לרדת
           </div>
         </div>
       )}

@@ -1,6 +1,7 @@
 import { audio } from '../audio';
 import { useProgress } from '../game/progress';
 import { installCity } from '../model/city/install';
+import { installAirfields } from '../model/airfields';
 import {
   addEdge,
   addNode,
@@ -162,6 +163,8 @@ export function buildCity(): void {
   let done = false;
   S().update((d) => {
     done = installCity(d);
+    // (also for a city grown before there were airfields)
+    done = installAirfields(d) || done;
   });
-  flash(done ? '🏙️ העיר גדלה! כבישים, כיכרות, מחלף ושכונות חדשות' : 'העיר כבר כאן');
+  flash(done ? '🏙️ העיר גדלה! כבישים, כיכרות, מחלף, שכונות ושדות תעופה ✈️' : 'העיר כבר כאן');
 }

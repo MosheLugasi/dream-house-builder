@@ -1,5 +1,6 @@
 import { ROAD_KINDS, ROAD_SPECS, type StreetEdge } from '../model/roads/types';
 import { hasCity } from '../model/city/install';
+import { hasAirfields } from '../model/airfields';
 import { buildCity, deleteStreet, flipStreet, renameStreet, setNodeHeight, setStreetKind } from '../store/streetActions';
 import { useStore } from '../store/store';
 import { Icon } from './icons';
@@ -55,7 +56,7 @@ export function StreetInspector({ edge }: { edge: StreetEdge }) {
 export function StreetKinds() {
   const tool = useStore((s) => s.tool);
   const setTool = useStore((s) => s.setTool);
-  const city = useStore((s) => hasCity(s.project));
+  const city = useStore((s) => hasCity(s.project) && hasAirfields(s.project));
   return (
     <>
       {tool.type === 'street' && (
@@ -72,7 +73,7 @@ export function StreetKinds() {
       )}
       {!city && (
         <button className="btn block" onClick={() => buildCity()}>
-          🏙️ להרחיב לעיר: כביש טבעת, שדרות, כיכרות, מחלף ושכונות
+          🏙️ להרחיב לעיר: כביש טבעת, שדרות, כיכרות, מחלף, שכונות ושדות תעופה
         </button>
       )}
     </>

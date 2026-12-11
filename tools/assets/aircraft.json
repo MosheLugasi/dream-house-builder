@@ -1,0 +1,31 @@
+{
+  "plane_trainer": {
+    "src": "high-wing.glb",
+    "origin": "Innerscene 'High-wing 4-seat light aircraft, tricycle gear' (CC0)"
+  },
+  "plane_sport": {
+    "src": "low-wing-4-seat-light-aircraft.glb",
+    "origin": "Innerscene 'Low-wing 4-seat light aircraft' (CC0)"
+  },
+  "plane_jet": {
+    "src": "business-jet-light-6-seat-t-tail.glb",
+    "origin": "Innerscene 'Business jet, light, 6-seat, T-tail' (CC0)",
+    "retract": true
+  },
+  "plane_sea": {
+    "src": "high-wing-4-seat-floatplane-twin-floats.glb",
+    "origin": "Innerscene 'High-wing 4-seat floatplane, twin floats' (CC0)"
+  },
+  "heli_light": {
+    "src": "helicopter-light-piston-2-seat.glb",
+    "origin": "Innerscene 'Helicopter, light piston, 2-seat' (CC0)"
+  },
+  "heli_rescue": {
+    "src": "helicopter-medical-ems-twin-engine-with-skids.glb",
+    "origin": "Innerscene 'Helicopter, medical (EMS), twin-engine, with skids' (CC0)"
+  },
+  "heli_police": {
+    "src": "helicopter-light-single-turbine-5-seat.glb",
+    "origin": "Innerscene 'Helicopter, light single-turbine, 5-seat' (CC0)"
+  }
+}

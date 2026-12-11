@@ -1993,3 +1993,108 @@ kbd {
 .mg-combo {
   top: 200px;
 }
+
+/* ---- flight instruments (ui/FlightHud.tsx) ---- */
+.flight-hud {
+  position: absolute;
+  bottom: 14px;
+  inset-inline-start: 14px;
+  display: grid;
+  /* no wider than the driving dashboard's corner (the key hint wraps between the corners) */
+  grid-template-columns: auto;
+  grid-template-areas: 'dials' 'num' 'pow' 'st';
+  justify-items: center;
+  gap: 4px;
+  padding: 6px 8px 8px;
+  border-radius: 16px;
+  background: rgba(24, 28, 34, 0.62);
+  backdrop-filter: blur(6px);
+  color: #fff;
+  pointer-events: auto;
+}
+.fh-dials {
+  grid-area: dials;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+/* small dials: a smaller read-out keeps clear of the end numbers (CSS beats the SVG attribute) */
+.fh-dials .gauge-readout {
+  font-size: 14px;
+}
+.fh-attitude {
+  width: 80px;
+  height: 80px;
+}
+.fh-numbers {
+  grid-area: num;
+  display: flex;
+  gap: 18px;
+}
+.fh-numbers div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.05;
+}
+.fh-numbers strong {
+  font: 700 15px ui-monospace, monospace;
+  white-space: nowrap;
+}
+.fh-numbers span {
+  font-size: 11px;
+  opacity: 0.8;
+}
+.fh-arrow {
+  display: inline-block;
+}
+.fh-power {
+  grid-area: pow;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.fh-label {
+  font-size: 12px;
+  opacity: 0.85;
+  margin-inline-end: 2px;
+}
+.fh-power button {
+  width: 30px;
+  height: 30px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: 700 15px ui-monospace, monospace;
+  cursor: pointer;
+}
+.fh-power button.hover {
+  border-color: #7fd3ff;
+}
+.fh-power button.on {
+  background: #ffb020;
+  border-color: #ffd36b;
+  color: #222;
+}
+.fh-status {
+  grid-area: st;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 270px;
+  text-align: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.fh-status:empty {
+  display: none;
+}
+.fh-warn {
+  color: #ffd36b;
+  font-weight: 700;
+}
+.fh-damage {
+  color: #ffb3a0;
+}

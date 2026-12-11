@@ -65,6 +65,25 @@ Changes: as above; also the driver's helmet dropped (formula), the jeep and the 
 left), the motorcycles split into the frame and a steering group (fork, bars, lamps) with front and rear wheel
 templates, bulbs / reflectors / chain rollers dropped. Numbers and stripes on the race cars are the game's own.
 
+Aircraft from the same Innerscene library (CC0), downloaded from the library pages below and converted with
+`tools/assets/process-aircraft.mjs` (settings per model in `tools/assets/aircraft.json`).
+
+| File | Source model | Licence |
+|---|---|---|
+| `plane_trainer.glb`, `plane_trainer-lo.glb` (מטוס אימון) | "High-wing 4-seat light aircraft, tricycle gear", Innerscene – https://www.innerscene.com/tools/library/3d-parts/high-wing-4-seat-light-aircraft-tricycle-gear-a5cb4424 | CC0 1.0 |
+| `plane_sport.glb`, `plane_sport-lo.glb` (מטוס ספורט אקרובטי) | "Low-wing 4-seat light aircraft", Innerscene – https://www.innerscene.com/tools/library/3d-parts/low-wing-4-seat-light-aircraft-6b6636a0 | CC0 1.0 |
+| `plane_jet.glb`, `plane_jet-lo.glb` (מטוס סילון עסקי) | "Business jet, light, 6-seat, T-tail", Innerscene – https://www.innerscene.com/tools/library/3d-parts/business-jet-light-6-seat-t-tail-a8395995 | CC0 1.0 |
+| `plane_sea.glb`, `plane_sea-lo.glb` (מטוס ימי) | "High-wing 4-seat floatplane, twin floats", Innerscene – https://www.innerscene.com/tools/library/3d-parts/high-wing-4-seat-floatplane-twin-floats-8fde8873 | CC0 1.0 |
+| `heli_light.glb`, `heli_light-lo.glb` (מסוק קטן) | "Helicopter, light piston, 2-seat", Innerscene – https://www.innerscene.com/tools/library/3d-parts/helicopter-light-piston-2-seat-e5e67310 | CC0 1.0 |
+| `heli_rescue.glb`, `heli_rescue-lo.glb` (מסוק חילוץ) | "Helicopter, medical (EMS), twin-engine, with skids", Innerscene – https://www.innerscene.com/tools/library/3d-parts/helicopter-medical-ems-twin-engine-with-skids-5fa54f51 | CC0 1.0 |
+| `heli_police.glb`, `heli_police-lo.glb` (מסוק משטרה) | "Helicopter, light single-turbine, 5-seat", Innerscene – https://www.innerscene.com/tools/library/3d-parts/helicopter-light-single-turbine-5-seat-86b19f82 | CC0 1.0 |
+
+Changes: reoriented (nose to +Z), origin at the footprint centre on the ground, the moving parts split off and
+pivoted on their hinges / hubs (propellers, main and tail rotors, ailerons, flaps, elevator, rudder, the jet's
+landing gear), the positions of the lamps and the pilot's seat measured into the file, textures dropped (the game
+assigns its own materials and liveries), simplified, quantized and meshopt-compressed; `-lo` ≈30 % of the triangles
+without the cabin.
+
 ## Plants – `plants/` (CC BY 4.0 – attribution required)
 
 | File | Source | Author | Licence |

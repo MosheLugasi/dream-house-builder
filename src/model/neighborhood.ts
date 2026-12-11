@@ -6,6 +6,7 @@ import { newId, type Building, type Project } from './types';
 import { MINI_GAMES } from '../game/minigames/registry';
 import { ensureDistrictRoads, installVenue } from '../game/minigames/plots';
 import { installCity } from './city/install';
+import { installAirfields } from './airfields';
 import { installMissionPlaces } from '../game/missions/places';
 
 /**
@@ -179,6 +180,8 @@ export function sampleProject(): Project {
   installMissionPlaces(p);
   // the city round the neighbourhood: ring highway, avenues, roundabouts, an interchange, districts
   installCity(p);
+  // two airfields outside the ring highway and helipads on two roofs
+  installAirfields(p);
 
   return p;
 }

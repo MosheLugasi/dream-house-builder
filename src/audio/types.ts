@@ -79,6 +79,8 @@ export interface VehicleSound {
   gear?: number;
   /** Optional 0…1 how hard the tyres slide (screech) */
   skid?: number;
+  /** Optional: an aircraft's engine (propeller, jet, helicopter rotor); `rpm` is then the propeller / rotor speed */
+  aircraft?: 'prop' | 'jet' | 'rotor';
 }
 
 export interface AudioEngine {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { cityStreets, cityZones, OLD_TOWN, RING } from '../src/model/city/map';
 import { CITY_SIZE, hasCity, installCity } from '../src/model/city/install';
+import { AIRFIELD_SITE_SIZE } from '../src/model/airfields';
 import { fillZone } from '../src/model/city/fill';
 import { sampleProject } from '../src/model/neighborhood';
 import { emptyProject } from '../src/model/defaults';
@@ -33,7 +34,8 @@ const edgeDist = (poly: { x: number; y: number }[], x: number, y: number) => {
 describe('the sample city', () => {
   it('carries the old grid streets on into the city through portals', () => {
     expect(hasCity(sample)).toBe(true);
-    expect(sample.site.size).toBe(CITY_SIZE);
+    // (the airfields outside the ring highway make the site bigger still: model/airfields.ts)
+    expect(sample.site.size).toBe(Math.max(CITY_SIZE, AIRFIELD_SITE_SIZE));
     const portals = new Set(q.geom.portals.map((p) => p.node));
     for (const id of ['c-pN', 'c-pS', 'c-pE1', 'c-pE2', 'c-pE3', 'c-pW1', 'c-pW2', 'c-pW3']) expect(portals.has(id)).toBe(true);
     // the city street that continues a grid street has the grid street's name
@@ -114,7 +116,7 @@ describe('the sample city', () => {
     expect(installCity(e)).toBe(false);
     // the old neighbourhood's content comes first in the sample
     const cityAt = sample.site.props.findIndex((f) => f.id.startsWith('city-'));
-    expect(sample.site.props.slice(cityAt).every((f) => f.id.startsWith('city-'))).toBe(true);
+    expect(sample.site.props.slice(cityAt).every((f) => f.id.startsWith('city-') || f.id.startsWith('air-'))).toBe(true);
   });
 
   it('survives saving and loading', () => {
