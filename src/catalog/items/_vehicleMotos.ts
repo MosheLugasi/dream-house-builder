@@ -1083,12 +1083,30 @@ function quadBody(k: Kit, c: Colors): void {
   }
   k.rod([-QUAD.x + 0.1, QUAD.r, QUAD.zr], [QUAD.x - 0.1, QUAD.r, QUAD.zr], 0.035, frame);
   k.beam([0, 0.42, -0.1], [0, QUAD.r, QUAD.zr], 0.06, 0.06, frame);
-  // fenders over the four wheels (front and rear pairs joined), footwells, the centre body and seat
-  for (const [z0, z1, yt] of [
-    [0.25, 0.98, 0.7],
-    [-1.0, -0.28, 0.74],
+  // molded fenders: a rounded deck over each axle (it carries the rack) with a flared, arched guard
+  // over every wheel, swept down in front of and behind it; footwells, the centre body and seat
+  const guard = memo('quad-guard', () => arcBandGeo(QUAD.r + 0.115, QUAD.r + 0.155, 0.2, Math.PI - 0.12, 0.27, 22));
+  const lip = memo('quad-guard-lip', () => arcBandGeo(QUAD.r + 0.1, QUAD.r + 0.16, 0.2, Math.PI - 0.12, 0.035, 22));
+  for (const [z, front] of [
+    [QUAD.zf, true],
+    [QUAD.zr, false],
   ] as const) {
-    side(k, `quad-fender|${z0}`, [[z1, yt - 0.12], [z1 - 0.1, yt], [z0 + 0.1, yt], [z0, yt - 0.1], [z0 + 0.04, yt - 0.16], [z1 - 0.04, yt - 0.18]], 1.06, paint, 0.03, 0, false);
+    for (const s of [-1, 1]) {
+      k.geo(guard, paint, s * 0.43, QUAD.r, z);
+      k.geo(lip, black, s * 0.56, QUAD.r, z);
+    }
+    const f = front ? 1 : -1;
+    const deck: ZY[] = [
+      [z + f * 0.34, 0.6],
+      [z + f * 0.3, 0.7],
+      [z + f * 0.12, 0.74],
+      [z - f * 0.2, 0.73],
+      [z - f * 0.33, 0.66],
+      [z - f * 0.3, 0.58],
+      [z, 0.6],
+      [z + f * 0.28, 0.55],
+    ];
+    side(k, `quad-deck|${front}`, deck, 0.66, paint, 0.07);
   }
   for (const s of [-1, 1]) k.rbox(0.26, 0.04, 0.5, 0.02, black, s * 0.3, 0.32, 0.0);
   side(k, 'quad-tank', [[0.4, 0.86], [0.22, 0.96], [0.0, 0.94], [-0.06, 0.74], [0.3, 0.68]], 0.42, paint, 0.06);
@@ -1096,7 +1114,7 @@ function quadBody(k: Kit, c: Colors): void {
   // racks front and rear
   for (const [z0, z1, y] of [
     [0.6, 0.98, 0.76],
-    [-0.98, -0.6, 0.8],
+    [-0.98, -0.6, 0.77],
   ] as const) {
     for (const s of [-1, 1]) k.rod([s * 0.38, y, z0], [s * 0.38, y, z1], 0.012, M.blackMetal());
     for (let i = 0; i < 4; i++) {
@@ -1105,7 +1123,7 @@ function quadBody(k: Kit, c: Colors): void {
     }
   }
   // front fascia with the headlight housings, bumper, exhaust
-  side(k, 'quad-nose', [[0.98, 0.58], [1.02, 0.66], [0.8, 0.7], [0.72, 0.5], [0.94, 0.5]], 0.5, paint, 0.04);
+  side(k, 'quad-nose', [[0.95, 0.56], [0.98, 0.66], [0.8, 0.7], [0.72, 0.5], [0.92, 0.5]], 0.5, paint, 0.04);
   k.rod([-0.3, 0.4, 1.05], [0.3, 0.4, 1.05], 0.025, M.blackMetal());
   for (const s of [-1, 1]) k.rod([s * 0.3, 0.4, 1.05], [s * 0.22, 0.5, 0.85], 0.022, M.blackMetal());
   k.rod([0.14, 0.4, -0.3], [0.16, 0.56, -0.86], 0.045, M.steel(), 0.04);
@@ -1205,7 +1223,7 @@ export const atvQuad: FurnitureDef = {
     const lamps = vehicleLamps();
     const k = new Kit();
     for (const s of [-1, 1]) {
-      lens(k, lamps.head, s * 0.15, 0.6, 1.02, 0.12, 0.06, 0.02, 'front');
+      lens(k, lamps.head, s * 0.15, 0.6, 1.035, 0.12, 0.06, 0.02, 'front');
       lens(k, lamps.tail, s * 0.3, 0.66, -1.0, 0.07, 0.04, 0.012, 'rear');
     }
     root.add(k.g);
