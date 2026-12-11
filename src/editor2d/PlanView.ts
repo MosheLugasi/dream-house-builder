@@ -22,6 +22,7 @@ import {
 import { currentBuilding, currentLevel, useStore, type Selection } from '../store/store';
 import { balconyAt, balconyAtCursor, balconyProblem, balconyShape, levelBalconyShapes } from '../model/balcony';
 import { addBalcony, updateBalcony } from '../store/balconyActions';
+import { liftProblems, liftsArriving } from '../model/liftPlan';
 import {
   balconyDimensions,
   balconyHandlePatch,
@@ -890,6 +891,20 @@ export class PlanView {
       }
     }
 
+    // lift shafts standing on a level below and passing through this one
+    for (const l of liftsArriving(building.levels, st.levelIndex)) {
+      const size = itemSize(l.def, l.item);
+      this.drawFurniture(l.item, 0.92);
+      ctx.save();
+      ctx.translate(l.item.x, l.item.y);
+      ctx.rotate(l.item.rotation);
+      ctx.setLineDash([0.18, 0.12]);
+      ctx.lineWidth = 0.035;
+      ctx.strokeStyle = COLORS.accent;
+      ctx.strokeRect(-size.w / 2, -size.d / 2, size.w, size.d);
+      ctx.restore();
+    }
+
     // furniture: rugs first, then floor items, then wall/ceiling items
     const order = (f: FurnitureItem) => {
       const d = getFurniture(f.catalogId);
@@ -926,6 +941,7 @@ export class PlanView {
 
     // screen-space overlays
     this.drawRoomLabels(graph, lvl);
+    this.drawLiftBadges(building.levels, st.levelIndex);
     drawBalconyLabels(this.painter(), lvl);
     if (st.view.showDimensions) this.drawWallDimensions(lvl);
     this.drawSelectionOverlay(lvl);
@@ -1003,6 +1019,34 @@ export class PlanView {
       ctx.strokeStyle = COLORS.accent;
       ctx.lineWidth = this.px(2);
       ctx.strokeRect(-o.width / 2 - 0.03, -w.thickness / 2 - 0.03, o.width + 0.06, w.thickness + 0.06);
+    }
+    ctx.restore();
+  }
+
+  /** "מעלית" on the floors a lift passes through, and a "!" on lifts that need attention (inspector hints). */
+  private drawLiftBadges(levels: Level[], index: number): void {
+    const { ctx } = this;
+    if (this.scale < 14) return;
+    const badges: Array<{ at: Vec2; text: string; warn: boolean }> = [];
+    for (const l of liftsArriving(levels, index)) badges.push({ at: { x: l.item.x, y: l.item.y }, text: 'מעלית', warn: false });
+    for (const f of levels[index]?.furniture ?? []) {
+      if (!getFurniture(f.catalogId)?.lift) continue;
+      const warn = liftProblems({ levels }, index, f).length > 0;
+      badges.push({ at: { x: f.x, y: f.y }, text: warn ? '⚠ מעלית' : 'מעלית', warn });
+    }
+    if (!badges.length) return;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 11px system-ui, sans-serif';
+    for (const b of badges) {
+      const s = this.toScreen(b.at);
+      const w = ctx.measureText(b.text).width + 12;
+      ctx.fillStyle = b.warn ? 'rgba(226,112,58,0.95)' : 'rgba(255,255,255,0.88)';
+      this.roundRect(s.x - w / 2, s.y - 9, w, 18, 9);
+      ctx.fill();
+      ctx.fillStyle = b.warn ? '#fff' : COLORS.label;
+      ctx.fillText(b.text, s.x, s.y + 0.5);
     }
     ctx.restore();
   }

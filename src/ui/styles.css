@@ -362,6 +362,9 @@ kbd {
   line-height: 1.5;
   color: var(--muted);
 }
+.note.warn {
+  color: #b45309;
+}
 .tool-list {
   display: grid;
   gap: 8px;

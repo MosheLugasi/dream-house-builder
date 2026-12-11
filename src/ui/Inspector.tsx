@@ -18,7 +18,9 @@ import {
   updateRoof,
   updateWall,
 } from '../store/actions';
-import type { FurnitureItem, RoofType } from '../model/types';
+import type { FurnitureItem, Level, RoofType } from '../model/types';
+import { liftProblems } from '../model/liftPlan';
+import { liftTopLevel } from '../model/lift';
 import { currentBuilding, currentLevel, useStore } from '../store/store';
 import { Icon } from './icons';
 import { ItemEditor } from './ItemEditor';
@@ -48,6 +50,40 @@ function FinishSelect({ label, value, kind, onChange }: { label: string; value: 
         ))}
       </select>
     </label>
+  );
+}
+
+/** Lifts: up to which floor, and what still needs fixing (model/liftPlan.ts). */
+function LiftFields({ item, levelIndex, levels, onChange }: { item: FurnitureItem; levelIndex: number; levels: Level[]; onChange: (patch: Partial<FurnitureItem>) => void }) {
+  const problems = liftProblems({ levels }, levelIndex, item);
+  const above = levels.map((l, i) => ({ i, name: l.name })).filter((l) => l.i > levelIndex);
+  const top = liftTopLevel(levelIndex, levels.length, item.liftTop);
+  return (
+    <>
+      {above.length > 0 && (
+        <label className="field">
+          <span>עולה עד</span>
+          <select value={item.liftTop === undefined ? 'top' : String(top)} onChange={(e) => onChange({ liftTop: e.target.value === 'top' ? undefined : Number(e.target.value) })}>
+            <option value="top">הקומה העליונה ({levels.length - 1})</option>
+            {above.slice(0, -1).map((l) => (
+              <option key={l.i} value={l.i}>
+                קומה {l.i} – {l.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <p className="note">
+        {above.length > 0
+          ? `המעלית עוצרת בקומות ${levelIndex}–${top}. בסיור: לחצו E ליד הדלת כדי להזמין אותה, היכנסו ובחרו קומה.`
+          : 'המעלית צריכה קומה מעליה.'}
+      </p>
+      {problems.map((p) => (
+        <p key={p} className="note warn">
+          ⚠️ {p}
+        </p>
+      ))}
+    </>
   );
 }
 
@@ -136,7 +172,8 @@ export function Inspector() {
               סיבוב 90°
             </button>
           </div>
-          {def.mount !== 'ceiling' && !def.stair && !def.vehicle && (
+          {def.lift && !isProp && <LiftFields item={item} levelIndex={levelIndex} levels={building.levels} onChange={(patch) => updateFurniture(item.id, patch)} />}
+          {def.mount !== 'ceiling' && !def.stair && !def.lift && !def.vehicle && (
             <NumberField
               label={def.mount === 'wall' ? 'גובה מהרצפה' : 'הגבהה מהרצפה'}
               value={item.elevation}

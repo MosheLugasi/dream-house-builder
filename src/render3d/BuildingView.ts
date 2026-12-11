@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { getFurniture } from '../catalog';
 import { getGraph, roomAt } from '../model/graph';
 import { roofPlan } from '../model/roofPlan';
+import { liftHoles } from '../model/liftPlan';
+import type { LiftRuntime } from '../catalog/types';
 import { levelElevation, SLAB, type Building, type FurnitureItem, type Level } from '../model/types';
 import { buildArchitecture, disposeArchitecture, type Architecture, type OrientedRect } from './buildArchitecture';
 import { BalconyLayer } from './buildBalcony';
@@ -84,8 +86,10 @@ export class BuildingView {
       const levelAbove = complete ? !isTop : i < (o.activeLevel as number);
       const flatRoof = isTop && complete && !pitched && b.roof.type !== 'none';
       const wallsLow = isActive && o.wallsLow;
-      const floorHoles = i > 0 ? stairRects(b.levels[i - 1]) : [];
-      const ceilingHoles = !isTop ? stairRects(lvl) : [];
+      // stairs cut the slab above them, lift shafts every slab between the floors they serve
+      const lifts = liftHoles(b.levels, i);
+      const floorHoles = [...(i > 0 ? stairRects(b.levels[i - 1]) : []), ...lifts.floor];
+      const ceilingHoles = [...(!isTop ? stairRects(lvl) : []), ...lifts.ceiling];
       const key: unknown[] = [
         lvl.walls,
         lvl.openings,
@@ -138,9 +142,14 @@ export class BuildingView {
           filter = (f) => !roomAt(graph, { x: f.x, y: f.y });
         }
       }
-      if (lv.items.sync(lvl.furniture, { levelHeight: lvl.height, rise: lvl.height + SLAB, lights: o.furniture }, filter)) changed = true;
+      const ctx = { levelHeight: lvl.height, rise: lvl.height + SLAB, lights: o.furniture, levelIndex: i, levelHeights: b.levels.map((l) => l.height) };
+      if (lv.items.sync(lvl.furniture, ctx, filter)) changed = true;
       for (const entry of lv.items.entries.values()) {
-        if (getFurniture(entry.item.catalogId)?.mount === 'ceiling') entry.holder.visible = !wallsLow;
+        const def = getFurniture(entry.item.catalogId);
+        if (def?.mount === 'ceiling') entry.holder.visible = !wallsLow;
+        // lifts reach up through the levels above: show only the floors that are shown
+        const lift = def?.lift ? (entry.holder.userData.body?.userData.lift as LiftRuntime | undefined) : undefined;
+        if (lift) lift.view(complete ? lift.stops.length - 1 : (o.activeLevel as number) - i, !complete && o.wallsLow);
       }
     });
 

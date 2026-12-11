@@ -57,8 +57,8 @@ export class Prebuilder {
       const size = placedSize(def, f);
       const colors = resolveColors(def, f.colors);
       if (def.noBake) {
-        // one per placement (stairs depend on the storey height: built in place)
-        if (def.stair || this.seen.has(`n:${f.id}`)) return;
+        // one per placement (stairs and lifts depend on the storey heights: built in place)
+        if (def.stair || def.lift || this.seen.has(`n:${f.id}`)) return;
         this.seen.add(`n:${f.id}`);
         const k = freshKey(def, colors, size);
         this.queue.push(() => {
