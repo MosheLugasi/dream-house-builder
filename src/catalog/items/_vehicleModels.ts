@@ -149,6 +149,11 @@ export function useCarModel(file: string, hi: THREE.Object3D, lo: THREE.Object3D
 }
 
 let warmBuild = false;
+/** A vehicle is being built only for its shaders (see `buildForWarmup`). */
+export function buildingForWarmup(): boolean {
+  return warmBuild;
+}
+
 /**
  * Build vehicles only for their shaders (`render3d/vehicleWarmup.ts`): they are thrown away, so they do
  * not ask for their models (that would download every model at once on a slow connection).

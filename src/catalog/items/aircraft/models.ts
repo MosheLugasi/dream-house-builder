@@ -10,9 +10,10 @@
  */
 import * as THREE from 'three';
 import { Kit, M } from '../../kit';
-import { hasDom, loadGLB, whenIdle } from '../../../assets/loader';
+import { applySoon, hasDom, loadGLB, placeOf, preloadAhead } from '../../../assets/loader';
+import { PRIORITY } from '../../../assets/downloads';
 import { VM, staticPart } from '../_vehicleParts';
-import { tagVehicleParts } from '../_vehicleModels';
+import { buildingForWarmup, tagVehicleParts } from '../_vehicleModels';
 import type { VehiclePart } from '../../types';
 import { AircraftRig, type AircraftMeta, type AircraftRole } from './rig';
 import { proceduralAircraft, type FallbackSpec } from './procedural';
@@ -95,11 +96,22 @@ function parse(scene: THREE.Object3D): Parsed {
   return out;
 }
 
-export function loadAircraftModel(file: string): Promise<Loaded> {
+const needed = new Set<string>();
+
+/**
+ * Load (once) both levels of detail of an aircraft model. `ahead`: fetched ahead of need (see
+ * `preloadAhead`); a later call without it moves the downloads forward (as for the cars).
+ */
+export function loadAircraftModel(file: string, ahead = false): Promise<Loaded> {
   let p = loading.get(file);
+  if (!ahead && !needed.has(file)) {
+    needed.add(file);
+    if (p) for (const f of [file, `${file}-lo`]) void loadGLB(`vehicles/${f}.glb`).catch(() => undefined);
+  }
   if (!p) {
-    p = loadGLB(`vehicles/${file}.glb`).then(async (hi) => {
-      const lo = await loadGLB(`vehicles/${file}-lo.glb`).catch(() => null);
+    const prio = ahead ? PRIORITY.ahead : undefined;
+    p = loadGLB(`vehicles/${file}.glb`, prio).then(async (hi) => {
+      const lo = await loadGLB(`vehicles/${file}-lo.glb`, needed.has(file) ? undefined : prio).catch(() => null);
       const res: Loaded = { hi: parse(hi.scene), lo: lo ? parse(lo.scene) : null };
       if (!res.hi.get('body')?.length) throw new Error(`aircraft model ${file}: no body`);
       loaded.set(file, res);
@@ -111,9 +123,12 @@ export function loadAircraftModel(file: string): Promise<Loaded> {
   return p;
 }
 
-/** Download the aircraft models in the background once the page is idle. */
+/**
+ * Download the aircraft models ahead of need once the page is idle: after everything else, and on a slow
+ * connection only when an aircraft needs its model.
+ */
 export function preloadAircraftModels(files: string[]): void {
-  whenIdle(() => files.forEach((f) => void loadAircraftModel(f).catch(() => undefined)), 6000);
+  preloadAhead(() => files.forEach((f) => void loadAircraftModel(f, true).catch(() => undefined)));
 }
 
 /* ------------------------------------------------------------------ materials */
@@ -272,12 +287,17 @@ export function aircraftObject(id: string, c: Colors, model: AircraftModelDef): 
     g.name = 'fallback';
     (rig.part(role) ?? root).add(g);
   }
-  root.userData.ready = hasDom
+  root.userData.ready = hasDom && !buildingForWarmup()
     ? loadAircraftModel(model.file)
-        .then((m) => {
-          removeFallback(root);
-          attach(root, rig, m, c, model);
-        })
+        // (swapped in within the 3D view's frame budget, nearest first: see assets/apply.ts)
+        .then((m) => new Promise<void>((resolve) => applySoon(() => {
+          try {
+            removeFallback(root);
+            attach(root, rig, m, c, model);
+          } finally {
+            resolve();
+          }
+        }, placeOf(root))))
         .catch(() => undefined)
     : Promise.resolve();
   return root;
