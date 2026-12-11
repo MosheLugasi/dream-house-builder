@@ -9,15 +9,19 @@ import {
   BOTTOM_COLORS,
   BOTTOM_STYLE_OPTIONS,
   BUILD_OPTIONS,
+  COLORED_ACCESSORIES,
   EYE_COLORS,
   FACE_OPTIONS,
   HAIR_COLORS,
   HAIR_STYLE_OPTIONS,
   SHOE_COLORS,
+  SHOE_STYLE_OPTIONS,
   SKIN_TONES,
   TOP_COLORS,
-  TOP_STYLE_OPTIONS,
+  modestLook,
   randomLook,
+  shoeStyleOf,
+  topStyleOptions,
   type CharacterLook,
   type Option,
 } from '../render3d/characterTypes';
@@ -266,9 +270,10 @@ export function CharacterCreator(props: { look: CharacterLook; onChange(look: Ch
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const set = (patch: Partial<CharacterLook>) => onChange({ ...look, ...patch });
+  // (always modest: e.g. a man's short sleeves become a blouse when the body changes to a woman)
+  const set = (patch: Partial<CharacterLook>) => onChange(modestLook({ ...look, ...patch }));
   const dress = look.topStyle === 'dress';
-  const hasAccent = look.accessory === 'cap' || look.accessory === 'backpack' || look.accessory === 'bow';
+  const hasAccent = COLORED_ACCESSORIES.includes(look.accessory);
   const surprise = () => {
     onChange(randomLook());
     previewRef.current?.cheer();
@@ -320,7 +325,7 @@ export function CharacterCreator(props: { look: CharacterLook; onChange(look: Ch
               <Swatches colors={EYE_COLORS} value={look.eyes ?? EYE_COLORS[0]} onPick={(eyes) => set({ eyes })} label="צבע עיניים" round />
             </Section>
             <Section title="בגד עליון">
-              <Pills options={TOP_STYLE_OPTIONS} value={look.topStyle} onPick={(topStyle) => set({ topStyle })} />
+              <Pills options={topStyleOptions(look.body)} value={look.topStyle} onPick={(topStyle) => set({ topStyle })} />
               <Swatches colors={TOP_COLORS} value={look.top} onPick={(top) => set({ top })} label="צבע הבגד העליון" />
             </Section>
             <Section title="בגד תחתון">
@@ -328,6 +333,7 @@ export function CharacterCreator(props: { look: CharacterLook; onChange(look: Ch
               {dress ? <p className="note cc-note">שמלה באה בלי בגד תחתון.</p> : <Swatches colors={BOTTOM_COLORS} value={look.bottom} onPick={(bottom) => set({ bottom })} label="צבע הבגד התחתון" />}
             </Section>
             <Section title="נעליים">
+              <Pills options={SHOE_STYLE_OPTIONS} value={shoeStyleOf(look)} onPick={(shoeStyle) => set({ shoeStyle })} />
               <Swatches colors={SHOE_COLORS} value={look.shoes} onPick={(shoes) => set({ shoes })} label="צבע נעליים" />
             </Section>
             <Section title="אביזר">

@@ -1,9 +1,21 @@
 /** Appearance of a person (the player or a neighbor). Plain data: saved in localStorage. */
 export type BodyType = 'girl' | 'boy' | 'woman' | 'man';
-export type HairStyle = 'ponytail' | 'short' | 'long' | 'bun' | 'curly' | 'braids' | 'bald';
-export type TopStyle = 'tshirt' | 'longsleeve' | 'hoodie' | 'dress';
+/** ('bob' and 'buzz' came later: the procedural characters draw them as 'short') */
+export type HairStyle = 'ponytail' | 'short' | 'long' | 'bun' | 'curly' | 'braids' | 'bald' | 'bob' | 'buzz';
+/**
+ * Every top closes at the base of the neck, front and back; the dress reaches below the knee (mid-calf).
+ * 'blouse': sleeves to below the elbow. Girls and women wear no short sleeves: `modestLook` turns their 'tshirt'
+ * into a 'blouse' (added later than the others).
+ */
+export type TopStyle = 'tshirt' | 'longsleeve' | 'hoodie' | 'dress' | 'blouse';
+/**
+ * Trousers are long and the skirt reaches mid-calf. ('shorts' is only found in older saved looks: `modestLook`
+ * turns it into trousers, it is never offered or drawn.)
+ */
 export type BottomStyle = 'pants' | 'shorts' | 'skirt';
-export type Accessory = 'none' | 'glasses' | 'cap' | 'backpack' | 'bow';
+export type ShoeStyle = 'sneakers' | 'flats' | 'sandals';
+/** 'headscarf' (mitpachat: covers all the hair), 'kippah', 'hat' (brimmed): head coverings */
+export type Accessory = 'none' | 'glasses' | 'cap' | 'backpack' | 'bow' | 'headscarf' | 'kippah' | 'hat';
 
 export interface CharacterLook {
   body: BodyType;
@@ -24,8 +36,10 @@ export interface CharacterLook {
   height?: number;
   /** figure (optional; 'regular' when missing) */
   build?: BodyBuildStyle;
-  /** face shape 0..3 (optional; 0 when missing) */
+  /** face shape 0..5 (optional; 0 when missing) */
   face?: number;
+  /** shoes (optional; when missing: flats under a skirt or a dress, sneakers otherwise – `shoeStyleOf`) */
+  shoeStyle?: ShoeStyle;
 }
 
 /** Figure of the realistic body. */
@@ -37,7 +51,7 @@ export const DEFAULT_LOOK: CharacterLook = {
   hair: '#5a3620',
   hairStyle: 'ponytail',
   top: '#e8725a',
-  topStyle: 'tshirt',
+  topStyle: 'blouse',
   bottom: '#3f5f8a',
   bottomStyle: 'pants',
   shoes: '#f4f4f2',
@@ -134,14 +148,19 @@ export {
   BOTTOM_COLORS,
   BOTTOM_STYLE_OPTIONS,
   BUILD_OPTIONS,
+  COLORED_ACCESSORIES,
   EYE_COLORS,
   FACE_OPTIONS,
   HAIR_COLORS,
   HAIR_STYLE_OPTIONS,
   SHOE_COLORS,
+  SHOE_STYLE_OPTIONS,
   SKIN_TONES,
   TOP_COLORS,
   TOP_STYLE_OPTIONS,
+  modestLook,
+  shoeStyleOf,
+  topStyleOptions,
   randomLook,
   type Option,
 } from './character/options';

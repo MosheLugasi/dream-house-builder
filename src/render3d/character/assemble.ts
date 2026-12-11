@@ -3,7 +3,10 @@ import type { CharacterLook } from '../characterTypes';
 import { buildBody, type Styles } from './body';
 import { B, BONE_COUNT, Builder } from './builder';
 import { type HairInfo, buildHair } from './hair';
-import { buildCap, buildGlasses, buildHead } from './head';
+import { buildCap, buildGlasses, buildHat, buildHead, buildHeadscarf, buildKippah } from './head';
+
+/** how far the procedural hair stands off the crown (head units), for the kippah to sit on it */
+const KIPPAH_HAIR: Partial<Record<CharacterLook['hairStyle'], number>> = { bald: 0, buzz: 0.01, short: 0.05, curly: 0.09 };
 import { type Spec, specOf } from './spec';
 
 /** Geometry + rig layout shared by every character with the same body type and styles. */
@@ -53,9 +56,13 @@ function build(key: string, look: CharacterLook): BodyBuild {
   const b = new Builder();
   const torso = buildBody(b, s, st);
   const head = buildHead(b, s, st, torso);
-  const cap = st.accessory === 'cap';
-  const hair = buildHair(b, head, st.hairStyle, cap, st.accessory === 'bow');
-  if (cap) buildCap(b, head);
+  // (a brimmed hat presses the hair like a cap; a headscarf covers all of it)
+  const cap = st.accessory === 'cap' || st.accessory === 'hat';
+  const hair = buildHair(b, head, st.accessory === 'headscarf' ? 'bald' : st.hairStyle, cap, st.accessory === 'bow');
+  if (st.accessory === 'cap') buildCap(b, head);
+  if (st.accessory === 'hat') buildHat(b, head);
+  if (st.accessory === 'headscarf') buildHeadscarf(b, head);
+  if (st.accessory === 'kippah') buildKippah(b, head, KIPPAH_HAIR[st.hairStyle] ?? 0.05);
   if (st.accessory === 'glasses') buildGlasses(b, head);
   const geometry = b.build();
 

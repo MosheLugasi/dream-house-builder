@@ -21,7 +21,7 @@ import { Character, setRealisticBuildGap } from '/src/render3d/Character.ts';
 import { preloadHumans, setHumansEnabled } from '/src/render3d/character/human/asset.ts';
 import { useHumanWorker } from '/src/render3d/character/human/service.ts';
 import { DEFAULT_LOOK, type Activity, type BodyType, type CharacterLook, type Gesture, type Prop } from '/src/render3d/characterTypes.ts';
-import { randomLook } from '/src/render3d/character/options.ts';
+import { FACE_COUNT, randomLook } from '/src/render3d/character/options.ts';
 
 const q = new URLSearchParams(location.search);
 const mode = q.get('mode') ?? 'lineup';
@@ -76,6 +76,9 @@ function lookOf(body?: string | null, patch: Partial<CharacterLook> = {}): Chara
     const v = q.get(key);
     if (v && key !== 'body') (l as unknown as Record<string, string>)[key] = v.startsWith('#') || !/^[0-9a-f]{6}$/i.test(v) ? v : '#' + v;
   }
+  if (q.get('build')) l.build = q.get('build') as CharacterLook['build'];
+  if (q.get('face')) l.face = Number(q.get('face'));
+  if (q.get('shoeStyle')) l.shoeStyle = q.get('shoeStyle') as CharacterLook['shoeStyle'];
   return l;
 }
 
@@ -171,10 +174,10 @@ if (mode === 'lineup') {
     kind === 'hair'
       ? (['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald'] as const).map((hairStyle) => ({ hairStyle }))
       : kind === 'top'
-        ? (['tshirt', 'longsleeve', 'hoodie', 'dress'] as const).map((topStyle) => ({ topStyle }))
+        ? (['tshirt', 'blouse', 'longsleeve', 'hoodie', 'dress'] as const).map((topStyle) => ({ topStyle }))
         : kind === 'bottom'
-          ? (['pants', 'shorts', 'skirt'] as const).map((bottomStyle) => ({ bottomStyle, topStyle: 'tshirt' as const }))
-          : (['none', 'glasses', 'cap', 'backpack', 'bow'] as const).map((accessory) => ({ accessory }));
+          ? (['pants', 'skirt'] as const).map((bottomStyle) => ({ bottomStyle }))
+          : (['none', 'glasses', 'cap', 'backpack', 'bow', 'headscarf', 'kippah', 'hat'] as const).map((accessory) => ({ accessory }));
   list.forEach((patch, i) => {
     const c = new Character(lookOf(body, patch));
     run(c, 2);
@@ -350,6 +353,15 @@ if (mode === 'lineup') {
     f(c);
     actors.push({ c, label, x: i, yaw });
   });
+  spacing = 0.42;
+} else if (mode === 'faces' && q.get('all') === '1') {
+  // the face shapes of one body type (from f0, n of them)
+  const f0 = Number(q.get('f0') ?? 0);
+  for (let f = f0; f < Math.min(FACE_COUNT, f0 + Number(q.get('n') ?? FACE_COUNT)); f++) {
+    const c = new Character({ ...lookOf(body), face: f });
+    run(c, 0.2);
+    actors.push({ c, label: `${body} ${f}`, x: f, yaw: Number(q.get('fy') ?? 0.3) });
+  }
   spacing = 0.42;
 } else if (mode === 'faces') {
   ALL.forEach((b, i) => {

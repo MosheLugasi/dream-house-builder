@@ -25,14 +25,15 @@ import { takeHuman } from './character/human/service';
 import { acquireHumanMaterials, releaseHumanMaterials } from './character/human/materials';
 import { type PropParts, buildProp, disposeProp } from './character/props';
 import { specOf } from './character/spec';
+import { FACE_COUNT, SHOE_STYLE_OPTIONS, modestLook } from './character/options';
 
 export { DEFAULT_LOOK } from './characterTypes';
 export type { Activity, BodyBuildStyle, CharacterLook, CharacterMotion, Gesture, HairStyle, LegacyLook, Pose, Prop, VehicleRig } from './characterTypes';
 
-const HAIR_STYLES: HairStyle[] = ['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald'];
+const HAIR_STYLES: HairStyle[] = ['ponytail', 'short', 'long', 'bun', 'curly', 'braids', 'bald', 'bob', 'buzz'];
 const BUILD_STYLES: BodyBuildStyle[] = ['regular', 'slim', 'heavy', 'athletic'];
 /** face shapes of the realistic bodies (`CharacterLook.face`) */
-const FACE_SHAPES = 4;
+const FACE_SHAPES = FACE_COUNT;
 
 /** Realistic bodies not built yet cost tens of milliseconds: at most one such build per this many ms. */
 let heavyGapMs = 150;
@@ -59,10 +60,12 @@ export function normalizeLook(input: Partial<CharacterLook> | Partial<LegacyLook
   // saved legacy data may have been merged over the new defaults: legacy keys win then
   const legacy = 'shirt' in any || 'pants' in any || 'longHair' in any;
   if (typeof any.body === 'string' && !legacy) {
-    const look = { ...DEFAULT_LOOK, ...(any as Partial<CharacterLook>) };
+    // (styles no longer offered, e.g. shorts, become their modest equivalent)
+    const look = modestLook({ ...DEFAULT_LOOK, ...(any as Partial<CharacterLook>) });
     if (!HAIR_STYLES.includes(look.hairStyle)) look.hairStyle = DEFAULT_LOOK.hairStyle;
     // the realistic body's figure and face (optional: dropped when unknown)
     if (look.build !== undefined && !BUILD_STYLES.includes(look.build)) delete look.build;
+    if (look.shoeStyle !== undefined && !SHOE_STYLE_OPTIONS.some((o) => o.id === look.shoeStyle)) delete look.shoeStyle;
     if (look.face !== undefined) {
       if (typeof look.face === 'number' && Number.isFinite(look.face)) look.face = Math.max(0, Math.min(FACE_SHAPES - 1, Math.round(look.face)));
       else delete look.face;
@@ -87,7 +90,7 @@ export function normalizeLook(input: Partial<CharacterLook> | Partial<LegacyLook
     accessory: any.glasses ? 'glasses' : 'none',
   };
   if (height !== undefined) look.height = height;
-  return look;
+  return modestLook(look);
 }
 
 
