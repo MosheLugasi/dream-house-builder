@@ -211,7 +211,16 @@ export interface SpawnQuery {
   d: number;
   /** try exactly (x, z) first (a clicked point on the map, the place of a vehicle being swapped) */
   exact?: boolean;
+  /**
+   * The vehicle belongs on a street (cars, buses, motorbikes): unless the walker already stands on one,
+   * it appears on the nearest street within `ROAD_REACH`, facing along it with room to drive off, and
+   * not in a yard or a garden it could not drive out of. `heading`: along the street (null = any).
+   */
+  road?: { on(x: number, z: number): boolean; heading(x: number, z: number): number | null };
 }
+
+/** how far away a street may be for a vehicle that belongs on one (`SpawnQuery.road`) */
+export const ROAD_REACH = 45;
 
 /**
  * Where a summoned vehicle appears: just in front of the walker, facing the same way; else turned or
@@ -261,6 +270,23 @@ export function findSpawnSpot(world: SpotWorld, q: SpawnQuery, maxRadius = 60): 
   if (q.exact) {
     const s = best(q.x, q.z, headings, false);
     if (s) return s;
+  }
+  const road = q.road;
+  if (road && !q.exact && !road.on(q.x, q.z)) {
+    // the nearest street, along it, with room ahead (a yard behind the house is no place for a car)
+    for (let r = 1.5; r <= ROAD_REACH; r += r < 12 ? 1 : 1.5) {
+      const n = Math.max(12, Math.round((Math.PI * 2 * r) / 1.2));
+      for (let i = 0; i < n; i++) {
+        const k = (i % 2 ? 1 : -1) * Math.ceil(i / 2);
+        const a = q.heading + (k / n) * Math.PI * 2;
+        const x = q.x + Math.sin(a) * r;
+        const z = q.z + Math.cos(a) * r;
+        if (!road.on(x, z)) continue;
+        const along = road.heading(x, z);
+        const s = best(x, z, along === null ? headings : [along, along + Math.PI], true);
+        if (s) return s;
+      }
+    }
   }
   if (outside && !q.exact) {
     // in front of the walker, then beside / behind, facing the walker's way first (with room to drive off)

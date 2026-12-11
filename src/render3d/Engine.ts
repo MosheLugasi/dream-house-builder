@@ -795,7 +795,11 @@ export class Engine {
     }
     if (cur) walk.getOut();
     this.summoner.clear(walk.world);
-    const spot = findSpawnSpot(walk.world, { x: from.x, z: from.y, y, heading, w: def.size.w, d: def.size.d, exact });
+    // cars, buses and motorbikes appear on the street (bicycles, scooters and aircraft wherever the walker is)
+    const kind = def.vehicle.kind;
+    const street = !def.vehicle.aircraft && kind !== 'bicycle' && kind !== 'scooter';
+    const road = street ? { on: (x: number, z: number) => this.rq.onRoad(x, z), heading: (x: number, z: number) => this.rq.headingAt(x, z) } : undefined;
+    const spot = findSpawnSpot(walk.world, { x: from.x, z: from.y, y, heading, w: def.size.w, d: def.size.d, exact, road });
     if (!spot) {
       useWalk.getState().toast('אין כאן מקום פנוי לכלי רכב 🙁');
       return null;

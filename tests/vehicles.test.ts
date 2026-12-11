@@ -176,6 +176,28 @@ describe('where a summoned vehicle appears', () => {
     expect(footprintFree(world, s.x, s.z, s.heading, 0.8, 2.2, 0)).toBe(true);
   });
 
+  it('a car belongs on the street: from a yard it appears on the nearest road, along it', () => {
+    // a fenced yard around the walker (open towards the street), the street 20–27 m away along z
+    const world = emptyWorld();
+    world.walls.push({ a: { x: -6, y: -6 }, b: { x: 6, y: -6 }, half: 0.05, y0: 0, y1: 1.2 });
+    world.walls.push({ a: { x: -6, y: -6 }, b: { x: -6, y: 6 }, half: 0.05, y0: 0, y1: 1.2 });
+    world.walls.push({ a: { x: 6, y: -6 }, b: { x: 6, y: 6 }, half: 0.05, y0: 0, y1: 1.2 });
+    world.boxes.push({ id: 'tree', x: 0, y: 4, hw: 0.4, hd: 0.4, rotation: 0, y0: 0, y1: 4 });
+    const road = { on: (_x: number, z: number) => z > 20 && z < 27, heading: () => Math.PI / 2 };
+    const s = findSpawnSpot(world, { x: 0, z: 0, y: 0, heading: 0, w: 2, d: 4.6, road })!;
+    expect(s.z).toBeGreaterThan(20);
+    expect(s.z).toBeLessThan(27);
+    // along the street (either way), clear to drive off
+    expect(Math.abs(Math.sin(s.heading))).toBeCloseTo(1, 5);
+    expect(footprintFree(world, s.x, s.z, s.heading, 2, 4.6, 0)).toBe(true);
+    // a walker already on the street gets it right in front, as before
+    const t = findSpawnSpot(world, { x: 0, z: 23, y: 0, heading: Math.PI / 2, w: 2, d: 4.6, road })!;
+    expect(Math.hypot(t.x - 0, t.z - 23)).toBeLessThan(5);
+    // without a street nearby: the usual place near the walker
+    const u = findSpawnSpot(world, { x: 0, z: 0, y: 0, heading: 0, w: 2, d: 4.6, road: { on: () => false, heading: () => null } })!;
+    expect(Math.hypot(u.x, u.z)).toBeLessThan(10);
+  });
+
   it('not in water', () => {
     const world = emptyWorld();
     world.surfaceAt = (x) => (x > -3 && x < 3 ? 'water' : 'grass');
