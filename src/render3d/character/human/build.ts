@@ -286,16 +286,25 @@ const topHemY = (style: TopStyle, c: Ctx) => (style === 'hoodie' ? c.s.hipY - 0.
 const topCutY = (style: TopStyle, c: Ctx) => (style === 'dress' ? topHemY(style, c) : c.s.hipY + 0.02 * c.k);
 
 /**
- * The neckline: closed at the base of the neck, front and back, for every top (modest: no neckline). Bare only
- * inside a cylinder hugging the neck, above `low`. Positive outside (covered), in meters.
+ * The neckline: closed at the base of the neck, front and back, for every top (modest: no neckline). Positive where
+ * covered, in meters.
  */
 function neckField(style: TopStyle, c: Ctx): (v: WVert) => number {
   const { s, k } = c;
-  const r = s.r.neck + (style === 'hoodie' ? 0.012 : 0.008) * k;
-  const low = s.shoulderY + 0.02 * k;
+  // A ring around the base of the neck, a little higher in front than at the back; at the sides the shoulders slope up
+  // to the neck far out, so everything wider than the neck stays covered (below a cap under the jaw). (A cylinder around
+  // the neck joint made the collar climb the sides of the neck and dip into a notch at the throat: the neck leans
+  // forward and is wider than deep.)
+  const rise = c.rest[B.neck * 3 + 1] - s.shoulderY + (style === 'hoodie' ? 0.006 * k : 0);
+  const halfWidth = 1.45 * s.r.neck + (style === 'hoodie' ? 0.004 * k : 0);
+  const cap = s.shoulderY + rise + 0.025 * k;
   return (v) => {
     const [x, y, z] = v.p;
-    return Math.max(low - y, Math.hypot(x, z - c.neckZ) - r);
+    const cos = (z - c.neckZ) / (Math.hypot(x, z - c.neckZ) || 1);
+    const a = s.shoulderY + rise * (0.83 + 0.1 * cos) - y;
+    const b = Math.abs(x) - halfWidth;
+    // (a rounded max: the collar curves up the side of the neck instead of turning a corner)
+    return Math.min((a + b + Math.hypot(a - b, 0.02 * k)) / 2, cap - y);
   };
 }
 
@@ -308,9 +317,9 @@ function topField(style: TopStyle, c: Ctx): Field {
   const neck = neckField(style, c);
   return (v) => {
     // (continuous everywhere near the hem: a jump to -1 there would move the cut off its line)
-    if (share(v, HEAD) > 0.4) return -1;
     const y = v.p[1];
     const n = neck(v);
+    // (the ring is below the jaw: the throat, partly weighted to the head, is cut by it like the rest of the neck)
     if (share(v, ARM) > 0.5) return Math.min(y - sleeveY, n);
     return Math.min(y - hemY, n);
   };
@@ -1080,7 +1089,72 @@ const clothLods = (data: HumanData) => [data.parts.body.lods[3] ?? data.parts.bo
  * Smooth a garment's surface without shrinking it (Taubin λ|μ): the fabric bridges the body's small details
  * (navel, ribs, toes). The cut edges stay where they are.
  */
-function relax(m: WMesh, iterations: number, select: (v: WVert) => boolean = () => true): void {
+/**
+ * Under the arms: the body of the top gives way to the sleeves (the arms hang against the sides, and the torso's
+ * fabric would show through the sleeves' inner side). Torso points inside a sleeve's radius around the upper arm or
+ * the forearm are moved out of it, towards the body, by at most 2 cm.
+ */
+function clearArms(m: WMesh, c: Ctx): void {
+  const { rest, k } = c;
+  const J = (b: number): V3 => [rest[b * 3], rest[b * 3 + 1], rest[b * 3 + 2]];
+  for (const [arm, elbow, hand] of [
+    [B.armL, B.elbowL, B.handL],
+    [B.armR, B.elbowR, B.handR],
+  ]) {
+    const side = Math.sign(rest[arm * 3]) || 1;
+    for (const [a, b, t0] of [
+      [J(arm), J(elbow), 0.35],
+      [J(elbow), J(hand), 0],
+    ] as [V3, V3, number][]) {
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+      const at = (p: V3) => {
+        const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / len2));
+        const q: V3 = [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t];
+        return { t, q, r: Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) };
+      };
+      // the sleeve's radius along the segment (per tenth): its farthest points from the axis
+      const R = new Float32Array(10);
+      for (const v of m.v) {
+        if (Math.sign(v.p[0]) !== side || share(v, ARM) < 0.6) continue;
+        const { t, r } = at(v.p);
+        if (t <= 0 || t >= 1) continue;
+        const i = Math.min(9, Math.floor(t * 10));
+        R[i] = Math.max(R[i], r);
+      }
+      for (const v of m.v) {
+        if (Math.sign(v.p[0]) !== side || share(v, ARM) > 0.3) continue;
+        const { t, q, r } = at(v.p);
+        if (t <= t0 || t >= 1) continue;
+        const need = R[Math.min(9, Math.floor(t * 10))] + 0.002 * k;
+        if (!(need > r) || r < 1e-5) continue;
+        const push = Math.min(need - r, 0.02 * k);
+        // out of the sleeve, sideways (towards the body's middle) and away from the axis
+        const dir: V3 = [(v.p[0] - q[0]) / r, (v.p[1] - q[1]) / r, (v.p[2] - q[2]) / r];
+        v.p = [v.p[0] + dir[0] * push, v.p[1] + dir[1] * push, v.p[2] + dir[2] * push];
+      }
+    }
+  }
+}
+
+/** Round off the tip of each side of the bust: the most forward point, lowered by `depth` in a soft bump of `radius`. */
+function softenBust(m: WMesh, select: (v: WVert) => boolean, depth: number, radius: number): void {
+  for (const side of [1, -1]) {
+    let tip: WVert | null = null;
+    for (const v of m.v) if (Math.sign(v.p[0]) === side && select(v) && (!tip || v.p[2] > tip.p[2])) tip = v;
+    if (!tip) continue;
+    const [tx, ty, tz] = tip.p;
+    for (const v of m.v) {
+      if (Math.sign(v.p[0]) !== side || !select(v)) continue;
+      const d2 = (v.p[0] - tx) ** 2 + (v.p[1] - ty) ** 2;
+      // (more on the front of the bump than on its flanks: the profile rounds instead of shifting)
+      const front = Math.max(0, 1 - (tz - v.p[2]) / (2 * radius));
+      v.p = [v.p[0], v.p[1], v.p[2] - depth * Math.exp(-d2 / (2 * radius * radius)) * front];
+    }
+  }
+}
+
+function relax(m: WMesh, iterations: number, select: (v: WVert) => boolean = () => true, shrink = false): void {
   const n = m.v.length;
   // copies of one body point (split along uv seams) move as one: neighbours are collected per point
   const rep = new Int32Array(n);
@@ -1149,7 +1223,8 @@ function relax(m: WMesh, iterations: number, select: (v: WVert) => boolean = () 
   };
   for (let it = 0; it < iterations; it++) {
     step(0.5);
-    step(-0.53);
+    // (plain smoothing flattens bumps away; Taubin's second step keeps the volume)
+    if (!shrink) step(-0.53);
   }
   for (let i = 0; i < n; i++) {
     const r = rep[i];
@@ -1239,11 +1314,18 @@ export function buildHumanArrays(data: HumanData, look: CharacterLook): HumanArr
       const hem = dress ? null : hemEdges(m, topCutY(top, c));
       // the chest: fabric does not follow the nipples or the gaps between the ribs
       relax(m, 8, (w) => share(w, ARM) < 0.5 && w.p[1] < ms.shoulderY && w.p[1] > ms.spineY);
+      // over the bust the fabric hangs smooth and round (no point at the tip)
+      if (body === 'woman' || body === 'girl') {
+        const bust = (w: WVert) => share(w, ARM) < 0.25 && w.p[2] > 0.02 * k && w.p[1] < ms.shoulderY - 0.07 * k && w.p[1] > ms.chestY - 0.06 * k;
+        relax(m, 10, bust, true);
+        softenBust(m, bust, (body === 'woman' ? 0.008 : 0.003) * k, 0.03 * k);
+      }
       // (a neck band: the fabric stands off a little more along the neckline)
       fit(m, (w) => (loose + 0.004 * smooth(0.02 * k, 0, neckF(w)) + overBand * smooth(c.waistY + 0.03 * k, c.waistY - 0.01 * k, w.p[1]) + (share(w, ARM) > 0.5 ? 0.008 * smooth(ms.shoulderY - 0.06 * k, ms.shoulderY - 0.5 * ms.upperArm, w.p[1]) : 0)) * k);
       bridgeFront(m, (w) => share(w, ARM) < 0.3, ms.chestY - 0.12 * k, ms.shoulderY + 0.02 * k, top === 'hoodie' ? 1 : 0.9);
       drape(m, (w) => smooth(0.5, 0.2, share(w, ARM)), () => [0, zAxis], ms.chestY + 0.06 * k, ms.hipY - 0.1 * k, top === 'hoodie' ? 0.85 : top === 'dress' ? 0.35 : 0.65);
       if (hem) extrudeHem(m, hem, topCutY(top, c), topHemY(top, c), zAxis, top === 'hoodie' ? 0.02 : 0.05, k);
+      clearArms(m, c);
     }, (top === 'hoodie' ? 0.01 : 0.005) * k, ms, (m) => {
       surf.shirtR = surfaceR(m, ms.hipY - 0.1 * k, ms.shoulderY + 0.03 * k, 0, (th, y) => torsoInfo(spec, ms, top).shirtR(th, y));
     });
