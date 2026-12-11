@@ -1209,6 +1209,7 @@ export class Engine {
     const roads = this.roads;
     const rq = this.rq;
     world.groundAt = (x, y) => rq.groundAt(x, y);
+    world.half = project.site.size;
     world.items = [];
     // sidewalks are raised: props standing on them rest on these (physics)
     world.raised = [];

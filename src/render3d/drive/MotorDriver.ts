@@ -34,6 +34,8 @@ export interface DriverEnv {
   pull: number;
   /** what the ground under a point is (null: asphalt) */
   ground: ((x: number, z: number) => GroundKind) | null;
+  /** 0..1 past the edge of the site heading out: the engine fades and the brakes come on */
+  fence?: number;
 }
 
 interface WheelLink {
@@ -125,6 +127,11 @@ export class MotorDriver {
     } else if (Math.abs(u) < 1.2) c.brake = 1; // (nearly) standing: foot on the brake, no idle creep
     else if (easy) c.brake = 0.1; // easy: lifting off slows down like before
     else if (Math.abs(u) < 3) c.brake = 0.06; // (the long gearing hardly engine-brakes at a crawl)
+    const fence = env.fence ?? 0;
+    if (fence > 0 && c.direction > 0) {
+      c.throttle *= 1 - fence;
+      c.brake = Math.max(c.brake, fence > 0.4 ? (fence - 0.4) * 1.5 : 0);
+    }
     c.handbrake = k.hand && this.handbrake;
     this.steer = steerToward(this.p, this.steer, k.turn, u, s, dt, easy, this.vel.w);
     c.steer = this.steer;
