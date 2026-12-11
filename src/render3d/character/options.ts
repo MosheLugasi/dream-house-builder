@@ -70,7 +70,16 @@ export const ACCESSORY_OPTIONS: Option<Accessory>[] = [
   { id: 'cap', label: 'כובע מצחייה' },
   { id: 'backpack', label: 'תיק גב' },
   { id: 'bow', label: 'סרט' },
+  { id: 'headscarf', label: 'מטפחת' },
+  { id: 'kippah', label: 'כיפה' },
+  { id: 'hat', label: 'כובע' },
 ];
+
+/** accessories drawn in the accessory colour */
+export const COLORED_ACCESSORIES: readonly Accessory[] = ['cap', 'backpack', 'bow', 'headscarf', 'kippah', 'hat'];
+/** colours a kippah / a hat is usually seen in */
+const KIPPAH_COLORS = ['#3a3a3c', '#1f2a44', '#f4f4f2', '#3d7fc4', '#2a2a2a'];
+const HAT_COLORS = ['#3a3a3c', '#8a6a4a', '#f4f4f2', '#2f3a4a', '#c9b48a'];
 
 /** Realistic skin tones, light → dark. */
 export const SKIN_TONES: string[] = ['#f3d0b6', '#edc3a2', '#e8b996', '#dba57e', '#c98d62', '#a56c43', '#7e5030', '#56351f'];
@@ -154,7 +163,17 @@ export function randomLook(seed?: number): CharacterLook {
   const hair = r() < 0.06 ? pick(HAIR_COLORS.slice(10)) : pick(HAIR_COLORS.slice(0, body === 'woman' || body === 'man' ? 10 : 8));
   const skin = pick(SKIN_TONES);
   const dark = SKIN_TONES.indexOf(skin) >= 5;
-  const accessory = weighted<Accessory>([['none', 5], ['glasses', 1.5], ['cap', 1.5], ['backpack', body === 'girl' || body === 'boy' ? 2 : 0.7], ['bow', fem ? 1.2 : 0]]);
+  const male = body === 'man' || body === 'boy';
+  const accessory = weighted<Accessory>([
+    ['none', 5],
+    ['glasses', 1.5],
+    ['cap', 1.5],
+    ['backpack', body === 'girl' || body === 'boy' ? 2 : 0.7],
+    ['bow', fem ? 1.2 : 0],
+    ['headscarf', body === 'woman' ? 1.4 : 0],
+    ['kippah', male ? 1.4 : 0],
+    ['hat', body === 'woman' || body === 'man' ? 0.6 : 0.2],
+  ]);
   const look: CharacterLook = {
     body,
     skin,
@@ -168,7 +187,8 @@ export function randomLook(seed?: number): CharacterLook {
     accessory,
     eyes: dark ? pick(EYE_COLORS.slice(0, 3)) : pick(EYE_COLORS),
   };
-  if (accessory === 'cap' || accessory === 'backpack' || accessory === 'bow') look.accessoryColor = pick(ACCESSORY_COLORS);
+  if (COLORED_ACCESSORIES.includes(accessory))
+    look.accessoryColor = pick(accessory === 'kippah' ? KIPPAH_COLORS : accessory === 'hat' ? HAT_COLORS : ACCESSORY_COLORS);
   // (drawn last: the choices above stay what they were for a seed)
   look.build = weighted<BodyBuildStyle>([['regular', 5], ['slim', 2], ['heavy', 1.5], ['athletic', 1.5]]);
   look.face = Math.floor(r() * FACE_COUNT);

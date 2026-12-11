@@ -13,7 +13,8 @@ export type TopStyle = 'tshirt' | 'longsleeve' | 'hoodie' | 'dress' | 'blouse';
  * turns it into trousers, it is never offered or drawn.)
  */
 export type BottomStyle = 'pants' | 'shorts' | 'skirt';
-export type Accessory = 'none' | 'glasses' | 'cap' | 'backpack' | 'bow';
+/** 'headscarf' (mitpachat: covers all the hair), 'kippah', 'hat' (brimmed): head coverings */
+export type Accessory = 'none' | 'glasses' | 'cap' | 'backpack' | 'bow' | 'headscarf' | 'kippah' | 'hat';
 
 export interface CharacterLook {
   body: BodyType;
@@ -144,6 +145,7 @@ export {
   BOTTOM_COLORS,
   BOTTOM_STYLE_OPTIONS,
   BUILD_OPTIONS,
+  COLORED_ACCESSORIES,
   EYE_COLORS,
   FACE_OPTIONS,
   HAIR_COLORS,

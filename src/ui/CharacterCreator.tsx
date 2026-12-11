@@ -9,6 +9,7 @@ import {
   BOTTOM_COLORS,
   BOTTOM_STYLE_OPTIONS,
   BUILD_OPTIONS,
+  COLORED_ACCESSORIES,
   EYE_COLORS,
   FACE_OPTIONS,
   HAIR_COLORS,
@@ -270,7 +271,7 @@ export function CharacterCreator(props: { look: CharacterLook; onChange(look: Ch
   // (always modest: e.g. a man's short sleeves become a blouse when the body changes to a woman)
   const set = (patch: Partial<CharacterLook>) => onChange(modestLook({ ...look, ...patch }));
   const dress = look.topStyle === 'dress';
-  const hasAccent = look.accessory === 'cap' || look.accessory === 'backpack' || look.accessory === 'bow';
+  const hasAccent = COLORED_ACCESSORIES.includes(look.accessory);
   const surprise = () => {
     onChange(randomLook());
     previewRef.current?.cheer();

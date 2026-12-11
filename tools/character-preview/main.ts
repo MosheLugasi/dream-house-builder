@@ -76,6 +76,8 @@ function lookOf(body?: string | null, patch: Partial<CharacterLook> = {}): Chara
     const v = q.get(key);
     if (v && key !== 'body') (l as unknown as Record<string, string>)[key] = v.startsWith('#') || !/^[0-9a-f]{6}$/i.test(v) ? v : '#' + v;
   }
+  if (q.get('build')) l.build = q.get('build') as CharacterLook['build'];
+  if (q.get('face')) l.face = Number(q.get('face'));
   return l;
 }
 
@@ -174,7 +176,7 @@ if (mode === 'lineup') {
         ? (['tshirt', 'blouse', 'longsleeve', 'hoodie', 'dress'] as const).map((topStyle) => ({ topStyle }))
         : kind === 'bottom'
           ? (['pants', 'skirt'] as const).map((bottomStyle) => ({ bottomStyle }))
-          : (['none', 'glasses', 'cap', 'backpack', 'bow'] as const).map((accessory) => ({ accessory }));
+          : (['none', 'glasses', 'cap', 'backpack', 'bow', 'headscarf', 'kippah', 'hat'] as const).map((accessory) => ({ accessory }));
   list.forEach((patch, i) => {
     const c = new Character(lookOf(body, patch));
     run(c, 2);

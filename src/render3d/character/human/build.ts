@@ -15,7 +15,7 @@ import { buildBackpack, buildHoodieExtras } from '../body';
 import { type HairInfo, buildHair } from '../hair';
 import { SLEEVE, skirtHemY } from '../modesty';
 import { FACE_COUNT } from '../options';
-import { HEAD_ZC, buildCap, buildGlasses, capLineY, type HeadCtx } from '../head';
+import { HEAD_ZC, buildCap, buildGlasses, buildHat, buildHeadscarf, buildKippah, capLineY, hatLineY, type HeadCtx } from '../head';
 import { type Spec, specOf } from '../spec';
 import type { BuildName, HumanData, MeasuredSpec, PartName } from './data';
 import type { HairProxy, HairProxyName } from './hairData';
@@ -1138,19 +1138,26 @@ export function buildHumanArrays(data: HumanData, look: CharacterLook): HumanArr
 
   // ---- hair, accessories and garment extras (the procedural builders, on the realistic head / torso) ------------------
   const head = headContext(data, v, spec, ms, top, surf.shirtR);
-  const cap = look.accessory === 'cap';
+  const acc = look.accessory;
+  const cap = acc === 'cap' || acc === 'hat';
   const b = new Builder();
-  const proxy = hairProxyOf(data, look);
+  // (no hair under a headscarf)
+  const proxy = acc === 'headscarf' ? null : hairProxyOf(data, look);
   let hairInfo: HairInfo;
   if (proxy) {
     const centre = head.abs([0, 0.6, HEAD_ZC]);
-    parts.push(hairCards(data, v, proxy, ms, centre, cap ? head : null));
+    // the hair is pressed flat under a cap, a hat or a kippah
+    const line = acc === 'cap' ? capLineY : acc === 'hat' ? (th: number) => hatLineY(th) - 0.02 : acc === 'kippah' ? () => 0.86 : null;
+    parts.push(hairCards(data, v, proxy, ms, centre, line ? { head, line } : null));
     hairInfo = { pivotA: head.abs([0, 0.7, -0.45]), pivotB: head.abs([0, 0.4, -0.6]), parentA: 'head', chain: true, swing: 0 };
     // (the bow on its own: a bald head with a bow)
     if (look.accessory === 'bow') buildHair(b, head, 'bald', cap, true);
-  } else hairInfo = buildHair(b, head, look.hairStyle, cap, look.accessory === 'bow');
-  if (look.accessory === 'glasses') buildGlasses(b, head);
-  if (cap) buildCap(b, head);
+  } else hairInfo = buildHair(b, head, acc === 'headscarf' ? 'bald' : look.hairStyle, cap, acc === 'bow');
+  if (acc === 'glasses') buildGlasses(b, head);
+  if (acc === 'cap') buildCap(b, head);
+  if (acc === 'hat') buildHat(b, head);
+  if (acc === 'headscarf') buildHeadscarf(b, head);
+  if (acc === 'kippah') buildKippah(b, head, proxy ? 0.024 : look.hairStyle === 'bald' ? 0 : 0.05);
   // (a little off the fabric: its surface between the measured samples may bulge more)
   if (top === 'hoodie') buildHoodieExtras(b, spec, (th, y) => head.torso.shirtR(th, y) + 0.004 * k, c.waistY, ms.neckY + 0.012 * k);
   if (look.accessory === 'backpack') buildBackpack(b, spec, head.torso.shirtR);
@@ -1201,7 +1208,7 @@ function hairProxyOf(data: HumanData, look: CharacterLook): HairProxy | null {
  * the neck and then the chest (it lies on the shoulders and the back). Normals lean outwards from the head (soft,
  * no flat cards).
  */
-function hairCards(data: HumanData, v: Variant, h: HairProxy, ms: MeasuredSpec, centre: V3, capHead: HeadCtx | null): PartGeometry {
+function hairCards(data: HumanData, v: Variant, h: HairProxy, ms: MeasuredSpec, centre: V3, press: { head: HeadCtx; line: (th: number) => number } | null): PartGeometry {
   const P = v.pos;
   const k = ms.H / 1.78;
   const sc = h.scale.map(([a, b, f], c) => Math.abs(P[a * 3 + c] - P[b * 3 + c]) / f);
@@ -1249,8 +1256,9 @@ function hairCards(data: HumanData, v: Variant, h: HairProxy, ms: MeasuredSpec, 
     si.push(a);
     sw.push(b);
   }
-  // under a cap: the hair above its edge is pressed flat inside the cap's dome (`buildCap`)
-  if (capHead) {
+  // under a cap (a hat, a kippah): the hair above its edge is pressed flat inside its dome (`buildCap`)
+  if (press) {
+    const capHead = press.head;
     const o = capHead.abs([0, 0, 0]);
     const u = capHead.u;
     const C = [0, 0.5, HEAD_ZC];
@@ -1259,7 +1267,7 @@ function hairCards(data: HumanData, v: Variant, h: HairProxy, ms: MeasuredSpec, 
       const hy = (pos[i * 3 + 1] - o[1]) / u;
       const hz = (pos[i * 3 + 2] - o[2]) / u;
       const th = Math.atan2(hx, hz - HEAD_ZC);
-      const line = capLineY(th);
+      const line = press.line(th);
       const f = smooth(line - 0.1, line + 0.02, hy);
       if (f <= 0) continue;
       // the skull's surface on the ray from the cap's centre through the vertex (a fraction of the way)

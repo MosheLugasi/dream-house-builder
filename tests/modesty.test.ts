@@ -256,7 +256,7 @@ interface Measure {
 }
 
 /** The rules on the bare skin and the garments of a body in its rest pose. */
-function checkRest(look: CharacterLook, skin: Vert[], cloth: Vert[], m: Measure, realistic: boolean): void {
+function checkRest(look: CharacterLook, skin: Vert[], cloth: Vert[], m: Measure, realistic: boolean, sight: Sight): void {
   const tag = `${realistic ? 'realistic' : 'procedural'} ${look.body} ${look.topStyle} ${look.bottomStyle}`;
   const skirtLike = look.topStyle === 'dress' || look.bottomStyle === 'skirt';
   // neck: bare torso skin only on the neck itself, above the shoulders (no neckline, no bare shoulders or midriff).
@@ -265,7 +265,14 @@ function checkRest(look: CharacterLook, skin: Vert[], cloth: Vert[], m: Measure,
     for (const v of skin) {
       // (around the pelvis the top's hem overlaps the waistband: the skin between them stays, hidden by both)
       if (!TORSO.has(v.bone) || v.p.y < m.hipY + 0.06 * m.k) continue;
-      expect(v.p.y, `${tag}: bare torso below the shoulders`).toBeGreaterThan(m.shoulderY);
+      if (v.p.y <= m.shoulderY) {
+        // (a sliver of skin may stay under the clothes where the top's body and sleeve parts meet: it must be hidden,
+        // looked at from its own side)
+        const ax = Math.abs(v.p.x) > Math.abs(v.p.z - m.neckZ) ? 0 : 2;
+        const sg = ((ax === 0 ? v.p.x : v.p.z - m.neckZ) >= 0 ? 1 : -1) as 1 | -1;
+        expect(sight.first(ax, sg, v.p), `${tag}: bare torso below the shoulders`).not.toBe('skin');
+        continue;
+      }
       // (higher up, under the jaw and the skull, the head's skin is bare by right; the skin's triangles along the
       // collar reach a little under it)
       if (v.p.y < m.shoulderY + 0.045 * m.k) expect(Math.hypot(v.p.x, v.p.z - m.neckZ), `${tag}: bare skin off the neck`).toBeLessThan(m.neckR + 0.035 * m.k);
@@ -325,10 +332,11 @@ describe('realistic bodies: modest in the rest pose', async () => {
     const skin = verts(g, h.mats, (n) => n === 'skin');
     const cloth = verts(g, h.mats, (n) => n === 'top' || n === 'bottom');
     const m = measure(h);
-    checkRest(look, skin, cloth, m, true);
+    const sight = new Sight(g, h.mats);
+    checkRest(look, skin, cloth, m, true, sight);
     const ms = h.measured;
     const elbow = new THREE.Vector3(h.rest[B.elbowL * 3], h.rest[B.elbowL * 3 + 1], h.rest[B.elbowL * 3 + 2]);
-    checkSight(look, new Sight(g, h.mats), { ...m, shoulderX: ms.shoulderX, hipX: ms.hipX, chestY: ms.chestY, elbow }, true);
+    checkSight(look, sight, { ...m, shoulderX: ms.shoulderX, hipX: ms.hipX, chestY: ms.chestY, elbow }, true);
     releaseHuman(h);
   };
 
@@ -350,9 +358,10 @@ describe('procedural bodies: modest in the rest pose', () => {
     const cloth = verts(bb.geometry, names, (n) => n === 'top' || n === 'bottom');
     const k = s.H / 1.78;
     const m: Measure = { shoulderY: s.shoulderY, neckR: s.r.neck, neckZ: bb.rest[B.neck * 3 + 2], elbowY: bb.rest[B.elbowL * 3 + 1], kneeY: s.kneeY, ankleY: s.ankleY, hipY: s.hipY, k };
-    checkRest(look, skin, cloth, m, false);
+    const sight = new Sight(bb.geometry, names);
+    checkRest(look, skin, cloth, m, false, sight);
     const elbow = new THREE.Vector3(bb.rest[B.elbowL * 3], bb.rest[B.elbowL * 3 + 1], bb.rest[B.elbowL * 3 + 2]);
-    checkSight(look, new Sight(bb.geometry, names), { ...m, shoulderX: s.shoulderX, hipX: s.hipX, chestY: s.chestY, elbow }, false);
+    checkSight(look, sight, { ...m, shoulderX: s.shoulderX, hipX: s.hipX, chestY: s.chestY, elbow }, false);
     releaseBuild(bb);
   };
   it('every option and random looks', () => {
