@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import type { FurnitureDef, WheelPart } from '../../catalog/types';
 import type { PlanarVelocity } from '../../physics/drive';
 import { physicsProfile } from '../../physics/profile';
-import { groundTraction, vehicleParams, type GroundKind, type VehicleParams } from '../../physics/vehicleParams';
-import { steerToward, VehicleSim } from '../../physics/vehicleSim';
+import { easyCap, groundTraction, limitOf, type GroundKind, type VehicleParams } from '../../physics/vehicleParams';
+import { steerToward, tunedParams, VehicleSim } from '../../physics/vehicleSim';
 import type { DriveAssist } from '../../store/driveSettings';
 
 /**
@@ -34,6 +34,8 @@ export interface DriverEnv {
   pull: number;
   /** what the ground under a point is (null: asphalt) */
   ground: ((x: number, z: number) => GroundKind) | null;
+  /** 0..1 past the edge of the site heading out: the engine fades and the brakes come on */
+  fence?: number;
 }
 
 interface WheelLink {
@@ -75,7 +77,7 @@ export class MotorDriver {
   static for(def: FurnitureDef): MotorDriver | null {
     if (!def.vehicle) return null;
     const mass = physicsProfile(def, def.size).mass;
-    const p = vehicleParams(def, mass > 0 ? mass : undefined);
+    const p = tunedParams(def, mass > 0 ? mass : undefined);
     return p ? new MotorDriver(def, p) : null;
   }
 
@@ -107,6 +109,7 @@ export class MotorDriver {
     const s = this.vel.vx * Math.cos(yaw) - this.vel.vz * Math.sin(yaw);
     const easy = env.assist === 'easy';
     sim.env.easy = easy;
+    sim.env.cap = Math.min(easy ? easyCap(this.p) : Infinity, limitOf(this.def));
     c.throttle = 0;
     c.brake = 0;
     if (k.gas > 0) {
@@ -123,6 +126,12 @@ export class MotorDriver {
       }
     } else if (Math.abs(u) < 1.2) c.brake = 1; // (nearly) standing: foot on the brake, no idle creep
     else if (easy) c.brake = 0.1; // easy: lifting off slows down like before
+    else if (Math.abs(u) < 3) c.brake = 0.06; // (the long gearing hardly engine-brakes at a crawl)
+    const fence = env.fence ?? 0;
+    if (fence > 0 && c.direction > 0) {
+      c.throttle *= 1 - fence;
+      c.brake = Math.max(c.brake, fence > 0.4 ? (fence - 0.4) * 1.5 : 0);
+    }
     c.handbrake = k.hand && this.handbrake;
     this.steer = steerToward(this.p, this.steer, k.turn, u, s, dt, easy, this.vel.w);
     c.steer = this.steer;

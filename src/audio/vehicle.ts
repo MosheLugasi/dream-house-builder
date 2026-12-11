@@ -65,9 +65,9 @@ interface EngineCfg {
 }
 
 const ENGINES: Record<Voice, EngineCfg> = {
-  car: { idle: 27, top: 98, lp0: 520, lpT: 720, lpR: 420, sub: 0.25, hp: 80, gears: [6.5, 13.5], tyre: 640, body: 430, level: 0.24, clatter: 0.22, detune: 9, tame: 2200, clatterF: 1600 },
-  bus: { idle: 19, top: 66, lp0: 420, lpT: 620, lpR: 260, sub: 0.4, hp: 60, gears: [5, 10.5], tyre: 420, body: 300, level: 0.22, clatter: 0.6, detune: 14, tame: 1500, clatterF: 1100 },
-  truck: { idle: 15, top: 52, lp0: 360, lpT: 560, lpR: 240, sub: 0.55, hp: 45, gears: [3.5, 7, 11], tyre: 380, body: 260, level: 0.24, clatter: 0.75, detune: 18, tame: 1300, clatterF: 950 },
+  car: { idle: 27, top: 98, lp0: 520, lpT: 720, lpR: 420, sub: 0.25, hp: 80, gears: [6.5, 13.5, 21, 29], tyre: 640, body: 430, level: 0.24, clatter: 0.22, detune: 9, tame: 2200, clatterF: 1600 },
+  bus: { idle: 19, top: 66, lp0: 420, lpT: 620, lpR: 260, sub: 0.4, hp: 60, gears: [5, 10.5, 16], tyre: 420, body: 300, level: 0.22, clatter: 0.6, detune: 14, tame: 1500, clatterF: 1100 },
+  truck: { idle: 15, top: 52, lp0: 360, lpT: 560, lpR: 240, sub: 0.55, hp: 45, gears: [3.5, 7, 11, 16], tyre: 380, body: 260, level: 0.24, clatter: 0.75, detune: 18, tame: 1300, clatterF: 950 },
   // 50 cc two-stroke scooter: buzzy "ring-ding", revs follow the twist grip (variomatic)
   moped: {
     idle: 42, top: 150, lp0: 900, lpT: 1400, lpR: 700, sub: 0.05, hp: 140, gears: [], tyre: 900, body: 1300, level: 0.2, clatter: 0.35, detune: 6, tame: 4200, clatterF: 2600, saw: 0.55, vmax: 13,

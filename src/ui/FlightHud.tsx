@@ -1,10 +1,15 @@
 import { useFlight } from '../store/flight';
+import { Gauge, gaugeScale } from './Gauge';
 
 /**
- * The cockpit read-outs while an aircraft is flown (walk mode): an attitude indicator, speed, height,
- * climb, heading, the power level (clickable, keys 1–5 / 0) and warnings (stall, damage, auto-landing).
- * Fed ten times a second by render3d/flight/FlightSystem.ts through `store/flight.ts`.
+ * The cockpit read-outs while an aircraft is flown (walk mode): the airspeed dial, an attitude indicator
+ * and the altimeter (the round dials of the driving dashboard, ui/Gauge.tsx), climb, heading, the power
+ * level (clickable, keys 1–5 / 0) and warnings (stall, damage, auto-landing). Fed ten times a second by
+ * render3d/flight/FlightSystem.ts through `store/flight.ts`.
  */
+
+/** the altimeter's range, m (the thin air of physics/flight.ts#airPower stops the climb below it) */
+const ALT_MAX = 1000;
 
 const COMPASS = ['צ', 'צ-מז', 'מז', 'ד-מז', 'ד', 'ד-מע', 'מע', 'צ-מע'];
 
@@ -45,16 +50,23 @@ export function FlightHud() {
   const climb = Math.abs(f.climb) < 0.3 ? '—' : `${f.climb > 0 ? '▲' : '▼'} ${Math.abs(f.climb).toFixed(1)}`;
   return (
     <div className="flight-hud" dir="rtl">
-      <Attitude pitch={f.pitch} bank={f.bank} />
+      <div className="fh-dials" dir="ltr">
+        <Gauge className="fh-speed" value={f.speed} max={gaugeScale(f.top * 1.1)} unit="קמ״ש" size={92} title="מהירות אוויר" />
+        <Attitude pitch={f.pitch} bank={f.bank} />
+        <Gauge
+          className="fh-alt"
+          value={Math.min(f.height, ALT_MAX)}
+          max={ALT_MAX}
+          step={200}
+          labelDiv={100}
+          caption="×100"
+          readout={String(Math.round(f.height))}
+          unit="מ׳ גובה"
+          size={92}
+          title="גובה מעל הקרקע"
+        />
+      </div>
       <div className="fh-numbers">
-        <div>
-          <strong>{Math.round(f.speed)}</strong>
-          <span>קמ״ש</span>
-        </div>
-        <div>
-          <strong>{Math.round(f.height)}</strong>
-          <span>מ׳ גובה</span>
-        </div>
         <div>
           <strong className="fh-small">{climb}</strong>
           <span>מ׳/שנ׳</span>

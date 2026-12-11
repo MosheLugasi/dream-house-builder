@@ -74,6 +74,7 @@ import { installHelipads, liftChoices } from './flight/helipads';
 import { runwayStarts } from '../model/airfields';
 import { groundKindAt } from './drive/ground';
 import { useDriveSettings } from '../store/driveSettings';
+import { gameTicks } from './gameTicks';
 export { DAY_MOMENTS, momentOf, type TimeOfDay };
 
 const EMOTES: Record<string, { activity: Activity; seconds: number; text: string }> = {
@@ -176,6 +177,8 @@ export class Engine {
   private walkProject: unknown = null;
   private nearBuildings = new Set<string>();
   private nearTimer = 0;
+  /** CPU ms per walk-mode game tick (smoothed) */
+  private tickMs = 0;
   private pendingSpawn: { start: Vec2; y: number; yaw: number } | null = null;
   private windowGlow = -1;
   /** compiles shaders ahead of the frames that need them (see render/ShaderWarmup.ts) */
@@ -522,6 +525,8 @@ export class Engine {
   private frame(): void {
     this.clock.update();
     const dt = this.clock.getDelta();
+    const ticks = this.mode === 'walk' ? gameTicks(dt, this.tickMs) : { n: 1, h: dt };
+    let tickCpu = 0;
     if (this.mode === 'walk') {
       this.nearTimer -= dt;
       if (this.nearTimer <= 0) {
@@ -544,14 +549,19 @@ export class Engine {
       const walk = this.walk;
       walk.night = this.atmosphere.night;
       walk.driveAssist = useDriveSettings.getState().assist;
-      // (the lifts first: a rider's frame reads where the cabin is now)
-      this.lifts.update(dt);
-      walk.update(dt);
-      this.games.update(dt);
-      this.stars.update(dt, walk);
-      this.summoner.update();
-      this.traffic.update(dt, walk, () => audio.play('horn', { volume: 0.45 }), this.summoner.vehicle?.holder.position);
-      this.drive.update(dt, { night: this.atmosphere.night, listener: this.camera.position });
+      // a long frame (a slow machine) runs as several game ticks: game time keeps pace with real time
+      const t0 = performance.now();
+      for (let i = 0; i < ticks.n; i++) {
+        // (the lifts first: a rider's tick reads where the cabin is now)
+        this.lifts.update(ticks.h);
+        walk.update(ticks.h);
+        this.games.update(ticks.h);
+        this.stars.update(ticks.h, walk);
+        this.summoner.update();
+        this.traffic.update(ticks.h, walk, () => audio.play('horn', { volume: 0.45 }), this.summoner.vehicle?.holder.position);
+        this.drive.update(ticks.h, { night: this.atmosphere.night, listener: this.camera.position });
+      }
+      tickCpu = performance.now() - t0;
       if (this.drive.added) {
         // (dents' scuff overlays, a fallen bumper: their shaders are prepared before they are drawn)
         this.drive.added = false;
@@ -579,7 +589,13 @@ export class Engine {
       this.camera.far = far;
       this.camera.updateProjectionMatrix();
     }
-    this.interactions.update(dt, this.mode === 'walk' ? this.walk.character.root.position : null);
+    const t1 = performance.now();
+    for (let i = 0; i < ticks.n; i++) this.interactions.update(ticks.h, this.mode === 'walk' ? this.walk.character.root.position : null);
+    if (this.mode === 'walk') {
+      // what a tick costs lately (gameTicks keeps the ticks within a share of the frame)
+      const per = (tickCpu + performance.now() - t1) / ticks.n;
+      this.tickMs = this.tickMs > 0 ? this.tickMs * 0.8 + per * 0.2 : per;
+    }
     this.updateSun();
     const walking = this.mode === 'walk';
     const lampLight = walking ? this.lights.brightnessAt(this.walk.character.root.position, this.atmosphere.night) : 0;
@@ -1269,6 +1285,7 @@ export class Engine {
     const roads = this.roads;
     const rq = this.rq;
     world.groundAt = (x, y) => rq.groundAt(x, y);
+    world.half = project.site.size;
     world.items = [];
     // sidewalks are raised: props standing on them rest on these (physics)
     world.raised = [];

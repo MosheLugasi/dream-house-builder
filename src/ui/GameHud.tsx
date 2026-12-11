@@ -114,20 +114,18 @@ export function AvatarDialog({ onClose }: { onClose: () => void }) {
 }
 export const hasAvatarCreator = !!Creator;
 
-/** Walk-mode read-outs: stars found in this neighborhood and the speedometer. */
+/** Walk-mode read-outs: stars found in this neighborhood (the speedometer: DriveGauges.tsx). */
 export function WalkExtras() {
   const projectId = useStore((s) => s.project.id);
   const found = useProgress((s) => s.stars[projectId]?.length ?? 0);
-  const [info, setInfo] = useState({ total: 0, speed: -1 });
+  const [info, setInfo] = useState({ total: 0 });
 
   useEffect(() => {
     const t = setInterval(() => {
       const e = engine();
       if (!e) return;
-      // (aircraft have their own instruments: ui/FlightHud.tsx)
-      const speed = e.walk.driving && !e.flight.active ? Math.abs(e.walk.vehicleSpeed) * 3.6 : -1;
       const total = e.starCount().total;
-      setInfo((prev) => (prev.total === total && Math.round(prev.speed) === Math.round(speed) ? prev : { total, speed }));
+      setInfo((prev) => (prev.total === total ? prev : { total }));
     }, 250);
     return () => clearInterval(t);
   }, []);
@@ -138,12 +136,6 @@ export function WalkExtras() {
         <span className="chip star-count" title="כוכבים שנאספו בשכונה הזאת">
           ⭐ {Math.min(found, info.total)}/{info.total}
         </span>
-      )}
-      {info.speed >= 0 && (
-        <div className="speedometer">
-          <strong>{Math.round(info.speed)}</strong>
-          <small>קמ"ש</small>
-        </div>
       )}
     </>
   );

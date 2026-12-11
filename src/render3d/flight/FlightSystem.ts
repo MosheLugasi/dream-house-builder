@@ -186,7 +186,7 @@ export class FlightSystem implements FlightHooks {
     // the engine may still be turning (got out and back in)
     this.s.rpm = this.rig?.pose.rpm ?? 0;
     this.controls = { pitch: 0, roll: 0, yaw: 0, power: 0, brake: false };
-    useFlight.getState().set({ active: true, kind: spec.kind, power: 0, autoLand: false, damage: this.damage, onGround: true });
+    useFlight.getState().set({ active: true, kind: spec.kind, top: spec.vMax * 3.6, power: 0, autoLand: false, damage: this.damage, onGround: true });
     this.autoLanding = false;
     this.landedT = 0;
     this.outside = false;
@@ -436,8 +436,6 @@ export class FlightSystem implements FlightHooks {
       else c.roll = Math.max(-0.8, Math.min(0.8, -err * 1.5)) - (a.bank * 0.5);
     }
     this.outside = out;
-    // ---- above the clouds: the engine runs out of breath
-    if (s.p.y > 1100) power = Math.min(power, heli ? 2 : 2);
     c.power = power;
 
     // ---- step the flight model in small steps (fast aircraft: about half a metre each)

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getFurniture, resolveColors } from '../../../catalog';
 import type { FurnitureDef, VehicleSpec, WheelPart } from '../../../catalog/types';
 import type { Vec2 } from '../../../model/types';
+import { tuneOf, type VehicleTune } from '../../../physics/vehicleParams';
 import { Character } from '../../../render3d/Character';
 import { randomLook } from '../../../render3d/characterTypes';
 import type { CharacterLook } from '../../../render3d/characterTypes';
@@ -33,11 +34,11 @@ export function makeVehicle(
   id: string,
   catalogId: string,
   colors?: Record<string, string>,
-  tune?: Partial<VehicleSpec>,
+  tune?: Partial<VehicleSpec> & VehicleTune,
 ): GameVehicle | null {
   const base = getFurniture(catalogId);
   if (!base?.vehicle) return null;
-  const def: FurnitureDef = tune ? { ...base, vehicle: { ...base.vehicle, ...tune } } : base;
+  const def: FurnitureDef = tune ? { ...base, vehicle: { ...base.vehicle, ...tuneOf(tune) } } : base;
   const body = base.build({ colors: resolveColors(base, colors) });
   const holder = new THREE.Group();
   holder.name = id;

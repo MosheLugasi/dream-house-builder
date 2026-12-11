@@ -114,7 +114,7 @@ export function startParking(ctx: MiniGameContext, vehicleIds: string[]): MiniGa
         if (obj) cones.push({ obj, x: c.x, y: c.y, down: false, vx: 0, vy: 0, spin: 0, t: 0, bay: i });
       }
     });
-    car = makeVehicle(ctx, 'mg-parking-car', catalogId, { body: '#3b6fd6' }, { maxSpeed: Math.min(def.vehicle.maxSpeed, 7) });
+    car = makeVehicle(ctx, 'mg-parking-car', catalogId, { body: '#3b6fd6' }, { limit: 7 }); // a governor: its own engine and gearbox, at most 25 km/h
     if (!car) return;
     hooks.addVehicle(car);
     hooks.sync();

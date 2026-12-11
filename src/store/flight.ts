@@ -13,6 +13,8 @@ export interface FlightHudState {
   power: number;
   /** km/h */
   speed: number;
+  /** the aircraft's top speed, km/h (the airspeed dial's range) */
+  top: number;
   /** height above what is below, m */
   height: number;
   /** vertical speed, m/s (+ climbing) */
@@ -39,6 +41,7 @@ export const useFlight = create<FlightHudState>((set) => ({
   kind: 'plane',
   power: 0,
   speed: 0,
+  top: 200,
   height: 0,
   climb: 0,
   pitch: 0,
