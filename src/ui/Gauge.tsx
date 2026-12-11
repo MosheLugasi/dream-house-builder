@@ -32,7 +32,8 @@ const START = -SWEEP / 2;
 
 /** A pleasant dial range for a top speed (km/h): 0–20 … 0–320 (the needle rests at the top speed or below). */
 export function gaugeScale(top: number): number {
-  const nice = [20, 30, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280, 300, 320, 360, 400];
+  // (each ends on a round label: 280 = 7 × 40 for a 250 km/h car, like a real dashboard)
+  const nice = [20, 30, 40, 60, 80, 100, 120, 140, 160, 180, 200, 240, 280, 300, 320, 360, 400];
   return nice.find((n) => n >= top - 0.5) ?? Math.ceil(top / 100) * 100;
 }
 

@@ -295,12 +295,13 @@ export class VehicleSim {
     // ---- engine → wheels
     const drive = this.engine(hs, u);
     // traction control (easy): never ask for more than the driven tyres can give; "realistic" has it only
-    // as a launch control in a straight line (the real 0–100 times), so the wheels still spin when the
-    // car is floored in a turn (power slides) – except on a motorbike and in a race car, whose traction
+    // as a launch control while going about straight (the real 0–100 times, also with the small steering
+    // corrections a keyboard makes), so the wheels still spin when the car is floored in a real turn
+    // (power slides) – except on a motorbike and in a race car, whose traction
     // control also leaves the tyres the grip they need in the turn (a power slide on two wheels is a
     // crash; a race car has hundreds of horsepower for a keyboard's all-or-nothing accelerator)
     let tc = 1;
-    const launching = !easy && !c.handbrake && Math.abs(c.steer) < 0.06 && Math.abs(s) < 1 && Math.abs(u) < 30;
+    const launching = !easy && !c.handbrake && Math.abs(c.steer) < 0.12 && Math.abs(s) < 1.5 && Math.abs(u) < 30;
     const bikeTc = !easy && (p.twoWheels || p.cls === 'race') && !c.handbrake;
     if ((easy || launching || bikeTc) && drive !== 0) {
       let avail = 0;

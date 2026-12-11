@@ -671,9 +671,8 @@ kbd {
   line-height: 2;
   backdrop-filter: blur(6px);
 }
-/* on foot the emote bar has the bottom row (driving: an action button may): the hint goes over it */
-.emote-bar ~ .walk-hint,
-.action-panel ~ .walk-hint {
+/* on foot the emote bar has the bottom row: the hint goes over it */
+.emote-bar ~ .walk-hint {
   bottom: 74px;
 }
 .walk-help kbd {
@@ -684,8 +683,8 @@ kbd {
   bottom: 18px;
   left: 50%;
   transform: translateX(-50%);
-  /* clear of the corners (the dashboard, the action buttons) */
-  max-width: calc(100% - 360px);
+  /* between the corners (the dashboard, the action buttons – a column of them while driving): wraps instead */
+  max-width: max(240px, calc(100% - 600px));
   width: max-content;
   text-align: center;
   padding: 10px 20px;

@@ -10,7 +10,7 @@ describe('dashboard gauges', () => {
     expect(gaugeScale(15)).toBe(20);
     expect(gaugeScale(30)).toBe(30);
     expect(gaugeScale(180)).toBe(180);
-    expect(gaugeScale(250)).toBe(260);
+    expect(gaugeScale(250)).toBe(280);
     expect(gaugeScale(320)).toBe(320);
     for (const d of FURNITURE) {
       if (!d.vehicle) continue;
@@ -18,12 +18,14 @@ describe('dashboard gauges', () => {
       const s = gaugeScale(top);
       // the needle reaches the top speed, with little dial left over
       expect(s, d.id).toBeGreaterThanOrEqual(top - 0.5);
-      expect(s, d.id).toBeLessThan(Math.max(top * 1.5, top + 25));
+      expect(s, d.id).toBeLessThan(Math.max(top * 1.5, top + 35));
+      // and the dial ends on a number
+      expect((s / gaugeStep(s)) % 1, d.id).toBe(0);
     }
   });
 
   it('numbers fall on round steps, about six of them', () => {
-    for (const max of [20, 30, 40, 60, 100, 180, 200, 260, 320, 7, 10, 11]) {
+    for (const max of [20, 30, 40, 60, 100, 180, 200, 280, 320, 7, 10, 11]) {
       const s = gaugeStep(max);
       expect(max / s, `${max}`).toBeGreaterThanOrEqual(2);
       expect(max / s, `${max}`).toBeLessThanOrEqual(8);

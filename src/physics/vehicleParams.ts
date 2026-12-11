@@ -259,7 +259,7 @@ export const PERF: Readonly<Record<string, VehiclePerf>> = {
   'car-pickup': { top: 170, to: [100, 9.2] },
   // race cars
   'race-formula': { top: 320, to: [100, 2.6] },
-  'race-gt': { top: 290, to: [100, 3.2] },
+  'race-gt': { top: 300, to: [100, 3.2] },
   // vans, lorries, the bus
   minibus: { top: 150, to: [100, 15] },
   ambulance: { top: 140, to: [100, 14] },
