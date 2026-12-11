@@ -7,6 +7,8 @@ export interface LampSource {
   /** catalog intensity (candela-ish, tuned for a dark room) */
   intensity: number;
   distance: number;
+  /** false: the source draws its own glow (e.g. street lamps batched by the road view) */
+  glow?: boolean;
 }
 
 /**
@@ -136,7 +138,7 @@ export class LightManager {
       // glows
       const lit = new Set(on.map((s) => s.id));
       for (const s of on) {
-        if (this.glows.has(s.id)) continue;
+        if (s.glow === false || this.glows.has(s.id)) continue;
         const sprite = new THREE.Sprite(
           // (bright enough to drive the bloom: the soft, steady sprite makes the lamp's halo, not the
           // few pixels of the fixture next to the light)

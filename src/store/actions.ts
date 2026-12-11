@@ -19,6 +19,7 @@ import {
   type Wall,
 } from '../model/types';
 import { currentBuilding, currentLevel, draftLevel, useStore, type Selection } from './store';
+import { deleteStreet } from './streetActions';
 
 const S = () => useStore.getState();
 export const level = (): Level => currentLevel(S().project, S().levelIndex);
@@ -104,6 +105,7 @@ export function addFurniture(catalogId: string, pos: Vec2, rotation: number): st
 
 export function deleteSelection(sel: Selection | null = S().selection): void {
   if (!sel || sel.kind === 'room') return;
+  if (sel.kind === 'street') return deleteStreet(sel.id);
   audio.play('delete', { volume: 0.7 });
   if (sel.kind === 'building') {
     deleteBuilding(sel.id);

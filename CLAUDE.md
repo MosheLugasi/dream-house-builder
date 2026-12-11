@@ -54,6 +54,8 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
 - Quality: "auto" (default) starts by the device tier (`render3d/render/deviceTier.ts`) and steps down / carefully back up via
   `render3d/render/AdaptiveQuality.ts`; the idle editor draws every other frame. Downloads follow the network tier
   (`src/assets/tiers.ts`): every new texture needs a `*-lo.webp` half-size copy (`loader.ts#tieredPath`).
+- Streets: grid cells `Site.roads` + the optional network `Site.streets` (curves, junctions, roundabouts, bridges); every consumer
+  reads both through `model/roads/query.ts#roadQuery(site)` (ground, lanes, walk decks). 3D `render3d/roads/`, editing `model/roads/edit.ts`.
 - Neighborhood mini-games: `src/game/minigames/` (contract `types.ts`, one folder per game, venues installed into plots by
   `plots.ts#installVenue`, runtime `render3d/MiniGames.ts`). Game modules are imported by `sampleProject()`: never import
   `store/store.ts` from them at module level (circular import) – use the `MiniGameContext`. Vehicle games list their

@@ -1,6 +1,7 @@
 import { pointInPolygon } from '../../../model/geom';
 import { getGraph } from '../../../model/graph';
-import { ROAD_CELL, toSite, type Building, type Vec2 } from '../../../model/types';
+import { ROAD_CELL, toSite, type Building, type Site, type Vec2 } from '../../../model/types';
+import { roadQuery } from '../../../model/roads/query';
 
 /** Pure rules of the pizza delivery game: addresses, entrances, orders and tips. */
 
@@ -26,7 +27,7 @@ export function streetName(i: number, j: number, horizontal: boolean): string {
  * A postal address for a point: the nearest street and a house number counted along it
  * (odd numbers on one side, even on the other).
  */
-export function addressOf(p: Vec2, roads: ReadonlyArray<[number, number]>): string {
+export function addressOf(p: Vec2, roads: ReadonlyArray<[number, number]>, site?: Pick<Site, 'roads' | 'streets'>): string {
   const set = new Set(roads.map(([i, j]) => `${i},${j}`));
   let best: [number, number] | null = null;
   let bd = Infinity;
@@ -37,6 +38,9 @@ export function addressOf(p: Vec2, roads: ReadonlyArray<[number, number]>): stri
       best = [i, j];
     }
   }
+  // a street of the network (curved streets, avenues) when it is nearer
+  const named = site?.streets?.edges.length ? roadQuery(site).streetNameAt(p.x, p.y, 30) : null;
+  if (named && named.d < bd - 3) return `${named.name} ${Math.max(1, Math.round(Math.abs(p.x + p.y + 600) / 8)) * 2 - named.side}`;
   if (!best) return 'בלי כתובת';
   const [i, j] = best;
   const horizontal = set.has(`${i - 1},${j}`) || set.has(`${i + 1},${j}`) || !(set.has(`${i},${j - 1}`) || set.has(`${i},${j + 1}`));
@@ -102,13 +106,18 @@ export interface Customer {
 }
 
 /** Every building that can order (it has a front door), except the pizzeria itself. */
-export function customersOf(buildings: ReadonlyArray<Building>, roads: ReadonlyArray<[number, number]>, exclude: (b: Building) => boolean): Customer[] {
+export function customersOf(
+  buildings: ReadonlyArray<Building>,
+  roads: ReadonlyArray<[number, number]>,
+  exclude: (b: Building) => boolean,
+  site?: Pick<Site, 'roads' | 'streets'>,
+): Customer[] {
   const out: Customer[] = [];
   for (const b of buildings) {
     if (exclude(b)) continue;
     const e = entranceOf(b);
     if (!e) continue;
-    out.push({ buildingId: b.id, name: b.name, address: addressOf(e.step, roads), entrance: e });
+    out.push({ buildingId: b.id, name: b.name, address: addressOf(e.step, roads, site), entrance: e });
   }
   return out;
 }

@@ -11,6 +11,8 @@ export function Site2D({ active }: { active: boolean }) {
     const canvas = canvasRef.current!;
     const view = new SiteView(canvas);
     viewRef.current = view;
+    // for scripted checks (like window.__plan / window.__engine)
+    (window as unknown as { __site?: SiteView }).__site = view;
     const ro = new ResizeObserver(([entry]) => view.resize(entry.contentRect.width, entry.contentRect.height));
     ro.observe(canvas.parentElement!);
     return () => {

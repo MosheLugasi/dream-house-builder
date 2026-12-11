@@ -4,6 +4,7 @@ import { report, useProgress } from '../game/progress';
 import { pointInPolygon } from '../model/geom';
 import { getGraph } from '../model/graph';
 import { levelElevation, ROAD_CELL, toLocal, toSite, type Building, type Project, type Vec2 } from '../model/types';
+import { roadQuery } from '../model/roads/query';
 import type { WalkController } from './WalkController';
 
 // ---- particles -------------------------------------------------------------------------------
@@ -153,7 +154,7 @@ export class Stars {
    */
   build(project: Project, groundAt: (x: number, y: number) => number, free?: (x: number, y: number, h: number) => boolean): void {
     const collected = useProgress.getState().stars[project.id] ?? [];
-    const key = [project.id, project.site.roads, project.site.areas, project.buildings.length, collected.length === 0];
+    const key = [project.id, project.site.roads, project.site.areas, project.buildings.length, collected.length === 0, project.site.streets];
     if (key.length === this.key.length && key.every((v, i) => v === this.key[i])) return;
     this.key = key;
     this.projectId = project.id;
@@ -182,6 +183,18 @@ export class Stars {
       const cy = (n % 4 < 2 ? j + 0.1 : j + 0.9) * ROAD_CELL;
       spots.push({ id: `r${i},${j}`, x: cx, y: cy, h: groundAt(cx, cy) });
     });
+    // along the street network: every third street with a sidewalk, on the sidewalk
+    if (project.site.streets?.edges.length) {
+      let k = 0;
+      for (const e of roadQuery(project.site).geom.edges) {
+        if (e.cell || e.spec.sidewalk <= 0 || e.zMax > 0.3 || e.body.length < 2 || k++ % 3) continue;
+        const p = e.body[Math.floor(e.body.length / 2)];
+        const o = e.spec.right + e.spec.sidewalk / 2;
+        const x = p.x - p.ty * o;
+        const y = p.y + p.tx * o;
+        spots.push({ id: `s${e.id}`, x, y, h: groundAt(x, y) });
+      }
+    }
     // in parks and plazas
     for (const a of project.site.areas.slice(0, 8)) {
       const x = (a.x0 + a.x1) / 2;
