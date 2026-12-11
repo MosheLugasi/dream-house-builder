@@ -289,6 +289,45 @@ describe('rigid-body world (Rapier)', () => {
     physics.dispose();
   });
 
+  it('the driven car keeps its real acceleration and top speed in the solver (no extra damping)', async () => {
+    const { tunedParams, VehicleSim } = await import('../src/physics/vehicleSim');
+    const { groundTraction, perfOf } = await import('../src/physics/vehicleParams');
+    for (const id of ['car-family', 'car-sports', 'city-bus']) {
+      const { physics, world, place } = await makeWorld();
+      const car = place('car', id, 0, 0);
+      physics.setWorld(world);
+      physics.ensureVehicle({ id: 'car', def: def(id), holder: car });
+      physics.setDriven('car');
+      const p = tunedParams(def(id))!;
+      const sim = new VehicleSim(p);
+      const t = groundTraction(p, 'asphalt');
+      sim.env.grip.fill(t.grip);
+      sim.env.rolling.fill(t.rolling);
+      sim.controls.throttle = 1;
+      const st = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, yawRate: 0 };
+      const run = (from: number, seconds: number, until = Infinity) => {
+        physics.place('car', 0, 0, 0, 0, from);
+        sim.reset(from);
+        let time = 0;
+        for (; time < seconds; time += 1 / 60) {
+          physics.simulate('car', sim, 0);
+          physics.step(1 / 60, { x: 500, y: 0, z: 500, active: false });
+          physics.read('car', st);
+          if (st.vz >= until) break;
+        }
+        return { time, speed: st.vz };
+      };
+      const perf = perfOf(def(id));
+      const sprint = run(0, 60, perf.to[0] / 3.6);
+      expect(sprint.time, `${id} 0–${perf.to[0]}`).toBeLessThan(perf.to[1] * 1.12);
+      expect(sprint.time, `${id} 0–${perf.to[0]}`).toBeGreaterThan(perf.to[1] * 0.88);
+      // just under the top speed, flat out: it still gains (it used to lose 2.5 m/s² to the body's damping)
+      const near = (perf.top / 3.6) * 0.95;
+      expect(run(near, 2).speed, `${id} near the top`).toBeGreaterThan(near);
+      physics.dispose();
+    }
+  });
+
   it('a wall stops the car hard and it bounces a little', async () => {
     const { physics, world, place } = await makeWorld();
     const car = place('car', 'car-compact', 0, 0);
