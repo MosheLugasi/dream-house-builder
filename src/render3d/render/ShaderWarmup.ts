@@ -116,6 +116,17 @@ export class ShaderWarmup {
   }
 
   /**
+   * Compile the shaders of objects that are not in the scene yet (e.g. one mesh per vehicle material,
+   * before any vehicle is summoned): queued behind the scene's own work; nothing waits or holds for them.
+   */
+  prepare(objects: THREE.Object3D[]): void {
+    const list = objects.filter(renderable);
+    if (!list.length) return;
+    this.jobs.push({ objects: list, next: 0, variant: null });
+    for (const v of this.variants) this.jobs.push({ objects: list, next: 0, variant: v });
+  }
+
+  /**
    * Do some of the work (call once per frame, before rendering): create programs for queued objects
    * for about `budgetMs`, and hand out the ones the driver has finished.
    * @param target the render target the scene is drawn into (null: the canvas)

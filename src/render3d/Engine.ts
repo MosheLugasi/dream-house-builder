@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Realism, snapToShadowTexels } from './render/Realism';
 import { needsUpload, ShaderWarmup } from './render/ShaderWarmup';
+import { warmVehicles } from './vehicleWarmup';
 import { FrameGovernor, NEUTRAL_STEP, startLevelFor } from './render/AdaptiveQuality';
 import { benchmarkGpu, collectDeviceInfo, deviceTier, type DeviceTier } from './render/deviceTier';
 import { loadAutoLevel, saveAutoLevel, useQualityInfo, type Quality } from '../store/quality';
@@ -169,6 +170,8 @@ export class Engine {
   /** compiles shaders ahead of the frames that need them (see render/ShaderWarmup.ts) */
   readonly warm: ShaderWarmup;
   private warmTimer = 0;
+  /** the catalog vehicles' shaders were queued (once walking, when the warm-up is idle) */
+  private vehiclesWarm = false;
   /** the post-processing passes have drawn once (their own shaders are compiled) */
   private passesWarm = false;
   private preparing = false;
@@ -542,6 +545,10 @@ export class Engine {
       this.warm.scan(this.scene);
     }
     this.warm.pump(this.scene, this.camera, this.realism.sceneTarget(), this.warm.holding ? 14 : 5);
+    if (walking && !this.vehiclesWarm && !this.warm.busy) {
+      this.vehiclesWarm = true;
+      warmVehicles(this.warm);
+    }
     const holding = this.warm.holding;
     if (holding !== this.preparing) {
       this.preparing = holding;
