@@ -38,6 +38,8 @@ export function addWind<T extends THREE.Material>(mat: T, amount = 1): T {
       );
   };
   mat.customProgramCacheKey = () => `wind-${amount}`;
+  // (only shared uniforms and the amount: swaying materials that differ in colour may share a batch)
+  mat.userData.shaderKey = `wind-${amount}`;
   return mat;
 }
 

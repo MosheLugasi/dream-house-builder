@@ -1,29 +1,45 @@
 import * as THREE from 'three';
 
 /**
- * Draws the meshes of placed items through a few `BatchedMesh`es (one per material) instead of one
- * draw call per mesh. A neighborhood has thousands of item meshes (trees, lamps, benches, fences, the
- * games district…) that share a few hundred materials; drawn one by one they cost ~10 000 draw calls
- * per frame (scene + shadow map), batched a few hundred.
+ * Draws the meshes of placed items through a few `BatchedMesh`es instead of one draw call per mesh. A
+ * neighborhood has thousands of item meshes (trees, lamps, benches, fences, the games district, the city
+ * buildings…); drawn one by one they cost ~10 000 draw calls per frame (scene + shadow map), batched a
+ * few hundred.
+ *
+ * One batch per material – except that materials which differ only in their colour share a batch: the
+ * catalog makes one material per colour (`matte #f2c14e`, `matte #4a3a2e`, …), about a thousand of them in
+ * the city. Such a batch draws with the material of its first member and gives every instance its own
+ * colour (instance colour = member colour / that material's colour): half the batches, half the draw
+ * calls, half the per-batch work in both passes. Materials with an emission, physical materials or their
+ * own shader code (a closure) keep batches of their own.
  *
  * The items keep their normal scene graph – picking, interactions, mini-games and physics keep using
  * the holders – only the rendering moves: a batched mesh is hidden (`visible = false`) and an instance
  * of the batch draws it. Before every render the batches follow the originals:
  *  - moved (matrixWorld changed: an item carried, pushed, a door swinging) → the instance moves,
  *  - hidden (the mesh's parent chain invisible or detached) → the instance hides,
- *  - material swapped (a lamp switched on / off) → the instance moves to the other material's batch,
+ *  - material swapped (a lamp switched on / off) or changed → the instance moves to the right batch,
+ *  - recoloured → the instance colour follows,
  *  - made visible by someone else → the mesh is given back to normal rendering.
- * Tiny far-away instances (a few pixels) are skipped as well.
+ * Tiny far-away instances (a few pixels) are skipped as well. Items near the camera are followed every
+ * frame, far ones a slice per frame (round robin): ~4 400 items and ~28 000 instances in the city.
  */
 
 interface Batch {
   key: string;
+  /** the key without the material part (shadow flags, attribute layout) */
+  rest: string;
   mesh: THREE.BatchedMesh;
   /** geometry id in this batch per shared source geometry, with a reference count */
   geos: Map<THREE.BufferGeometry, { id: number; refs: number }>;
   /** vertex / index capacity */
   vcap: number;
   icap: number;
+  /** materials that differ only in colour share this batch (instance colours) */
+  merged: boolean;
+  /** the colour of the batch's material when the instance colours were computed */
+  rep: THREE.Color;
+  insts: Set<Inst>;
 }
 
 interface Inst {
@@ -38,6 +54,9 @@ interface Inst {
   radius: number;
   visible: boolean;
   far: boolean;
+  /** merged batches: the member material's version and colour when placed */
+  version: number;
+  color: THREE.Color | null;
 }
 
 interface Item {
@@ -47,6 +66,9 @@ interface Item {
   meshes: number;
   /** levels of detail under the root (see `Lod`) */
   lods: Lod[];
+  /** position of the root and the reach of its instances (for near / far) */
+  center: THREE.Vector3;
+  radius: number;
 }
 
 /**
@@ -83,18 +105,38 @@ const countMeshes = (root: THREE.Object3D): number => {
 
 const DEFAULT_ON_BEFORE_RENDER = THREE.Object3D.prototype.onBeforeRender;
 const DEFAULT_ON_AFTER_RENDER = THREE.Object3D.prototype.onAfterRender;
+const DEFAULT_CACHE_KEY = THREE.Material.prototype.customProgramCacheKey;
 const _sphere = new THREE.Sphere();
 const _v = new THREE.Vector3();
+const _c = new THREE.Color();
 
 /** Attribute layout of a geometry (a batch can only hold geometries with the same one). */
 function layout(g: THREE.BufferGeometry): string {
+  // (geometries without an index get a trivial one: both kinds share batches)
   return Object.keys(g.attributes)
     .sort()
     .map((k) => {
       const at = g.attributes[k] as THREE.BufferAttribute;
       return `${k}${at.itemSize}${at.array?.constructor?.name ?? ''}${at.normalized ? 'n' : ''}${(at as unknown as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? 'x' : ''}`;
     })
-    .join(',') + (g.index ? '|i' : '');
+    .join(',');
+}
+
+/** The geometry as a batch takes it: with an index (a trivial one when it has none), shared per source. */
+const indexed = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+function withIndex(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (g.index) return g;
+  let w = indexed.get(g);
+  if (!w) {
+    w = new THREE.BufferGeometry();
+    for (const k of Object.keys(g.attributes)) w.setAttribute(k, g.attributes[k]);
+    const n = g.attributes.position.count;
+    const idx = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
+    for (let i = 0; i < n; i++) idx[i] = i;
+    w.setIndex(new THREE.BufferAttribute(idx, 1));
+    indexed.set(g, w);
+  }
+  return w;
 }
 
 /** Whether a mesh can be drawn by a batch instead of on its own. */
@@ -115,18 +157,90 @@ function batchable(m: THREE.Mesh): boolean {
   return true;
 }
 
+// ---- materials that differ only in colour ------------------------------------------------------------
+
+type AnyMat = THREE.Material & Record<string, unknown>;
+const TEX_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'alphaMap', 'emissiveMap', 'bumpMap', 'envMap', 'lightMap', 'displacementMap', 'specularMap'] as const;
+const NUM_PROPS = ['roughness', 'metalness', 'opacity', 'envMapIntensity', 'emissiveIntensity', 'alphaTest', 'shininess', 'reflectivity', 'refractionRatio', 'bumpScale', 'displacementScale', 'displacementBias', 'aoMapIntensity', 'lightMapIntensity', 'side'] as const;
+const FLAGS = ['vertexColors', 'flatShading', 'fog', 'toneMapped', 'depthWrite', 'depthTest', 'colorWrite', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits', 'dithering', 'alphaToCoverage', 'premultipliedAlpha', 'wireframe', 'combine', 'normalMapType', 'transparent', 'blending'] as const;
+
+const fnIds = new WeakMap<object, number>();
+let nextFn = 1;
+const fnId = (f: unknown): number => {
+  if (typeof f !== 'function') return 0;
+  let id = fnIds.get(f);
+  if (!id) fnIds.set(f, (id = nextFn++));
+  return id;
+};
+
+/** A material whose colour may differ from its batch's: plain, no emission, no shader closure of its own. */
+function mergeable(mat: THREE.Material): boolean {
+  const m = mat as THREE.MeshStandardMaterial;
+  if ((m as unknown as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial || !m.color || m.userData.noMerge) return false;
+  const c = m.color;
+  // (the instance colour is the ratio to the batch's colour)
+  if (!(c.r > 1e-4 && c.g > 1e-4 && c.b > 1e-4)) return false;
+  const e = m.emissive;
+  if (e && (e.r > 0 || e.g > 0 || e.b > 0)) return false;
+  if (m.emissiveMap) return false;
+  return true;
+}
+
+/** Everything of a material but its colour that decides how it draws (merged batches only). */
+function materialKey(mat: THREE.Material): string {
+  if (!mergeable(mat)) return mat.uuid;
+  const m = mat as AnyMat;
+  const parts: unknown[] = [mat.type];
+  for (const k of FLAGS) parts.push(m[k]);
+  for (const k of NUM_PROPS) parts.push(m[k]);
+  for (const k of TEX_SLOTS) parts.push((m[k] as THREE.Texture | null | undefined)?.uuid ?? '');
+  const ns = m.normalScale as THREE.Vector2 | undefined;
+  if (ns) parts.push(ns.x, ns.y);
+  const sp = m.specular as THREE.Color | undefined;
+  if (sp) parts.push(sp.getHexString());
+  // own shader code: a closure may hold per-material uniforms – unless the author vouches for it
+  parts.push((mat.userData.shaderKey as string | undefined) ?? fnId(mat.onBeforeCompile));
+  if (mat.customProgramCacheKey !== DEFAULT_CACHE_KEY) parts.push(mat.customProgramCacheKey());
+  if (m.defines) parts.push(JSON.stringify(m.defines));
+  return parts.join('|');
+}
+
+/** Does a member still draw like its batch's material (but for the colour)? */
+function sameLook(a: THREE.Material, b: THREE.Material): boolean {
+  if (a === b) return true;
+  const x = a as AnyMat;
+  const y = b as AnyMat;
+  for (const k of TEX_SLOTS) if (x[k] !== y[k]) return false;
+  for (const k of NUM_PROPS) if (x[k] !== y[k]) return false;
+  return x.transparent === y.transparent && x.onBeforeCompile === y.onBeforeCompile || (!!a.userData.shaderKey && a.userData.shaderKey === b.userData.shaderKey && x.transparent === y.transparent);
+}
+
 export class StaticBatches {
   readonly group = new THREE.Group();
   private batches = new Map<string, Batch>();
   private items = new Map<string, Item>();
+  /** item roots → id (to find the item of an object whose model was swapped in) */
+  private roots = new Map<THREE.Object3D, string>();
+  /** items to batch again (a model arrived) */
+  private dirty = new Set<string>();
   /** screen-size culling: hide instances smaller than this (bounding radius / distance) */
   minSize = 0.0018;
   enabled = true;
+  /** merge materials that differ only in colour (off: one batch per material, as before) */
+  mergeColors = true;
+  /** items farther than this (m, beyond their reach) are followed a slice per frame */
+  nearDistance = 70;
+  /** … in this many slices */
+  slices = 6;
   private frame = 0;
+  private recount = 0;
+  private shownMemo = new Map<THREE.Object3D, boolean>();
   /** instances and draw calls of the last frame (diagnostics) */
-  stats = { meshes: 0, batches: 0, culled: 0, lodFar: 0 };
+  stats = { meshes: 0, batches: 0, culled: 0, lodFar: 0, merged: 0, followed: 0 };
   /** scales the level-of-detail distances (lower = the far models sooner) */
   lodScale = 1;
+  /** a new batch was made (the engine prepares its shader before it is drawn: render/ShaderWarmup.ts) */
+  onCreate: ((mesh: THREE.BatchedMesh) => void) | null = null;
 
   constructor() {
     this.group.name = 'static-batches';
@@ -136,7 +250,7 @@ export class StaticBatches {
   add(id: string, root: THREE.Object3D): void {
     this.remove(id);
     if (!this.enabled) return;
-    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root) };
+    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root), center: new THREE.Vector3(), radius: 0 };
     root.updateWorldMatrix(true, true);
     root.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -145,6 +259,8 @@ export class StaticBatches {
       if (inst) item.insts.push(inst);
     });
     this.items.set(id, item);
+    this.roots.set(root, id);
+    this.measure(item);
   }
 
   /** Give an item's meshes back to normal rendering (and drop its instances). */
@@ -156,15 +272,38 @@ export class StaticBatches {
       inst.mesh.visible = true;
     }
     this.items.delete(id);
+    if (this.roots.get(item.root) === id) this.roots.delete(item.root);
+    this.dirty.delete(id);
+  }
+
+  /** Something under an item changed its meshes (a model swapped in): batch that item again soon. */
+  refresh(obj: THREE.Object3D): void {
+    for (let o: THREE.Object3D | null = obj; o; o = o.parent) {
+      const id = this.roots.get(o);
+      if (id !== undefined) {
+        this.dirty.add(id);
+        return;
+      }
+    }
+  }
+
+  private measure(item: Item): void {
+    const e = item.root.matrixWorld.elements;
+    item.center.set(e[12], e[13], e[14]);
+    let r = 0;
+    for (const inst of item.insts) r = Math.max(r, inst.center.distanceTo(item.center) + inst.radius);
+    item.radius = r;
   }
 
   private batchFor(mesh: THREE.Mesh, material: THREE.Material): Batch {
-    const key = `${material.uuid}|${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}|${layout(mesh.geometry)}`;
+    const mkey = this.mergeColors ? materialKey(material) : material.uuid;
+    const rest = `|${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}|${layout(mesh.geometry)}`;
+    const key = mkey + rest;
     let b = this.batches.get(key);
     if (!b) {
       const g = mesh.geometry;
       const verts = Math.max(1024, g.attributes.position.count * 4);
-      const index = g.index ? Math.max(2048, g.index.count * 4) : 0;
+      const index = Math.max(2048, (g.index ? g.index.count : g.attributes.position.count) * 4);
       const bm = new THREE.BatchedMesh(16, verts, index, material);
       bm.castShadow = mesh.castShadow;
       bm.receiveShadow = mesh.receiveShadow;
@@ -172,9 +311,11 @@ export class StaticBatches {
       bm.perObjectFrustumCulled = true;
       bm.sortObjects = false;
       bm.name = `batch:${material.name || material.type}`;
-      b = { key, mesh: bm, geos: new Map(), vcap: verts, icap: index };
+      const merged = mkey !== material.uuid;
+      b = { key, rest, mesh: bm, geos: new Map(), vcap: verts, icap: index, merged, rep: (material as THREE.MeshStandardMaterial).color?.clone() ?? new THREE.Color(1, 1, 1), insts: new Set() };
       this.batches.set(key, b);
       this.group.add(bm);
+      this.onCreate?.(bm);
     }
     return b;
   }
@@ -185,21 +326,22 @@ export class StaticBatches {
     const src = mesh.geometry;
     let geo = b.geos.get(src);
     if (!geo) {
-      const nv = src.attributes.position.count;
-      const ni = src.index ? src.index.count : 0;
-      const full = () => bm.unusedVertexCount < nv || (!!src.index && bm.unusedIndexCount < ni);
+      const add = withIndex(src);
+      const nv = add.attributes.position.count;
+      const ni = add.index!.count;
+      const full = () => bm.unusedVertexCount < nv || bm.unusedIndexCount < ni;
       // (deleted geometries leave holes: compact first, grow if that is not enough)
       if (full() && b.geos.size) bm.optimize();
       if (full()) {
         const usedV = b.vcap - bm.unusedVertexCount;
-        const usedI = src.index ? b.icap - bm.unusedIndexCount : 0;
+        const usedI = b.icap - bm.unusedIndexCount;
         b.vcap = Math.max((usedV + nv) * 2, 1024);
-        b.icap = src.index ? Math.max((usedI + ni) * 2, 2048) : 0;
+        b.icap = Math.max((usedI + ni) * 2, 2048);
         bm.setGeometrySize(b.vcap, b.icap);
       }
       let id: number;
       try {
-        id = bm.addGeometry(src);
+        id = bm.addGeometry(add);
       } catch {
         return null;
       }
@@ -215,15 +357,26 @@ export class StaticBatches {
     }
     geo.refs++;
     if (!src.boundingSphere) src.computeBoundingSphere();
-    const inst: Inst = { mesh, batch: b, id, material, geometry: src, matrix: new THREE.Matrix4(), center: new THREE.Vector3(), radius: 0, visible: true, far: false };
+    const color = b.merged ? (material as THREE.MeshStandardMaterial).color.clone() : null;
+    const inst: Inst = { mesh, batch: b, id, material, geometry: src, matrix: new THREE.Matrix4(), center: new THREE.Vector3(), radius: 0, visible: true, far: false, version: material.version, color };
+    // (a merged batch always has instance colours: its shader program never changes when one is set)
+    if (b.merged) this.setColor(inst);
+    b.insts.add(inst);
     this.setMatrix(inst);
     mesh.visible = false;
     return inst;
   }
 
+  private setColor(inst: Inst): void {
+    const rep = inst.batch.rep;
+    const c = inst.color!;
+    inst.batch.mesh.setColorAt(inst.id, _c.setRGB(c.r / rep.r, c.g / rep.g, c.b / rep.b));
+  }
+
   private unplace(inst: Inst): void {
     const b = inst.batch;
     b.mesh.deleteInstance(inst.id);
+    b.insts.delete(inst);
     const geo = b.geos.get(inst.geometry);
     if (geo && --geo.refs <= 0) {
       b.mesh.deleteGeometry(geo.id);
@@ -232,7 +385,7 @@ export class StaticBatches {
     if (b.geos.size === 0) {
       this.group.remove(b.mesh);
       b.mesh.dispose();
-      this.batches.delete(b.key);
+      if (this.batches.get(b.key) === b) this.batches.delete(b.key);
     }
   }
 
@@ -245,33 +398,93 @@ export class StaticBatches {
     inst.radius = _sphere.radius;
   }
 
-  /** Is the mesh shown by its scene graph (ignoring its own flag, which the batch owns)? */
+  /** Is the mesh shown by its scene graph (ignoring its own flag, which the batch owns)? Memoized per frame. */
   private shown(mesh: THREE.Object3D): boolean {
+    const memo = this.shownMemo;
     let o = mesh.parent;
+    let res: boolean | undefined;
+    const path: THREE.Object3D[] = [];
     while (o) {
-      if (!o.visible) return false;
-      if ((o as THREE.Scene).isScene) return true;
+      const m = memo.get(o);
+      if (m !== undefined) {
+        res = m;
+        break;
+      }
+      if (!o.visible) {
+        res = false;
+        break;
+      }
+      path.push(o);
+      if ((o as THREE.Scene).isScene) {
+        res = true;
+        break;
+      }
       o = o.parent;
     }
-    return false;
+    res ??= false;
+    // (an invisible node hides everything below it; a visible chain up to the scene shows it)
+    for (const p of path) memo.set(p, res);
+    return res;
   }
 
   /** Follow the originals (call after the world matrices are up to date, before rendering). */
   sync(camera: THREE.Camera): void {
-    // now and then: items whose model arrived (or changed) since they were batched are batched again
-    if (++this.frame % 30 === 0) {
-      for (const [id, item] of this.items) if (countMeshes(item.root) !== item.meshes) this.add(id, item.root);
+    this.frame++;
+    // items whose model arrived since they were batched are batched again: those reported (`refresh`)
+    // at once, the rest found by a mesh count spread over the frames
+    if (this.dirty.size) {
+      for (const id of this.dirty) {
+        const item = this.items.get(id);
+        if (item) this.add(id, item.root);
+      }
+      this.dirty.clear();
     }
+    if (this.items.size) {
+      const ids = [...this.items.keys()];
+      const n = Math.max(1, Math.ceil(ids.length / 30));
+      for (let k = 0; k < n; k++) {
+        const id = ids[this.recount++ % ids.length];
+        const item = this.items.get(id)!;
+        if (countMeshes(item.root) !== item.meshes) this.add(id, item.root);
+      }
+    }
+    // batches drawn with a member's material: follow a change of that material's colour
+    for (const b of this.batches.values()) {
+      if (!b.merged) continue;
+      const c = (b.mesh.material as THREE.MeshStandardMaterial).color;
+      if (c.r !== b.rep.r || c.g !== b.rep.g || c.b !== b.rep.b) {
+        if (c.r > 1e-4 && c.g > 1e-4 && c.b > 1e-4) {
+          b.rep.copy(c);
+          for (const inst of b.insts) this.setColor(inst);
+        }
+      }
+    }
+    this.shownMemo.clear();
     const eye = camera.getWorldPosition(_v);
     const min = this.minSize;
+    const near = this.nearDistance;
+    const slice = this.frame % this.slices;
     let meshes = 0;
     let culled = 0;
     let lodFar = 0;
-    for (const [id, item] of this.items) {
+    let merged = 0;
+    let followed = 0;
+    let index = 0;
+    for (const item of this.items.values()) {
+      const k = index++;
+      // far items: a slice per frame (they move rarely, and their size on screen changes slowly)
+      const e = item.root.matrixWorld.elements;
+      const reach = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z) - item.radius;
+      if (reach > near && k % this.slices !== slice) {
+        for (const inst of item.insts) if (inst.visible) meshes++;
+        for (const lod of item.lods) if (lod.isFar) lodFar++;
+        continue;
+      }
+      followed++;
       // levels of detail first (they decide which meshes the scene graph shows)
       for (const lod of item.lods) {
-        const e = lod.node.matrixWorld.elements;
-        const dist = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z);
+        const le = lod.node.matrixWorld.elements;
+        const dist = Math.hypot(le[12] - eye.x, le[13] - eye.y, le[14] - eye.z);
         const limit = lod.dist * this.lodScale;
         const far = lod.isFar ? dist > limit * 0.92 : dist > limit;
         if (far !== lod.isFar) {
@@ -281,6 +494,7 @@ export class StaticBatches {
         }
         if (far) lodFar++;
       }
+      let moved = false;
       for (let i = 0; i < item.insts.length; i++) {
         const inst = item.insts[i];
         const mesh = inst.mesh;
@@ -290,8 +504,8 @@ export class StaticBatches {
           item.insts.splice(i--, 1);
           continue;
         }
-        // a different material (a lamp switched on or off): move to that material's batch
-        if (mesh.material !== inst.material || mesh.geometry !== inst.geometry) {
+        // a different material (a lamp switched on or off) or a changed one: move to the right batch
+        if (mesh.material !== inst.material || mesh.geometry !== inst.geometry || (inst.batch.merged && this.diverged(inst))) {
           this.unplace(inst);
           mesh.visible = true;
           const ok = batchable(mesh) ? this.place(mesh, mesh.material as THREE.Material) : null;
@@ -299,7 +513,18 @@ export class StaticBatches {
           else item.insts.splice(i--, 1);
           continue;
         }
-        if (!inst.matrix.equals(mesh.matrixWorld)) this.setMatrix(inst);
+        if (inst.color) {
+          merged++;
+          const c = (inst.material as THREE.MeshStandardMaterial).color;
+          if (c.r !== inst.color.r || c.g !== inst.color.g || c.b !== inst.color.b) {
+            inst.color.copy(c);
+            this.setColor(inst);
+          }
+        }
+        if (!inst.matrix.equals(mesh.matrixWorld)) {
+          this.setMatrix(inst);
+          moved = true;
+        }
         let visible = this.shown(mesh);
         if (visible && min > 0) {
           // screen-size culling with a little hysteresis (no popping back and forth at the threshold)
@@ -317,11 +542,31 @@ export class StaticBatches {
         }
         if (visible) meshes++;
       }
+      if (moved) this.measure(item);
     }
     this.stats.meshes = meshes;
     this.stats.culled = culled;
     this.stats.lodFar = lodFar;
     this.stats.batches = this.batches.size;
+    this.stats.merged = merged;
+    this.stats.followed = followed;
+  }
+
+  /** A member of a merged batch no longer draws like the batch's material (but for the colour)? */
+  private diverged(inst: Inst): boolean {
+    const m = inst.material;
+    const b = inst.batch;
+    const rep = b.mesh.material as THREE.Material;
+    if (m.version === inst.version && sameLook(m, rep)) return false;
+    // the batch's own material changed (e.g. textures upgraded in place): the batch goes under its new key,
+    // so that the members that still look as before gather in a new batch instead of coming back here
+    const nk = materialKey(rep) + b.rest;
+    if (nk !== b.key && this.batches.get(b.key) === b && !this.batches.has(nk)) {
+      this.batches.delete(b.key);
+      b.key = nk;
+      this.batches.set(nk, b);
+    }
+    return true;
   }
 
   dispose(): void {

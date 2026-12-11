@@ -101,6 +101,51 @@ describe('static batches', () => {
     expect(b.group.children).toHaveLength(0);
   });
 
+  it('draws materials that differ only in colour through one batch with instance colours', () => {
+    const scene = new THREE.Scene();
+    const b = new StaticBatches();
+    scene.add(b.group);
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    const flat = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+    const red = new THREE.MeshStandardMaterial({ color: '#c03020', roughness: 0.6 });
+    const blue = new THREE.MeshStandardMaterial({ color: '#2040c0', roughness: 0.6 });
+    const shiny = new THREE.MeshStandardMaterial({ color: '#2040c0', roughness: 0.2 });
+    const glow = new THREE.MeshStandardMaterial({ color: '#2040c0', roughness: 0.6, emissive: '#ffffff' });
+    const add = (id: string, mat: THREE.Material, g: THREE.BufferGeometry = geo) => {
+      const holder = new THREE.Group();
+      const m = new THREE.Mesh(g, mat);
+      holder.add(m);
+      scene.add(holder);
+      scene.updateMatrixWorld();
+      b.add(id, holder);
+      return m;
+    };
+    add('r', red);
+    const bm = add('b', blue, flat);
+    add('s', shiny);
+    add('g', glow);
+    // red and blue (one of them without an index) share a batch; other roughness or an emission do not
+    expect(b.group.children).toHaveLength(3);
+    const shared = b.group.children.find((c) => (c as THREE.BatchedMesh).instanceCount === 2) as THREE.BatchedMesh;
+    expect(shared).toBeTruthy();
+    const c = new THREE.Color();
+    const ratio = (i: number) => shared.getColorAt(i, c).clone();
+    // the batch draws with red: red's instance is white, blue's carries blue / red
+    const base = (shared.material as THREE.MeshStandardMaterial).color;
+    const cols = [ratio(0), ratio(1)].map((r) => r.multiply(base).getHexString()).sort();
+    expect(cols).toEqual([blue.color.getHexString(), red.color.getHexString()].sort());
+    // a member recoloured in place follows
+    blue.color.set('#20c040');
+    b.sync(new THREE.PerspectiveCamera());
+    const after = [ratio(0), ratio(1)].map((r) => r.multiply(base).getHexString()).sort();
+    expect(after).toEqual(['20c040', red.color.getHexString()].sort());
+    // a member that changes its look moves to a batch of its own
+    blue.roughness = 0.9;
+    b.sync(new THREE.PerspectiveCamera());
+    expect(b.group.children).toHaveLength(4);
+    expect(bm.visible).toBe(false);
+  });
+
   it('leaves transparent and hooked meshes alone', () => {
     const { scene, item } = make();
     const b = new StaticBatches();
