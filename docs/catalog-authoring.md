@@ -114,6 +114,17 @@ already driving. Traffic cars (`render3d/Traffic.ts`) are vehicles too: a car th
 little; E asks the driver, who stops, steps out, waves and says something kind; the car stays where the player
 leaves it and rejoins the traffic once the player is far away.
 
+## Lifts
+A lift is a catalog item with `lift: LiftSpec` (`type`: `home` closed cabin, `glass` panoramic, `platform` open;
+`noBake`, `parametric` with a `resize` range, category `structure` next to the stairs). It stands on one level and serves
+it and the levels above up to the top or `item.liftTop`; the game passes `ctx.stops` (heights of the served floors above
+its own), `ctx.floors` (their level indices) and `ctx.topHeight`. Geometry shared by the builder, the plan, the slab
+cuts and the walker is in `model/lift.ts` (`liftLayout`, `liftWalls`); the shaft cuts every slab between the served
+floors and the plan warns about walls, stairs or a missing floor in front of a door (`model/liftPlan.ts`). The object
+publishes `userData.lift: LiftRuntime` (cabin height, door openings, floor display, lit buttons, the editor's level cut);
+in walk mode `render3d/Lifts.ts` drives it with the controller in `model/liftMachine.ts` (play state only). Light
+comes from emissive materials only.
+
 ## Sizes: stretched or parametric
 The player can resize every placed item (Inspector → מידות) and mirror it. `item.size` / `item.mirror` live on the
 placed `FurnitureItem`; `itemSize(def, item)` gives the effective size.

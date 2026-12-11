@@ -125,7 +125,7 @@ export function vehicleClass(def: PerfDef): VehicleClass | null {
   }
   if (v.engine === 'kart' || /kart/.test(def.id)) return 'kart';
   // race cars (formula, GT): slick tyres and wings, a high-revving engine, quick gear changes
-  if (/^race-|formula/.test(def.id)) return 'race';
+  if (/^race-/.test(def.id)) return 'race';
   if (v.engine === 'sport') return 'sport';
   if (v.engine === 'electric' && v.maxSpeed <= 9) return 'cart';
   if (/jeep|pickup|suv|4x4/.test(def.id) || def.size.h > 1.72) return 'suv';

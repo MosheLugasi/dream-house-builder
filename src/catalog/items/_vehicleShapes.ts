@@ -170,16 +170,16 @@ export function assembleCar(b: CarBuild): THREE.Group {
 }
 
 /** Run the lamp hook on the first lens found (never culled: it is tiny and must run every frame). */
-export function hookLamps(root: THREE.Object3D, groups: THREE.Object3D[], lamps: VehicleLamps, spin: THREE.Object3D, radius: number): void {
+export function hookLamps(root: THREE.Object3D, groups: THREE.Object3D[], lamps: VehicleLamps, spin: THREE.Object3D, radius: number): THREE.Object3D['onBeforeRender'] | null {
   let target: THREE.Mesh | null = null;
   for (const g of groups) {
     g.traverse((o) => {
       if (!target && (o as THREE.Mesh).isMesh) target = o as THREE.Mesh;
     });
   }
-  if (!target) return;
+  if (!target) return null;
   (target as THREE.Mesh).frustumCulled = false;
-  driveLamps(root, target, lamps, spin, radius);
+  return driveLamps(root, target, lamps, spin, radius);
 }
 
 /** Emergency light bar: alternating beacon segments on a dark base, centred at (x, y = base bottom, z). */

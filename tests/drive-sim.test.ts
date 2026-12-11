@@ -57,6 +57,20 @@ describe('vehicle parameters', () => {
     expect(vehicleClass(def('fire-truck'))).toBe('truck');
     expect(vehicleClass(def('moto-sport'))).toBe('moto');
   });
+
+  it('race cars have their own class: more grip, more revs, quicker shifts and brakes than a sports car', () => {
+    const sport = vehicleParams(def('car-sports'))!;
+    for (const id of ['race-formula', 'race-gt']) {
+      expect(vehicleClass(def(id)), id).toBe('race');
+      const p = vehicleParams(def(id))!;
+      expect(p.mu).toBeGreaterThan(sport.mu * 1.15);
+      expect(p.redline).toBeGreaterThan(sport.redline);
+      expect(p.shiftTime).toBeLessThan(sport.shiftTime);
+      expect(p.brakeForce / p.mass).toBeGreaterThan(sport.brakeForce / sport.mass);
+      expect(p.cgHeight).toBeLessThan(sport.cgHeight);
+      expect(def(id).vehicle!.maxSpeed).toBeGreaterThan(def('car-sports').vehicle!.maxSpeed);
+    }
+  });
 });
 
 describe('real performance (physics/vehicleParams PERF)', () => {

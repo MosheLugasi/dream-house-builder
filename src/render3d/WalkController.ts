@@ -199,6 +199,10 @@ export interface Occupation {
   /** where to step when it ends */
   exit?: Vec2;
   label: string;
+  /** shown instead of "<label> · Esc to end" (a lift ride cannot be ended) */
+  hint?: string;
+  /** a fixed third-person camera while it lasts (inside a lift cabin): world eye and target; null = the usual one */
+  camera?(): { eye: THREE.Vector3; target: THREE.Vector3 } | null;
 }
 
 /**
@@ -1743,7 +1747,12 @@ export class WalkController {
       this.fovBoost = boost;
       this.camera.updateProjectionMatrix();
     }
-    if (this.firstPerson) {
+    const fixedCam = occ && !this.firstPerson ? (this.occupation?.camera?.() ?? null) : null;
+    if (fixedCam) {
+      this.camera.position.copy(fixedCam.eye);
+      this.camera.lookAt(fixedCam.target);
+      this.camDist = Math.min(this.camDist, fixedCam.eye.distanceTo(fixedCam.target));
+    } else if (this.firstPerson) {
       const look = new THREE.Vector3(fx * Math.cos(this.pitch), -Math.sin(this.pitch), fy * Math.cos(this.pitch));
       this.camera.position.copy(head).addScaledVector(new THREE.Vector3(fx, 0, fy), 0.05);
       this.camera.lookAt(head.clone().add(look));
@@ -1787,7 +1796,7 @@ export class WalkController {
 
     // hints
     let hint = '';
-    if (this.occupation) hint = `${this.occupation.label} · ${this.occupation.lockMovement ? 'Esc' : 'E / Esc'} לסיום`;
+    if (this.occupation) hint = this.occupation.hint ?? `${this.occupation.label} · ${this.occupation.lockMovement ? 'Esc' : 'E / Esc'} לסיום`;
     else if (this.pendingMount && !this.vehicle) hint = 'רגע… הנהג/ת יוצא/ת מהרכב';
     else if (this.onChoose && !this.vehicle) hint = '';
     // (short: it must fit one line between the action buttons and the emotes)

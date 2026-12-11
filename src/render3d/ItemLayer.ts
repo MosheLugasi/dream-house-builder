@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DESIGN_CEILING, getFurniture, resolveColors } from '../catalog';
 import { placedObjectScale, placedSize } from '../catalog/placed';
 import type { FurnitureItem } from '../model/types';
+import { liftFloors, liftStops } from '../model/lift';
 import { itemBatches } from './StaticBatches';
 import { freshKey, takePrebuilt } from './prebuild';
 
@@ -23,6 +24,19 @@ export interface ItemContext {
   rise: number;
   /** unused: lamps are lit by the LightManager */
   lights: boolean;
+  /** lifts: the index of this level and the ceiling heights of every level of the building */
+  levelIndex?: number;
+  levelHeights?: number[];
+}
+
+/** What a lift needs to be built through the floors it serves (null for every other item / outside buildings). */
+function liftCtx(item: Pick<FurnitureItem, 'catalogId' | 'liftTop'>, ctx: ItemContext): { stops: number[]; floors: number[]; topHeight: number } | null {
+  const def = getFurniture(item.catalogId);
+  const hs = ctx.levelHeights;
+  if (!def?.lift || !hs || ctx.levelIndex === undefined) return null;
+  const levels = hs.map((height) => ({ height }));
+  const floors = liftFloors(ctx.levelIndex, levels.length, item.liftTop);
+  return { stops: liftStops(levels, ctx.levelIndex, item.liftTop), floors, topHeight: hs[floors[floors.length - 1]] };
 }
 
 export interface ItemEntry {
@@ -34,11 +48,11 @@ export interface ItemEntry {
 /** Items whose meshes may be drawn through the static batches (see StaticBatches.ts). */
 function batchableItem(catalogId: string): boolean {
   const def = getFurniture(catalogId);
-  // (vehicles are driven and pets walk: always on their own; rides animate every frame)
-  return !!def && !def.vehicle && !def.pet && !def.ride;
+  // (vehicles are driven and pets walk: always on their own; rides and lifts animate every frame)
+  return !!def && !def.vehicle && !def.pet && !def.ride && !def.lift;
 }
 
-export function makeItemHolder(item: Pick<FurnitureItem, 'catalogId' | 'colors' | 'size' | 'mirror'>, ctx: ItemContext): THREE.Group | null {
+export function makeItemHolder(item: Pick<FurnitureItem, 'catalogId' | 'colors' | 'size' | 'mirror' | 'liftTop'>, ctx: ItemContext): THREE.Group | null {
   const def = getFurniture(item.catalogId);
   if (!def) return null;
   const holder = new THREE.Group();
@@ -46,7 +60,9 @@ export function makeItemHolder(item: Pick<FurnitureItem, 'catalogId' | 'colors' 
   let obj: THREE.Object3D;
   try {
     const colors = resolveColors(def, item.colors);
-    obj = (def.noBake && !def.stair ? takePrebuilt(freshKey(def, colors, size)) : undefined) ?? def.build({ colors, rise: ctx.rise, size });
+    // (stairs and lifts depend on the storeys: always built in place)
+    const lift = liftCtx(item, ctx);
+    obj = (def.noBake && !def.stair && !def.lift ? takePrebuilt(freshKey(def, colors, size)) : undefined) ?? def.build({ colors, rise: ctx.rise, size, ...(lift ?? {}) });
   } catch (err) {
     console.warn('failed to build', item.catalogId, err);
     obj = new THREE.Mesh(new THREE.BoxGeometry(def.size.w, def.size.h, def.size.d), new THREE.MeshStandardMaterial({ color: '#bbb' }));
@@ -83,7 +99,8 @@ export class ItemLayer {
       seen.add(item.id);
       let entry = this.entries.get(item.id);
       const def = getFurniture(item.catalogId);
-      const key = `${item.catalogId}|${JSON.stringify(item.colors ?? {})}|${ctx.levelHeight}|${def?.stair ? ctx.rise : 0}|${ctx.lights}|${item.size ? `${item.size.w},${item.size.d},${item.size.h}` : ''}|${item.mirror ? 1 : 0}`;
+      const lift = def?.lift ? liftCtx(item, ctx) : null;
+      const key = `${item.catalogId}|${JSON.stringify(item.colors ?? {})}|${ctx.levelHeight}|${def?.stair ? ctx.rise : 0}|${ctx.lights}|${item.size ? `${item.size.w},${item.size.d},${item.size.h}` : ''}|${item.mirror ? 1 : 0}${lift ? `|${lift.stops.join(',')}|${lift.floors.join(',')}|${lift.topHeight}` : ''}`;
       if (entry && entry.item === item && entry.key === key) continue;
       changed = true;
       if (!entry || entry.key !== key) {
