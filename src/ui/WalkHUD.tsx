@@ -7,6 +7,7 @@ import { MiniGamesButton } from './MiniGameHud';
 import { VehiclesButton } from './VehiclePicker';
 import { FlightHud } from './FlightHud';
 import { useFlight } from '../store/flight';
+import { LiftPanel } from './LiftPanel';
 import { useStore } from '../store/store';
 import { useWalk } from '../store/walk';
 import { sound } from '../audio/sound';
@@ -219,6 +220,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
 
       <InstrumentPanel engine={engine} />
       <FlightHud />
+      <LiftPanel />
 
       <div className="toasts">
         {toasts.map((t) => (
@@ -242,6 +244,9 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
           </div>
           <div>
             <kbd>1</kbd>–<kbd>5</kbd> – תנועות · <kbd>C</kbd> – לקרוא לחיות · <kbd>P</kbd> – צילום · <kbd>N</kbd> – יום/לילה · <kbd>M</kbd> – שקט
+          </div>
+          <div>
+            מעלית: <kbd>E</kbd> ליד הדלת – להזמין · בפנים <kbd>0</kbd>–<kbd>9</kbd> – לבחור קומה
           </div>
           <div>
             <kbd>B</kbd> – לבחור כלי רכב · ברכב: <kbd>רווח</kbd> – בלם יד · <kbd>H</kbd> – צופר · <kbd>Q</kbd> – סירנה / מנגינה · <kbd>X</kbd> – תיקון · <kbd>E</kbd> – לרדת

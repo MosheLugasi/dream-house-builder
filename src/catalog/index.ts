@@ -36,6 +36,7 @@ import { SPORTS } from './items/sports';
 import { PETS } from './items/pets';
 import { BACKYARD } from './items/backyard';
 import { STRUCTURE } from './items/structure';
+import { LIFTS } from './items/lifts';
 import { PLAYGROUND } from './items/playground';
 import { STREET } from './items/street';
 import { PUBLIC } from './items/public';
@@ -222,6 +223,7 @@ const RAW: FurnitureDef[] = [
   ...OUTDOOR,
   ...BACKYARD,
   ...STRUCTURE,
+  ...LIFTS,
   ...PLAYGROUND,
   ...STREET,
   ...PUBLIC,

@@ -14,7 +14,7 @@ import { D, INK, INK_SOFT, Kit, LINE_THIN, M, mesh, sym, tint, type Ctx2D, type 
 import { slot } from './_parts';
 import { VM, arcBandGeo, cylX, latheX, lens, memo, merge, mountWheel, plate, staticPart } from './_vehicleParts';
 import { steerPivot } from './_vehicleCycles';
-import { vehicleLamps, type VehicleLamps } from './_vehicleModels';
+import { modelMoto, preloadCarModels, vehicleLamps, type MotoModel, type VehicleLamps } from './_vehicleModels';
 import { hookLamps, rail, side, type ZY } from './_vehicleShapes';
 
 type Colors = Record<string, string>;
@@ -187,19 +187,20 @@ interface MotoParts {
   lamps(k: Kit, l: VehicleLamps, steer: boolean): void;
   rimMat: THREE.Material;
   beacon?: [string, string];
+  /** photographic model that replaces the procedural parts once loaded (the rig `d` must match it) */
+  model?: MotoModel;
 }
 
 function buildMoto(d: MotoDims, c: Colors, p: MotoParts): THREE.Group {
   const root = new THREE.Group();
   root.name = d.id;
   const key = `${d.id}|${Object.values(c).join(',')}`;
-  root.add(
-    staticPart(`${key}|body`, () => {
-      const k = new Kit();
-      p.body(k);
-      return k.g;
-    }),
-  );
+  const body = staticPart(`${key}|body`, () => {
+    const k = new Kit();
+    p.body(k);
+    return k.g;
+  });
+  root.add(body);
   const { tilt, steer, inv } = steerPivot(axis(d, d.headY[0]), axis(d, d.headY[1]));
   const front = staticPart(`${key}|front`, () => {
     const k = new Kit();
@@ -229,7 +230,12 @@ function buildMoto(d: MotoDims, c: Colors, p: MotoParts): THREE.Group {
   p.lamps(ks, lamps, true);
   ks.g.applyMatrix4(inv);
   steer.add(ks.g);
-  hookLamps(root, [kb.g, ks.g], lamps, rw, d.rear.r);
+  const hook = hookLamps(root, [kb.g, ks.g], lamps, rw, d.rear.r);
+  if (p.model && hook) {
+    const fallback = [body, front, kb.g, ks.g, ...fw.children, ...rw.children];
+    const length = d.zf - d.zr + d.front.r + d.rear.r;
+    modelMoto({ root, steer, inv, front: fw, rear: rw, fallback, lamps, hook, length }, p.model, { ...c, seats: c.seat ?? c.seats ?? '#26272b' });
+  }
   return root;
 }
 
@@ -401,12 +407,26 @@ function handlebarStub(k: Kit, a: V3, b: V3): void {
   k.rod([b[0] - dir.x * 0.11, b[1] - dir.y * 0.11, b[2] - dir.z * 0.11], [b[0] + dir.x * 0.02, b[1] + dir.y * 0.02, b[2] + dir.z * 0.02], 0.019, VM.rubber());
 }
 
+/** photographic sport bike: its rig (the procedural bike above is drawn while it loads) */
+const SPORT_MODEL: MotoModel = { file: 'motosport', plates: [], plateText: '7-213', paints: { Paint2: 'trim' } };
+const SPORT_RIG: MotoDims = {
+  ...SPORT,
+  rear: { ...SPORT.rear, r: 0.322 },
+  zf: 0.742,
+  zr: -0.708,
+  rake: 0.4,
+  headY: [0.84, 1.03],
+  bar: { y: 0.98, z: 0.42, half: 0.34 },
+  seat: { y: 0.88, z: -0.3 },
+  pegs: { y: 0.47, z: -0.27, half: 0.26 },
+};
+
 export const motoSport: FurnitureDef = {
   id: 'moto-sport',
   name: 'אופנוע ספורט',
   category: 'vehicle',
   tags: ['אופנוע', 'מרוץ', 'מהיר'],
-  size: { w: 0.74, d: 2.06, h: 1.14 },
+  size: { w: 0.78, d: 2.09, h: 1.18 },
   resize: false,
   colors: [slot('body', 'צבע', '#d22f2f'), slot('trim', 'פס', '#f4f4f2'), slot('seat', 'מושב', '#26272b')],
   noBake: true,
@@ -415,16 +435,16 @@ export const motoSport: FurnitureDef = {
     engine: 'sport',
     maxSpeed: 20,
     acceleration: 5,
-    wheelbase: SPORT.zf - SPORT.zr,
+    wheelbase: SPORT_RIG.zf - SPORT_RIG.zr,
     maxSteer: 0.45,
     radius: 0.6,
     lean: 0.6,
-    rider: riderSpec(SPORT),
+    rider: riderSpec(SPORT_RIG),
     cameraDistance: 5,
     prompt: 'לרכוב על האופנוע',
   },
   build: ({ colors: c }) =>
-    buildMoto(SPORT, c, {
+    buildMoto(SPORT_RIG, c, {
       body: (k) => sportBody(k, c),
       front: (k) => sportFront(k, c),
       lamps: (k, l, steer) => {
@@ -433,6 +453,7 @@ export const motoSport: FurnitureDef = {
         lens(k, l.tail, 0, 0.95, -0.975, 0.12, 0.045, 0.015, 'rear');
       },
       rimMat: M.paint('#202124', 0.35),
+      model: SPORT_MODEL,
     }),
   draw2d: (ctx, c) => sym(ctx, () => motoPlan(ctx, SPORT, c, { w: 0.42, z0: -0.98, z1: 0.95 }, { w: 0.28, z0: -0.44, z1: 0.02 })),
 };
@@ -546,12 +567,27 @@ function cruiserFront(k: Kit, c: Colors): void {
   k.geo(arcBandGeo(d.front.r + 0.02, d.front.r + 0.035, 0.45, 2.2, 0.13), VM.paint(c.body), 0, d.front.r, d.zf);
 }
 
+/** photographic cruiser: its rig (the procedural bike above is drawn while it loads) */
+const CRUISER_MODEL: MotoModel = { file: 'motocruiser', plates: [], plateText: '3-488', paints: { Paint2: '#f2efe6' } };
+const CRUISER_RIG: MotoDims = {
+  ...CRUISER,
+  front: { ...CRUISER.front, r: 0.33 },
+  rear: { ...CRUISER.rear, r: 0.34 },
+  zf: 0.806,
+  zr: -0.774,
+  rake: 0.61,
+  headY: [0.77, 0.93],
+  bar: { y: 0.95, z: 0.35, half: 0.42 },
+  seat: { y: 0.74, z: -0.3 },
+  pegs: { y: 0.32, z: -0.01, half: 0.24 },
+};
+
 export const motoCruiser: FurnitureDef = {
   id: 'moto-cruiser',
   name: 'אופנוע כביש (צ׳ופר)',
   category: 'vehicle',
   tags: ['אופנוע', 'צ׳ופר', 'קרוזר', 'הארלי'],
-  size: { w: 0.9, d: 2.44, h: 1.28 },
+  size: { w: 0.86, d: 2.42, h: 1.28 },
   resize: false,
   colors: [slot('body', 'צבע', '#1c1d22'), slot('seat', 'עור', '#5a3a26')],
   noBake: true,
@@ -560,16 +596,16 @@ export const motoCruiser: FurnitureDef = {
     engine: 'vtwin',
     maxSpeed: 16,
     acceleration: 3.6,
-    wheelbase: CRUISER.zf - CRUISER.zr,
+    wheelbase: CRUISER_RIG.zf - CRUISER_RIG.zr,
     maxSteer: 0.45,
     radius: 0.7,
     lean: 0.45,
-    rider: riderSpec(CRUISER),
+    rider: riderSpec(CRUISER_RIG),
     cameraDistance: 5.5,
     prompt: 'לרכוב על האופנוע',
   },
   build: ({ colors: c }) =>
-    buildMoto(CRUISER, c, {
+    buildMoto(CRUISER_RIG, c, {
       body: (k) => cruiserBody(k, c),
       front: (k) => cruiserFront(k, c),
       lamps: (k, l, steer) => {
@@ -578,6 +614,7 @@ export const motoCruiser: FurnitureDef = {
         else lens(k, l.tail, 0, 0.58, -1.1, 0.1, 0.05, 0.02, 'rear', 0);
       },
       rimMat: VM.chrome(),
+      model: CRUISER_MODEL,
     }),
   draw2d: (ctx, c) => sym(ctx, () => motoPlan(ctx, CRUISER, c, { w: 0.36, z0: -1.12, z1: 0.6 }, { w: 0.36, z0: -0.56, z1: 0.04 })),
 };
@@ -674,12 +711,27 @@ function dirtFront(k: Kit, c: Colors): void {
   board.rotation.x = -d.rake;
 }
 
+/** photographic dirt bike: its rig (the procedural bike above is drawn while it loads) */
+const DIRT_MODEL: MotoModel = { file: 'motodirt', plates: [], plateText: '5-917' };
+const DIRT_RIG: MotoDims = {
+  ...DIRT,
+  front: { ...DIRT.front, r: 0.35 },
+  rear: { ...DIRT.rear, r: 0.345 },
+  zf: 0.687,
+  zr: -0.793,
+  rake: 0.37,
+  headY: [0.96, 1.15],
+  bar: { y: 1.2, z: 0.345, half: 0.41 },
+  seat: { y: 1.0, z: -0.35 },
+  pegs: { y: 0.56, z: -0.34, half: 0.26 },
+};
+
 export const motoDirt: FurnitureDef = {
   id: 'moto-dirt',
   name: 'אופנוע שטח',
   category: 'vehicle',
   tags: ['אופנוע', 'שטח', 'מוטוקרוס', 'קפיצות'],
-  size: { w: 0.84, d: 2.3, h: 1.2 },
+  size: { w: 0.84, d: 2.29, h: 1.22 },
   resize: false,
   colors: [slot('body', 'צבע', '#f08a1c'), slot('seat', 'מושב', '#26272b')],
   noBake: true,
@@ -688,17 +740,17 @@ export const motoDirt: FurnitureDef = {
     engine: 'dirt',
     maxSpeed: 14,
     acceleration: 4.6,
-    wheelbase: DIRT.zf - DIRT.zr,
+    wheelbase: DIRT_RIG.zf - DIRT_RIG.zr,
     maxSteer: 0.55,
     radius: 0.6,
     lean: 0.55,
     hop: true,
-    rider: riderSpec(DIRT),
+    rider: riderSpec(DIRT_RIG),
     cameraDistance: 5,
     prompt: 'לרכוב על אופנוע השטח',
   },
   build: ({ colors: c }) =>
-    buildMoto(DIRT, c, {
+    buildMoto(DIRT_RIG, c, {
       body: (k) => dirtBody(k, c),
       front: (k) => dirtFront(k, c),
       lamps: (k, l, steer) => {
@@ -709,6 +761,7 @@ export const motoDirt: FurnitureDef = {
         } else lens(k, l.tail, 0, 0.99, -1.0, 0.07, 0.035, 0.012, 'rear');
       },
       rimMat: M.metal('#2a2c30', 0.35, 0.9),
+      model: DIRT_MODEL,
     }),
   draw2d: (ctx, c) => sym(ctx, () => motoPlan(ctx, DIRT, c, { w: 0.38, z0: -1.1, z1: 0.42 }, { w: 0.24, z0: -0.8, z1: 0.2 })),
 };
@@ -902,12 +955,27 @@ function vespaFront(k: Kit, c: Colors): void {
   k.geo(new THREE.TorusGeometry(0.068, 0.01, 8, 24), chrome, 0, 1.0, 0.505);
 }
 
+/** photographic scooter: its rig (the procedural bike above is drawn while it loads) */
+const VESPA_MODEL: MotoModel = { file: 'motoscooter', plates: [], plateText: '9-062', paints: { Paint2: 'trim' } };
+const VESPA_RIG: MotoDims = {
+  ...VESPA,
+  front: { ...VESPA.front, r: 0.245 },
+  rear: { ...VESPA.rear, r: 0.245 },
+  zf: 0.677,
+  zr: -0.653,
+  rake: 0.4,
+  headY: [0.75, 0.95],
+  bar: { y: 0.945, z: 0.38, half: 0.36 },
+  seat: { y: 0.79, z: -0.35 },
+  pegs: { y: 0.33, z: 0.1, half: 0.12 },
+};
+
 export const motoVespa: FurnitureDef = {
   id: 'moto-vespa',
   name: 'קטנוע וספה',
   category: 'vehicle',
   tags: ['קטנוע', 'וספה', 'אופנוע', 'רטרו'],
-  size: { w: 0.74, d: 1.92, h: 1.25 },
+  size: { w: 0.82, d: 1.9, h: 1.24 },
   resize: false,
   colors: [slot('body', 'צבע', '#8fd3c1'), slot('trim', 'עיטור', '#f3ead4'), slot('seat', 'מושב', '#7a4b2e')],
   noBake: true,
@@ -916,16 +984,16 @@ export const motoVespa: FurnitureDef = {
     engine: 'moped',
     maxSpeed: 11,
     acceleration: 3,
-    wheelbase: VESPA.zf - VESPA.zr,
+    wheelbase: VESPA_RIG.zf - VESPA_RIG.zr,
     maxSteer: 0.55,
     radius: 0.5,
     lean: 0.4,
-    rider: riderSpec(VESPA),
+    rider: riderSpec(VESPA_RIG),
     cameraDistance: 4.5,
     prompt: 'לרכוב על הקטנוע',
   },
   build: ({ colors: c }) =>
-    buildMoto(VESPA, c, {
+    buildMoto(VESPA_RIG, c, {
       body: (k) => vespaBody(k, c),
       front: (k) => vespaFront(k, c),
       lamps: (k, l, steer) => {
@@ -933,6 +1001,7 @@ export const motoVespa: FurnitureDef = {
         else lens(k, l.tail, 0, 0.62, -0.93, 0.1, 0.06, 0.02, 'rear');
       },
       rimMat: M.paint('#d9dadb', 0.4),
+      model: VESPA_MODEL,
     }),
   draw2d: (ctx, c) => sym(ctx, () => motoPlan(ctx, VESPA, c, { w: 0.44, z0: -0.94, z1: 0.5 }, { w: 0.28, z0: -0.8, z1: -0.06 })),
 };
@@ -1242,3 +1311,5 @@ export const atvQuad: FurnitureDef = {
 };
 
 export const MOTOS: FurnitureDef[] = [motoVespa, motoElectric, motoSport, motoCruiser, motoDirt, motoPolice, atvQuad];
+
+preloadCarModels(['motosport', 'motocruiser', 'motodirt', 'motoscooter']);

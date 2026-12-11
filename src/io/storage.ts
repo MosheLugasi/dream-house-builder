@@ -230,6 +230,8 @@ function cleanItem(f: FurnitureItem): void {
     else f.size = { w: o.w as number, d: o.d as number, h: o.h as number };
   }
   if (f.mirror !== undefined && typeof f.mirror !== 'boolean') delete f.mirror;
+  // lifts: the highest level served (optional, absent = top of the building)
+  if (f.liftTop !== undefined && !(Number.isInteger(f.liftTop) && f.liftTop >= 0 && f.liftTop < 100)) delete f.liftTop;
 }
 
 export function parseProject(raw: string): Project {

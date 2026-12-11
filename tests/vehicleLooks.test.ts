@@ -51,7 +51,8 @@ describe('vehicle parts', () => {
       const root = build(def);
       const spins = new Set((root.userData.wheels as Array<{ spin: THREE.Object3D }>).map((w) => w.spin));
       root.traverse((o) => {
-        if (!(o as THREE.Mesh).isMesh || o.userData.vehiclePart !== 'wheel') return;
+        // (instanced wheels of the photographic models follow the spin nodes instead: vehicleMerge.test.ts)
+        if (!(o as THREE.Mesh).isMesh || o.userData.vehiclePart !== 'wheel' || (o as THREE.InstancedMesh).isInstancedMesh) return;
         let p: THREE.Object3D | null = o;
         while (p && !spins.has(p)) p = p.parent;
         expect(p, `${def.id}: ${o.name}`).toBeTruthy();

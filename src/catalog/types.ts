@@ -153,6 +153,14 @@ export interface BuildContext {
   /** floor-to-floor height (m); only meaningful for stairs */
   rise?: number;
   /**
+   * Lifts: heights of the floors the lift serves above the floor it stands on (the first is 0), and
+   * the level index of each (buttons and displays show it). Absent: a one-storey preview.
+   */
+  stops?: number[];
+  floors?: number[];
+  /** lifts: ceiling height of the top floor served (the shaft ends there) */
+  topHeight?: number;
+  /**
    * The size the player chose (always present for `parametric` items, clamped to `resize`).
    * Non-parametric items ignore it: the game scales their default-size object instead.
    */
@@ -204,6 +212,36 @@ export interface ResizeSpec {
 /** Stairs connect the level they stand on with the level above. Geometry lives in model/stairs.ts. */
 export interface StairSpec {
   type: 'straight' | 'u';
+}
+
+/**
+ * A lift (elevator) stands on one level and serves it and the levels above, up to the top level or
+ * `FurnitureItem.liftTop`. Its shaft cuts the slabs between the floors it serves. Geometry and the
+ * walk-mode rules live in model/lift.ts; `build` must return an UN-BAKED object (`noBake: true`)
+ * with `object.userData.lift: LiftRuntime`.
+ */
+export interface LiftSpec {
+  /** 'home' = closed cabin with sliding doors, 'glass' = panoramic glass lift, 'platform' = small open platform */
+  type: 'home' | 'glass' | 'platform';
+}
+
+/** What the game drives on a built lift (`object.userData.lift`). Indices refer to `stops` / `floors`. */
+export interface LiftRuntime {
+  readonly stops: number[];
+  readonly floors: number[];
+  /** cabin floor height above the lift's own floor */
+  setCabin(y: number): void;
+  /** how far the doors of each landing are open (0..1, one per stop) and the cabin's own doors */
+  setDoors(landings: number[], cabin: number): void;
+  /** floor indicator: the stop shown and the direction of travel */
+  setDisplay(stop: number, dir: -1 | 0 | 1): void;
+  /** lit cabin buttons / landing call buttons (stop indices) */
+  setLit(buttons: readonly number[], calls: readonly number[]): void;
+  /**
+   * Editor view: stops above `top` are hidden (the levels above the edited one are hidden too);
+   * `low` cuts the shaft of stop `top` down like the walls of the level being edited.
+   */
+  view(top: number, low: boolean): void;
 }
 
 /**
@@ -407,6 +445,7 @@ export interface FurnitureDef {
   /** extra Hebrew search words (materials, styles, synonyms) */
   tags?: string[];
   stair?: StairSpec;
+  lift?: LiftSpec;
   vehicle?: VehicleSpec;
   /** what pressing E next to the item can switch on / off */
   ride?: RideSpec;
@@ -456,7 +495,7 @@ export const CATEGORY_LABELS: Record<FurnitureCategory, string> = {
   sports: 'ספורט ומשחק',
   pets: 'חיות מחמד',
   outdoor: 'חוץ וגינה',
-  structure: 'מדרגות',
+  structure: 'מדרגות ומעליות',
   playground: 'גן שעשועים',
   street: 'רחוב',
   public: 'מבני ציבור',

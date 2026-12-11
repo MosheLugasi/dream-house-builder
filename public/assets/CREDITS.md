@@ -47,6 +47,24 @@ Changes: front turned to +Z, origin at the footprint centre on the floor, the bu
 triangles, wheels ≈30 %, `-lo` ≈5–10 % without the cabin), textures dropped (the game assigns its own materials), quantized and
 meshopt-compressed.
 
+Downloaded directly from the Innerscene library (same licence; each GLB also carries Innerscene's CC0 notice in
+its `asset.copyright`) and converted the same way:
+
+| File | Source model | Licence |
+|---|---|---|
+| `formula.glb`, `formula-lo.glb` (מכונית מירוץ פורמולה) | "Open-wheel single-seat race car with halo (generic formula style)", Innerscene – https://www.innerscene.com/tools/library/3d-parts/open-wheel-single-seat-race-car-with-halo-generic-formula-st-0b3a4561 | CC0 1.0 |
+| `gtrace.glb`, `gtrace-lo.glb` (מכונית מירוץ GT) | "GT endurance race car (generic, numbers blank)", Innerscene – https://www.innerscene.com/tools/library/3d-parts/gt-endurance-race-car-generic-numbers-blank-8da589c4 | CC0 1.0 |
+| `jeep.glb`, `jeep-lo.glb` (ג'יפ שטח) | "Generic 1940s 4x4 utility car", Innerscene – https://www.innerscene.com/tools/library/3d-parts/generic-1940s-4x4-utility-car-5d09c7cb | CC0 1.0 |
+| `garbage.glb`, `garbage-lo.glb` (משאית זבל) | "Refuse collection truck", Innerscene – https://www.innerscene.com/tools/library/3d-parts/refuse-collection-truck-eeacf549 | CC0 1.0 |
+| `motosport.glb`, `motosport-lo.glb` (אופנוע ספורט) | "Sport motorcycle", Innerscene – https://www.innerscene.com/tools/library/3d-parts/sport-motorcycle-e21e8303 | CC0 1.0 |
+| `motocruiser.glb`, `motocruiser-lo.glb` (אופנוע כביש – צ׳ופר) | "Cruiser motorcycle", Innerscene – https://www.innerscene.com/tools/library/3d-parts/cruiser-motorcycle-96e47436 | CC0 1.0 |
+| `motodirt.glb`, `motodirt-lo.glb` (אופנוע שטח) | "Dirt motorcycle", Innerscene – https://www.innerscene.com/tools/library/3d-parts/dirt-motorcycle-0a9c8589 | CC0 1.0 |
+| `motoscooter.glb`, `motoscooter-lo.glb` (קטנוע וספה) | "Urban motor scooter", Innerscene – https://www.innerscene.com/tools/library/3d-parts/urban-motor-scooter-9dd945f9 | CC0 1.0 |
+
+Changes: as above; also the driver's helmet dropped (formula), the jeep and the truck mirrored (driver on the
+left), the motorcycles split into the frame and a steering group (fork, bars, lamps) with front and rear wheel
+templates, bulbs / reflectors / chain rollers dropped. Numbers and stripes on the race cars are the game's own.
+
 Aircraft from the same Innerscene library (CC0), downloaded from the library pages below and converted with
 `tools/assets/process-aircraft.mjs` (settings per model in `tools/assets/aircraft.json`).
 

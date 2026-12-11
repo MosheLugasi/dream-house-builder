@@ -61,6 +61,8 @@ interface PetState {
   noiseT: number;
   /** blocked while following: walk around the obstacle for a moment */
   stuck: number;
+  /** the holder height it started at, when a lift took it to another floor */
+  baseY?: number;
   detour: number;
   detourSide: number;
   /** resting behaviour of a pet that animates itself (see render3d/Pet.ts) */
@@ -238,12 +240,15 @@ export class Interactions {
   onSleep: () => void = () => {};
   /** the player wants to play a neighborhood mini-game (start sign) */
   onMiniGame: (id: string) => void = () => {};
-  /** more choices next to the walker from elsewhere (e.g. the lift up to a roof helipad: render3d/flight/helipads.ts) */
-  extraChoices: (() => Choice[]) | null = null;
   /** who decides whether a lamp is lit (the engine's light manager: night-time or a flipped switch) */
   lamps: { isOn(id: string): boolean; toggle(id: string): boolean } | null = null;
   /** a ball crossed a goal line */
   goalScored: (at: THREE.Vector3) => void = () => {};
+  /**
+   * Action buttons of other systems (the lifts, render3d/Lifts.ts), listed first. null = nothing to
+   * add; while the walker is `busy` (occupied) a list replaces the "end" button.
+   */
+  extraChoices: ((busy: boolean) => Choice[] | null) | null = null;
   private goalCooldown = 0;
   /** play equipment that keeps moving after its rider left */
   private coasting = new Set<RideRuntime>();
@@ -483,6 +488,7 @@ export class Interactions {
       o.quaternion.copy(r.q);
       o.scale.copy(r.s);
     }
+    if (inst.pet?.baseY !== undefined) inst.restY = inst.pet.baseY;
     inst.pet = null;
     inst.ball = null;
     inst.holder.position.set(inst.item.x, inst.restY, inst.item.y);
@@ -629,7 +635,9 @@ export class Interactions {
       if (fix) list.push({ id: 'repair', label: fix.label, icon: fix.icon, run: fix.run });
       return list;
     }
+    const extra = this.extraChoices?.(!!walk.occupation || !!walk.seat) ?? null;
     if (walk.occupation) {
+      if (extra) return extra;
       out.push({ id: 'end', label: 'לסיים', icon: ICON.stop!, run: () => walk.release() });
       return out;
     }
@@ -654,8 +662,8 @@ export class Interactions {
       return out.slice(0, 4);
     }
     const p = walk.pos;
+    if (extra) out.push(...extra);
     if (vehicle) out.push({ id: 'vehicle', label: vehicle.label, icon: vehicle.icon, run: vehicle.run });
-    if (this.extraChoices) out.push(...this.extraChoices());
     const seat = walk.nearestSeat();
     if (seat) out.push({ id: `seat:${seat.pos.x.toFixed(2)},${seat.pos.y.toFixed(2)}`, label: `${seat.kind === 'lie' ? 'לשכב' : 'לשבת'} · ${seat.name}`, icon: seat.kind === 'lie' ? ICON.lie! : ICON.sit!, run: () => walk.sitOn(seat) });
     const cands: Array<{ d: number; c: Choice }> = [];
@@ -1555,6 +1563,34 @@ export class Interactions {
     sound.sfx('squeak', 0.5);
     if (n) setTimeout(() => sound.sfx('bark', 0.5), 400);
     useWalk.getState().toast(n ? '🦮 כל החיות באות אליך!' : 'אין חיות מחמד בבית – הוסיפו מהקטלוג 🐶');
+  }
+
+  /** Pets standing at about `floor` inside `test`, and pets following the walker within `follow` m of `near` (lifts). */
+  petsFor(test: (p: Vec2) => boolean, floor: number, near: Vec2, follow: number): Array<{ id: string; inside: boolean }> {
+    const out: Array<{ id: string; inside: boolean }> = [];
+    for (const inst of this.insts.values()) {
+      const pet = inst.pet;
+      if (!pet || pet.species === 'bird' || Math.abs(this.floorOf(inst) - floor) > 0.5) continue;
+      if (test(pet.pos)) out.push({ id: inst.id, inside: true });
+      else if (pet.follow && Math.hypot(pet.pos.x - near.x, pet.pos.y - near.y) < follow) out.push({ id: inst.id, inside: false });
+    }
+    return out;
+  }
+
+  /** Move a pet (play state: a lift carries it) to `pos` (null = where it is) at the floor height `floor`. */
+  movePet(id: string, pos: Vec2 | null, floor: number): void {
+    const inst = this.insts.get(id);
+    const pet = inst?.pet;
+    const parent = inst?.holder.parent;
+    if (!inst || !pet || !parent) return;
+    if (pos) {
+      pet.pos = { ...pos };
+      pet.target = null;
+    }
+    pet.baseY ??= inst.restY;
+    parent.updateWorldMatrix(true, false);
+    inst.restY = parent.worldToLocal(new THREE.Vector3(pet.pos.x, floor + inst.item.elevation, pet.pos.y)).y;
+    this.placeHolder(inst, pet.pos.x, floor + inst.item.elevation, pet.pos.y, pet.heading);
   }
 
   private updatePet(inst: Inst, dt: number): void {
