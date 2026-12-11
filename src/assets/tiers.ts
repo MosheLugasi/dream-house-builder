@@ -1,13 +1,15 @@
 /**
  * Which downloaded assets to use, by the network and the device (pure decisions + the browser probes).
  *
- *  - `lite`: 512 px textures (`*-lo.webp`), light car models, no photographed skies. Slow or metered
- *    connections ("save data", 2G/3G, little measured throughput) and weak devices.
+ *  - `lite`: 512 px textures (`*-lo.webp`), light car / plant models, no photographed skies. Slow or metered
+ *    connections ("save data", 2G/3G, a phone hotspot: less than ~8 Mbit/s measured) and weak devices.
  *  - `standard`: the 1024 px textures and full models (the game as it always was).
  *  - `full`: standard + the photographed skies (HDRI image-based light, 4.5 MB) – fast connections on
  *    capable devices only.
- * The game never waits for any of it (every asset has a procedural fallback); a better tier is picked up
- * in idle time once the first downloads show that the connection allows it.
+ * The game never waits for any of it (every asset has a procedural fallback). The throughput is measured
+ * from the page's own downloads (the code chunks first, then every asset); the tier follows it during the
+ * session: down to `lite` as soon as downloads turn out slow, up only with a clear margin. A set downloaded
+ * for offline play (`dhb.offline`, see src/pwa/) is local: that tier is used whatever the connection.
  */
 import type { DeviceTier } from '../render3d/render/deviceTier';
 
@@ -57,24 +59,79 @@ export function estimateThroughput(samples: readonly Download[]): number | null 
   return (bytes * 8) / (busy * 1000);
 }
 
+/** measured Mbit/s at or above which the sharp textures are worth it (about 20 MB: 20 s at 8 Mbit/s) */
+export const STANDARD_MBPS = 8;
+/** … and the photographed skies on top (4.5 MB more) */
+export const FULL_MBPS = 12;
+
+export interface TierOptions {
+  /** the tier in use now: going up from it needs a clear margin (no flapping between two tiers) */
+  current?: AssetTier;
+  /** the tier whose whole set is stored on this device (downloaded for offline play) */
+  offline?: AssetTier | null;
+}
+
+const rank = (t: AssetTier): number => ASSET_TIERS.indexOf(t);
+
 /**
  * The asset tier for a connection and a device. `measuredMbps` (from `estimateThroughput`) outranks the
- * browser's own estimate; "save data" always wins.
+ * browser's own estimate; "save data" always wins (unless the set is on the device already).
  */
-export function pickAssetTier(net: NetInfo, measuredMbps: number | null, device: DeviceTier): AssetTier {
-  if (net.saveData) return 'lite';
+export function pickAssetTier(net: NetInfo, measuredMbps: number | null, device: DeviceTier, opts: TierOptions = {}): AssetTier {
   const type = net.effectiveType ?? '';
   let tier: AssetTier;
-  if (measuredMbps !== null) tier = measuredMbps < 2 ? 'lite' : measuredMbps < 12 ? 'standard' : 'full';
-  else if (type === 'slow-2g' || type === '2g' || type === '3g') tier = 'lite';
-  else if (net.downlinkMbps !== undefined && net.downlinkMbps > 0) tier = net.downlinkMbps < 1.5 ? 'lite' : net.downlinkMbps >= 8 ? 'full' : 'standard';
+  if (net.saveData) tier = 'lite';
+  else if (measuredMbps !== null) {
+    // going up needs half as much again (a connection measured just above the bar may well drop below it)
+    const up = (t: AssetTier) => (opts.current !== undefined && rank(opts.current) < rank(t) ? 1.5 : 1);
+    tier = measuredMbps >= FULL_MBPS * up('full') ? 'full' : measuredMbps >= STANDARD_MBPS * up('standard') ? 'standard' : 'lite';
+  } else if (type === 'slow-2g' || type === '2g' || type === '3g') tier = 'lite';
+  // (Chrome rounds `downlink` and caps it at 10: a phone hotspot often reads 1.5 … 6)
+  else if (net.downlinkMbps !== undefined && net.downlinkMbps > 0) tier = net.downlinkMbps < 6 ? 'lite' : net.downlinkMbps >= 10 ? 'full' : 'standard';
   else tier = 'standard';
   // a 2G/3G connection that measured fast (e.g. a cache nearby) still gets no extras
   if (tier === 'full' && (type === 'slow-2g' || type === '2g' || type === '3g')) tier = 'standard';
   // photographed skies only where the GPU can afford pre-filtering them; weak devices get light textures
   if (tier === 'full' && (device === 'low' || device === 'mid')) tier = 'standard';
-  if (device === 'low' && tier === 'standard' && measuredMbps !== null && measuredMbps < 6) tier = 'lite';
+  if (device === 'low' && tier === 'standard' && measuredMbps !== null && measuredMbps < 16) tier = 'lite';
+  // a set stored on the device costs no download at all
+  const off = opts.offline;
+  if (off && rank(off) > rank(tier)) tier = off === 'full' && (device === 'low' || device === 'mid') ? 'standard' : off;
   return tier;
+}
+
+/**
+ * The file actually fetched for `path` at a tier: the light tier takes the half-resolution textures
+ * (`*-lo.webp`, every set has them), the light car / plant / furniture models and the people's light
+ * textures.
+ */
+export function tieredPath(path: string, t: AssetTier): string {
+  if (t !== 'lite') return path;
+  if (/^textures\/.+\/(color|normal|rough)\.webp$/.test(path)) return path.replace(/\.webp$/, '-lo.webp');
+  if (/^vehicles\/[a-z0-9_]+\.glb$/.test(path) && !path.endsWith('-lo.glb')) return path.replace(/\.glb$/, '-lo.glb');
+  // sky panoramas, plant / furniture models and their textures, people's textures: every file has a `-lo` copy
+  if (/^(sky|plants|furniture|people)\/[a-z0-9_/-]+\.(webp|glb)$/.test(path) && !/-lo\.(webp|glb)$/.test(path)) return path.replace(/\.(webp|glb)$/, '-lo.$1');
+  return path;
+}
+
+/**
+ * The files (paths under `assets/`) a tier downloads, out of all the asset files of a build: what "download
+ * for offline play" fetches. Every file the game can ask for maps through `tieredPath`; the photographed
+ * skies (`hdri/`) belong to `full` only. (The standard tier also uses the cars' light far models.)
+ */
+export function tierFiles(all: readonly string[], tier: AssetTier): string[] {
+  const have = new Set(all);
+  const out = new Set<string>();
+  for (const p of all) {
+    if (!/\.(webp|glb|bin|hdr|jpg|png)$/.test(p)) continue;
+    if (p.startsWith('hdri/') && tier !== 'full') continue;
+    const lo = /-lo\.(webp|glb)$/.test(p);
+    // a light copy is only fetched by the light tier (and as the cars' far model)
+    if (lo && tier !== 'lite' && !p.startsWith('vehicles/')) continue;
+    const q = tieredPath(p, tier);
+    out.add(have.has(q) ? q : p);
+  }
+  return [...out].sort();
 }
 
 /** Short Hebrew description of a tier for the quality chip's tooltip. */

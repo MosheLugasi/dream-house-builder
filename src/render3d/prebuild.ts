@@ -1,6 +1,8 @@
 import { getFurniture, resolveColors } from '../catalog';
 import { placedSize } from '../catalog/placed';
 import { finishes } from '../materials/finishes';
+import { holdDownloadsFor } from '../assets/loader';
+import { preloadPhysics } from '../physics';
 import type { Object3D } from 'three';
 import type { FurnitureDef, ItemSize } from '../catalog/types';
 import type { FurnitureItem, Project } from '../model/types';
@@ -156,6 +158,13 @@ export function startPrebuilding(store: { getState(): { project: Project }; subs
     if (s.project !== p.project) later();
   });
   later();
-  // fetch and parse the 3D engine's code (its own chunk) before the player asks for the 3D view
-  requestIdleCallback(() => void import('./Engine').catch(() => undefined));
+  // fetch and parse the 3D engine's code (its own chunk) before the player asks for the 3D view, then the
+  // walk-mode physics; asset downloads wait meanwhile (on a slow line the code the player needs comes first)
+  requestIdleCallback(() => {
+    const engine = import('./Engine');
+    holdDownloadsFor(engine);
+    engine
+      .then(() => requestIdleCallback(() => holdDownloadsFor(preloadPhysics()), { timeout: 4000 }))
+      .catch(() => undefined);
+  });
 }

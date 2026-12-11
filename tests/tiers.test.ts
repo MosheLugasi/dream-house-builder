@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { classifyGpu, deviceTier, looksMobile, type DeviceInfo } from '../src/render3d/render/deviceTier';
-import { estimateThroughput, pickAssetTier } from '../src/assets/tiers';
+import { estimateThroughput, FULL_MBPS, pickAssetTier, STANDARD_MBPS, tierFiles } from '../src/assets/tiers';
 import { tieredPath } from '../src/assets/loader';
 import { ENV_MAX_LOD, gradientAt, gradientTable, lodToRoughness, widenLobe } from '../src/render3d/render/SkyEnvironment';
 import { hazeAmount } from '../src/render3d/render/AtmosphericFog';
@@ -84,7 +84,9 @@ describe('asset tier', () => {
     expect(pickAssetTier({ saveData: true, effectiveType: '4g' }, 100, 'top')).toBe('lite');
     expect(pickAssetTier({ effectiveType: '3g' }, null, 'top')).toBe('lite');
     expect(pickAssetTier({ effectiveType: '4g', downlinkMbps: 10 }, null, 'top')).toBe('full');
-    expect(pickAssetTier({ effectiveType: '4g', downlinkMbps: 4 }, null, 'top')).toBe('standard');
+    expect(pickAssetTier({ effectiveType: '4g', downlinkMbps: 7 }, null, 'top')).toBe('standard');
+    // a phone hotspot (Chrome reads it as "4g" with a few Mbit/s)
+    expect(pickAssetTier({ effectiveType: '4g', downlinkMbps: 4 }, null, 'top')).toBe('lite');
     expect(pickAssetTier({}, null, 'high')).toBe('standard');
     // a measurement outranks the browser's estimate
     expect(pickAssetTier({ effectiveType: '4g', downlinkMbps: 10 }, 1, 'top')).toBe('lite');
@@ -93,6 +95,56 @@ describe('asset tier', () => {
     // weak devices get no photographed skies, and light textures on a so-so connection
     expect(pickAssetTier({}, 50, 'mid')).toBe('standard');
     expect(pickAssetTier({}, 4, 'low')).toBe('lite');
+    expect(pickAssetTier({}, 10, 'low')).toBe('lite');
+  });
+
+  it('takes light files on a hotspot-speed connection, measured', () => {
+    for (const mbps of [1.5, 3, 5, 7.9]) expect(pickAssetTier({ effectiveType: '4g' }, mbps, 'high')).toBe('lite');
+    expect(pickAssetTier({ effectiveType: '4g' }, STANDARD_MBPS, 'high')).toBe('standard');
+    expect(pickAssetTier({ effectiveType: '4g' }, FULL_MBPS, 'high')).toBe('full');
+  });
+
+  it('drops at once but climbs only with a margin (no flapping between two tiers)', () => {
+    // in the standard tier, a measurement below the bar drops to light files
+    expect(pickAssetTier({}, 6, 'high', { current: 'standard' })).toBe('lite');
+    // in the light tier, just above the bar is not enough to go up …
+    expect(pickAssetTier({}, 9, 'high', { current: 'lite' })).toBe('lite');
+    // … half as much again is
+    expect(pickAssetTier({}, STANDARD_MBPS * 1.5, 'high', { current: 'lite' })).toBe('standard');
+    expect(pickAssetTier({}, 13, 'high', { current: 'standard' })).toBe('standard');
+    expect(pickAssetTier({}, 13, 'high', { current: 'full' })).toBe('full');
+  });
+
+  it('uses a set stored for offline play whatever the connection', () => {
+    expect(pickAssetTier({ saveData: true }, 1, 'high', { offline: 'standard' })).toBe('standard');
+    expect(pickAssetTier({}, 2, 'high', { offline: 'lite' })).toBe('lite');
+    // a faster connection may still bring more
+    expect(pickAssetTier({}, 50, 'high', { offline: 'lite' })).toBe('full');
+    // photographed skies only on capable devices, stored or not
+    expect(pickAssetTier({}, 1, 'mid', { offline: 'full' })).toBe('standard');
+  });
+
+  it('lists the files each tier downloads', () => {
+    const all = [
+      'CREDITS.md',
+      'textures/grass/color.webp',
+      'textures/grass/color-lo.webp',
+      'vehicles/sedan.glb',
+      'vehicles/sedan-lo.glb',
+      'plants/oak.glb',
+      'plants/oak-lo.glb',
+      'people/humans.bin',
+      'people/skin.webp',
+      'people/skin-lo.webp',
+      'sky/day.webp',
+      'sky/day-lo.webp',
+      'hdri/a.hdr',
+    ];
+    expect(tierFiles(all, 'lite')).toEqual(['people/humans.bin', 'people/skin-lo.webp', 'plants/oak-lo.glb', 'sky/day-lo.webp', 'textures/grass/color-lo.webp', 'vehicles/sedan-lo.glb']);
+    // the standard tier also takes the cars' light far models
+    expect(tierFiles(all, 'standard')).toEqual(['people/humans.bin', 'people/skin.webp', 'plants/oak.glb', 'sky/day.webp', 'textures/grass/color.webp', 'vehicles/sedan-lo.glb', 'vehicles/sedan.glb']);
+    expect(tierFiles(all, 'full')).toContain('hdri/a.hdr');
+    expect(tierFiles(all, 'standard')).not.toContain('hdri/a.hdr');
   });
 
   it('maps files to their light variants on the light tier only', () => {
@@ -107,6 +159,8 @@ describe('asset tier', () => {
     expect(tieredPath('furniture/sofa-lo.glb', 'lite')).toBe('furniture/sofa-lo.glb');
     expect(tieredPath('textures/grass/color.webp', 'standard')).toBe('textures/grass/color.webp');
     expect(tieredPath('hdri/a.hdr', 'full')).toBe('hdri/a.hdr');
+    expect(tieredPath('people/skin.webp', 'lite')).toBe('people/skin-lo.webp');
+    expect(tieredPath('people/humans.bin', 'lite')).toBe('people/humans.bin');
   });
 });
 

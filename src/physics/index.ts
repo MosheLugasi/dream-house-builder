@@ -12,5 +12,11 @@ export function loadPhysics(): Promise<PhysicsWorld> {
   return mod.then((m) => m.createPhysics());
 }
 
+/** Download (and parse) Rapier's code ahead, e.g. in idle time before walk mode starts. */
+export function preloadPhysics(): Promise<unknown> {
+  mod ??= import('./world');
+  return mod;
+}
+
 export type { PhysicsWorld } from './world';
 export type { ImpactEvent, VehicleState, WalkItem, WalkPhysics, WalkerBody } from './types';

@@ -3,6 +3,7 @@ import type { Engine } from '../render3d/Engine';
 import { useStore } from '../store/store';
 import { saveQuality, useQualityInfo, type QualityChoice } from '../store/quality';
 import { ASSET_TIER_LABEL } from '../assets/tiers';
+import { holdDownloadsFor } from '../assets/loader';
 import { Icon } from './icons';
 import { TimeOfDayChips, WalkHUD } from './WalkHUD';
 import { VehiclesButton } from './VehiclePicker';
@@ -92,7 +93,10 @@ export function View3D({ active, onAvatar }: { active: boolean; onAvatar: () => 
   useEffect(() => {
     if (!active || engineRef.current || error) return;
     let disposed = false;
-    import('../render3d/Engine')
+    const code = import('../render3d/Engine');
+    // (no asset download starts while the engine's code is on its way)
+    holdDownloadsFor(code);
+    code
       .then(({ Engine }) => {
         if (disposed || !hostRef.current) return;
         const engine = new Engine(hostRef.current);

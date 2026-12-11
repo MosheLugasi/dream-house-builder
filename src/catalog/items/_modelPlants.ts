@@ -6,7 +6,7 @@
  * Geometry and textures are shared by every instance; the colour slots tint the leaf / bark textures.
  */
 import * as THREE from 'three';
-import { hasDom, loadGLB, whenIdle } from '../../assets/loader';
+import { applySoon, hasDom, loadGLB, placeOf, whenIdle } from '../../assets/loader';
 import { addWind } from '../../render3d/effects';
 import { staticPart } from './_vehicleParts';
 
@@ -227,11 +227,14 @@ export function modelPlant(id: string, c: Colors, spec: PlantSpec, size: { w: nu
   const fb = staticPart(`plant|${id}|${Object.values(c).join(',')}`, fallback);
   root.add(fb);
   if (hasDom) {
+    // (swapped in within the 3D view's frame budget, nearest plants first: see assets/apply.ts)
     loadPlant(spec.file)
-      .then((m) => {
-        root.remove(fb);
-        attach(root, m, c, spec, size);
-      })
+      .then((m) =>
+        applySoon(() => {
+          root.remove(fb);
+          attach(root, m, c, spec, size);
+        }, placeOf(root)),
+      )
       .catch(() => undefined);
   }
   return root;

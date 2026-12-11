@@ -5,8 +5,7 @@ import { needsUpload, ShaderWarmup } from './render/ShaderWarmup';
 import { FrameGovernor, NEUTRAL_STEP, startLevelFor } from './render/AdaptiveQuality';
 import { benchmarkGpu, collectDeviceInfo, deviceTier, type DeviceTier } from './render/deviceTier';
 import { loadAutoLevel, saveAutoLevel, useQualityInfo, type Quality } from '../store/quality';
-import { setAssetTier } from '../assets/loader';
-import { estimateThroughput, pickAssetTier, readDownloads, readNetInfo } from '../assets/tiers';
+import { applySoon, holdDownloadsFor, onAssetApplied, onAssetTierRefresh, pumpAssets, refreshAssetTier, setAssetDevice, setTextureUploader } from '../assets/loader';
 import { getFurniture, itemSize, type ItemAnchors } from '../catalog';
 import { placedBoxes, placedLight, placedSeats } from '../catalog/placed';
 import { setWindowGlow } from '../catalog/openings';
@@ -179,9 +178,15 @@ export class Engine {
   private readonly gpu: string;
   readonly deviceTier: DeviceTier;
   private assetTimers: number[] = [];
+  private unsubTier: () => void = () => undefined;
   private autoQuality = false;
   private qualityDirty = false;
   private lastDrawAt = 0;
+  /** main-thread time of the last drawn frame and whether this frame is loading something (automatic quality) */
+  private lastCpuMs: number | undefined = undefined;
+  private frameBusy = false;
+  /** smoothed time between frames (ms): the per-frame asset budget is a share of it */
+  private frameMs = 16;
   /** the editor has been still (no input, camera, store or scene change) since then (ms) */
   private calmSince = 0;
   private skipFrame = false;
@@ -214,7 +219,18 @@ export class Engine {
     pauseFinishUpgrades(false);
     this.unsubFinishes = onFinishTexturesUpdated((id) => {
       const m = finishes.material(id);
-      for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t && needsUpload(renderer, t)) renderer.initTexture(t);
+      for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) applySoon(() => needsUpload(renderer, t) && renderer.initTexture(t));
+    });
+    // downloaded textures reach the GPU within a frame's budget, before anyone shows them (assets/loader.ts)
+    setAssetDevice(this.deviceTier);
+    setTextureUploader((t) => {
+      if (needsUpload(renderer, t)) renderer.initTexture(t);
+    });
+    this.unsubTier = onAssetTierRefresh(() => this.refreshAssetTier());
+    // a model swapped in: batch its item again at once and prepare the shaders of what is new
+    onAssetApplied((o) => {
+      this.batches.refresh(o);
+      this.warm.scan(o);
     });
 
     // sky, sun / moon, ambient light
@@ -238,6 +254,8 @@ export class Engine {
     // placed items are drawn through a few batches (one per material) instead of a draw call per mesh;
     // the batches follow their items right before each render (after the world matrices are updated)
     itemBatches.current = this.batches;
+    // (a new batch waits hidden until its shader is ready, like any other new object)
+    this.batches.onCreate = (bm) => this.warm.hold(bm);
     this.scene.add(this.batches.group);
     this.scene.onBeforeRender = (_r, _s, camera) => this.batches.sync(camera);
     this.selectionBox.visible = false;
@@ -377,8 +395,7 @@ export class Engine {
 
   /** Light textures on slow connections, photographed skies on fast ones (assets/tiers.ts). */
   private refreshAssetTier(): void {
-    const tier = pickAssetTier(readNetInfo(), estimateThroughput(readDownloads()), this.deviceTier);
-    setAssetTier(tier);
+    const tier = refreshAssetTier();
     // (the tier only reaches `full` on capable devices)
     this.atmosphere.setHdri(tier === 'full');
     useQualityInfo.setState({ assets: tier });
@@ -386,6 +403,9 @@ export class Engine {
 
   dispose(): void {
     for (const t of this.assetTimers) clearTimeout(t);
+    this.unsubTier();
+    setTextureUploader(null);
+    onAssetApplied(null);
     this.warm.clear();
     this.unsubFinishes();
     this.games.dispose();
@@ -432,7 +452,7 @@ export class Engine {
 
   private applyQuality(q: Quality): void {
     this.quality = q;
-    this.realism.setQuality(q, this.width, this.height, this.autoQuality ? this.governor.step : NEUTRAL_STEP);
+    this.realism.setQuality(q, this.width, this.height, this.autoQuality ? this.governor.effectiveStep : NEUTRAL_STEP);
     // far levels of detail sooner and small far items skipped on weaker presets
     this.batches.lodScale = this.realism.preset.lodScale ?? 1;
     this.batches.minSize = this.realism.preset.minItemSize ?? 0.0018;
@@ -441,7 +461,7 @@ export class Engine {
 
   /** The automatic quality stepped down: a lower resolution / fewer effects, or another preset. */
   private applyStep(): void {
-    const step = this.governor.step;
+    const step = this.governor.effectiveStep;
     saveAutoLevel(this.gpu, this.governor.level);
     if ((step.preset ?? useStore.getState().view.quality) !== this.quality) this.dirty = true;
     else this.realism.setStep(step);
@@ -479,8 +499,11 @@ export class Engine {
   }
 
   private frame(): void {
+    const frameStart = performance.now();
+    this.frameBusy = false;
     this.clock.update();
     const dt = this.clock.getDelta();
+    this.frameMs += (Math.min(dt * 1000, 1000) - this.frameMs) * 0.1;
     if (this.mode === 'walk') {
       this.nearTimer -= dt;
       if (this.nearTimer <= 0) {
@@ -533,14 +556,20 @@ export class Engine {
     const walking = this.mode === 'walk';
     const lampLight = walking ? this.lights.brightnessAt(this.walk.character.root.position, this.atmosphere.night) : 0;
     this.realism.update(dt, { walking, indoors: walking && this.walk.indoors, project: useStore.getState().project, focus, lampLight });
+    // downloaded textures and models: a few per frame, nearest first (assets/apply.ts); about a tenth of a
+    // frame, so that a slow device (whose frames are long anyway) does not wait minutes for its trees
+    const budget = this.warm.holding ? 12 : Math.min(40, Math.max(3, this.frameMs * 0.1));
+    if (pumpAssets(budget, this.camera.position) > 0) this.frameBusy = true;
     // shaders: after a big change everything visible is prepared while the last image stays on screen;
     // anything that appears later waits (hidden) until its shaders are ready
     this.warmTimer -= dt;
     if (big) this.warm.scan(this.scene, { all: true, hold: 5000 });
     else if (changed || Character.takeMeshChanges() || this.warmTimer <= 0) {
-      this.warmTimer = 0.5;
+      this.warmTimer = Infinity;
       this.warm.scan(this.scene);
     }
+    // (the background check for anything new: a slice of the scene per frame, not all of it at once)
+    else this.warm.scanSlice(this.scene, 4000);
     this.warm.pump(this.scene, this.camera, this.realism.sceneTarget(), this.warm.holding ? 14 : 5);
     const holding = this.warm.holding;
     if (holding !== this.preparing) {
@@ -551,7 +580,7 @@ export class Engine {
     if (holding || big) this.governor.pause(now);
     else if (this.autoQuality && this.lastDrawAt > 0 && now - this.calmSince < 2000) {
       // (not while the editor stands still: those frames are drawn at half rate on purpose)
-      if (this.governor.frame(now - this.lastDrawAt, now)) this.applyStep();
+      if (this.governor.frame(now - this.lastDrawAt, now, { cpuMs: this.lastCpuMs, busy: this.frameBusy })) this.applyStep();
     }
     this.lastDrawAt = holding ? 0 : now;
     if (holding) {
@@ -566,7 +595,9 @@ export class Engine {
       }
       return;
     }
+    if (this.warm.busy) this.frameBusy = true;
     this.realism.render();
+    this.lastCpuMs = performance.now() - frameStart;
     if (this.photoPending) {
       this.photoPending = false;
       this.savePhoto();
@@ -1321,7 +1352,10 @@ export class Engine {
   /** Load Rapier (lazily, once) and build the rigid-body world for the walk world. */
   private startPhysics(): void {
     const ticket = ++this.physicsLoad;
-    loadPhysics()
+    const load = loadPhysics();
+    // (on a slow line the physics code comes before more models and textures)
+    holdDownloadsFor(load);
+    load
       .then((p) => {
         if (ticket !== this.physicsLoad || this.mode !== 'walk') {
           p.dispose();

@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import type { BeaconRuntime, VehicleLightState, VehicleLights, VehiclePart, WheelPart } from '../types';
 import { Kit, M } from '../kit';
-import { hasDom, loadGLB, whenIdle } from '../../assets/loader';
+import { applySoon, hasDom, loadGLB, placeOf, whenIdle } from '../../assets/loader';
 import { VM, carSeat, mountWheel, paintUV, plate, roadWheel, staticPart, steeringWheel, type WheelSpec } from './_vehicleParts';
 
 type Colors = Record<string, string>;
@@ -643,11 +643,16 @@ export function modelCar(id: string, c: Colors, model: CarModel, fb: CarFallback
 
   root.userData.ready = hasDom
     ? loadCarModel(model.file)
-        .then((m) => {
-          root.remove(body);
-          for (const sp of spins) for (const ch of [...sp.children]) if (ch.name === 'fallback') sp.remove(ch);
-          attachModel(b, m, model, c);
-        })
+        // (swapped in within the 3D view's frame budget, nearest vehicles first: see assets/apply.ts)
+        .then((m) => new Promise<void>((resolve) => applySoon(() => {
+          try {
+            root.remove(body);
+            for (const sp of spins) for (const ch of [...sp.children]) if (ch.name === 'fallback') sp.remove(ch);
+            attachModel(b, m, model, c);
+          } finally {
+            resolve();
+          }
+        }, placeOf(root))))
         .catch(() => undefined)
     : Promise.resolve();
   return root;
