@@ -115,6 +115,53 @@ export class ShaderWarmup {
     return objects.length;
   }
 
+  /** the background sweep's nodes still to visit (see `scanSlice`) */
+  private sweep: THREE.Object3D[] = [];
+
+  /**
+   * The background check for new objects, spread over the frames: visits up to `max` nodes of the scene
+   * per call and carries on where it stopped (a sweep over the whole city takes about twenty frames).
+   * Replaces a full `scan` every half second, which was a 10–20 ms spike on its own with ~60 000 nodes.
+   */
+  scanSlice(scene: THREE.Object3D, max = 4000): number {
+    if (!this.sweep.length) this.sweep.push(scene);
+    const objects: THREE.Object3D[] = [];
+    let n = 0;
+    while (this.sweep.length && n < max) {
+      const o = this.sweep.pop()!;
+      n++;
+      if (!o.visible) continue;
+      if (renderable(o) && !this.waiting.has(o)) {
+        if (o.layers.mask >>> 0 === WAIT_MASK) o.layers.set(0);
+        const mat = (o as THREE.Mesh).material;
+        if (this.seen.get(o) !== mat) {
+          this.seen.set(o, mat);
+          objects.push(o);
+        }
+      }
+      const ch = o.children;
+      for (let i = ch.length - 1; i >= 0; i--) this.sweep.push(ch[i]);
+    }
+    if (objects.length) this.queue(objects);
+    return objects.length;
+  }
+
+  /** Prepare an object that has just been made (it waits hidden until its shaders are ready). */
+  hold(o: THREE.Object3D): void {
+    if (!renderable(o) || this.waiting.has(o)) return;
+    this.seen.set(o, (o as THREE.Mesh).material);
+    this.queue([o]);
+  }
+
+  private queue(objects: THREE.Object3D[]): void {
+    this.jobs.push({ objects, next: 0, variant: null });
+    for (const v of this.variants) this.jobs.push({ objects, next: 0, variant: v });
+    for (const o of objects) {
+      this.waiting.set(o, o.layers.mask);
+      o.layers.set(WAIT_LAYER);
+    }
+  }
+
   /**
    * Do some of the work (call once per frame, before rendering): create programs for queued objects
    * for about `budgetMs`, and hand out the ones the driver has finished.
@@ -204,6 +251,7 @@ export class ShaderWarmup {
   clear(): void {
     this.jobs = [];
     this.pending = [];
+    this.sweep = [];
     this.textures.clear();
     this.holdUntil = 0;
     this.release();

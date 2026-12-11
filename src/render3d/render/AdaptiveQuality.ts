@@ -65,23 +65,51 @@ export interface GovernorOptions {
   blockMs: number;
   /** a level stepped up to and found slow within this time (ms) counts as a failed try */
   probationMs: number;
+  /**
+   * stutter: a window in which more than this share of the frames (not counting frames that were
+   * loading something) are hitches – much longer than the median – counts against the level; two such
+   * windows in a row step it down even though the median is fine
+   */
+  hitchShare: number;
+  /** lowest resolution scale of the dynamic resolution (multiplies the step's own scale) */
+  minRes: number;
 }
 
 const DEFAULTS: GovernorOptions = {
   slowMs: 36,
   fastMs: 19,
-  windowMs: 2500,
-  minFrames: 12,
-  settleMs: 1500,
-  upWindows: 4,
+  windowMs: 1500,
+  minFrames: 10,
+  settleMs: 1000,
+  upWindows: 6,
   blockMs: 60_000,
   probationMs: 25_000,
+  hitchShare: 0.08,
+  minRes: 0.7,
+};
+
+/** What the engine knows about a drawn frame besides its interval. */
+export interface FrameInfo {
+  /** main-thread time of the frame (update + issuing the draw calls), ms */
+  cpuMs?: number;
+  /** the frame was loading something (a model swapped in, textures uploaded, shaders compiled) */
+  busy?: boolean;
+}
+
+const median = (xs: number[]): number => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[s.length >> 1];
 };
 
 /**
- * Automatic quality: watches the real time between frames. A window whose median frame is slow steps
- * the quality down (single hitches – a shader, a texture, a garbage collection – do not count). Sustained
- * headroom steps it back up, carefully, so that it never flaps between two levels:
+ * Automatic quality: watches the real time between frames. A window (1.5 s) whose median frame is slow
+ * lowers the quality – first the resolution, continuously, when the GPU is what is slow (the frame's own
+ * main-thread time is well below its interval), then a step down the ladder (two when it is very slow).
+ * Single hitches – a shader, a texture, a garbage collection – do not count, but a window full of them
+ * (stutter) does when it happens twice in a row and the frames were not loading anything. Sustained
+ * headroom brings the resolution back first, then steps the quality up, carefully, so that it never
+ * flaps between two levels:
  *  - only after several fast windows in a row, one level at a time,
  *  - a level that turned out too slow is blocked for a while (doubling), and for the rest of the session
  *    after two failed tries,
@@ -92,7 +120,18 @@ export class FrameGovernor {
   level: number;
   /** a better preset is earned; the engine applies it with `takePromotion` */
   promotion = false;
+  /** dynamic resolution: multiplies the step's pixel ratio (1 = the step's own) */
+  resScale = 1;
+  /** the resolution does not go back above this for a while after it failed there */
+  private resCeil = 1;
+  private resCeilUntil = 0;
+  private resUpAt = -Infinity;
+  private resUpFrom = 1;
+  private resFast = 0;
+  private stutterRun = 0;
   private frames: number[] = [];
+  private cpus: number[] = [];
+  private busy: boolean[] = [];
   private windowStart = -1;
   private pausedUntil = 0;
   private fastRun = 0;
@@ -116,10 +155,18 @@ export class FrameGovernor {
     return QUALITY_STEPS[this.level];
   }
 
+  /** The step with the dynamic resolution applied (what the engine draws with). */
+  get effectiveStep(): QualityStep {
+    const s = QUALITY_STEPS[this.level];
+    return this.resScale === 1 ? s : { ...s, scale: Math.max(0.5, s.scale * this.resScale) };
+  }
+
   /** Do not measure for a while (something big is being built or compiled). */
   pause(now: number, ms = this.opts.settleMs): void {
     this.pausedUntil = Math.max(this.pausedUntil, now + ms);
     this.frames = [];
+    this.cpus = [];
+    this.busy = [];
     this.windowStart = -1;
   }
 
@@ -128,6 +175,8 @@ export class FrameGovernor {
     this.level = this.startLevel;
     this.promotion = false;
     this.fastRun = 0;
+    this.resScale = this.resCeil = 1;
+    this.resFast = this.stutterRun = 0;
     this.blockedUntil = [];
     this.fails = [];
     this.pause(now);
@@ -155,36 +204,73 @@ export class FrameGovernor {
   }
 
   /**
-   * Report a drawn frame: `dtMs` since the previous drawn frame. Returns true when the level changed
-   * (the caller applies `step`).
+   * Report a drawn frame: `dtMs` since the previous drawn frame. Returns true when the level or the
+   * resolution changed (the caller applies `effectiveStep`).
    */
-  frame(dtMs: number, now: number): boolean {
+  frame(dtMs: number, now: number, info: FrameInfo = {}): boolean {
     if (now < this.pausedUntil || !(dtMs > 0)) return false;
     if (this.windowStart < 0) this.windowStart = now;
     // (a frame of a second – the tab was in the background, a long build – says little about the GPU)
     this.frames.push(Math.min(dtMs, 250));
+    if (info.cpuMs !== undefined) this.cpus.push(info.cpuMs);
+    this.busy.push(!!info.busy);
     if (now - this.windowStart < this.opts.windowMs) return false;
     const enough = this.frames.length >= this.opts.minFrames || now - this.windowStart >= this.opts.windowMs * 2;
     if (!enough) return false;
-    const sorted = [...this.frames].sort((a, b) => a - b);
-    const median = sorted[sorted.length >> 1];
+    const frames = this.frames;
+    const med = median(frames);
+    // the GPU is what is slow when the frame's own main-thread work is well below its interval
+    const gpuBound = this.cpus.length >= frames.length / 2 && median(this.cpus) < med * 0.6;
+    const calm = frames.filter((_, i) => !this.busy[i]);
+    const hitchAt = Math.max(med * 2.2, 50);
+    const hitches = calm.length >= this.opts.minFrames ? calm.filter((d) => d > hitchAt).length / calm.length : 0;
     this.frames = [];
+    this.cpus = [];
+    this.busy = [];
     this.windowStart = -1;
-    if (median > this.opts.slowMs) {
-      this.fastRun = 0;
+    if (med > this.opts.slowMs) {
+      this.fastRun = this.resFast = this.stutterRun = 0;
       this.promotion = false;
-      if (this.level >= this.maxLevel) return false;
-      // this level is too slow: keep away from it for a while (for good after failing twice right after
-      // stepping up to it)
-      const L = this.level;
-      const failedTry = this.enteredUp && now - this.enteredAt < this.opts.probationMs;
-      if (failedTry) this.fails[L] = (this.fails[L] ?? 0) + 1;
-      const n = this.fails[L] ?? 0;
-      this.blockedUntil[L] = n >= 2 ? Infinity : now + this.opts.blockMs * Math.pow(2, n);
-      this.move(L + 1, now, false);
-      return true;
+      // resolution first, where the pixels are the cost: about as much as the frame is too slow
+      if (gpuBound && this.resScale > this.opts.minRes + 1e-3) {
+        if (now - this.resUpAt < this.opts.probationMs / 3) {
+          // it was fine just below: stay there for a while
+          this.resCeil = this.resUpFrom;
+          this.resCeilUntil = now + this.opts.blockMs;
+        }
+        const target = (this.opts.slowMs + this.opts.fastMs) / 2;
+        const k = Math.min(0.95, Math.max(0.75, Math.sqrt(target / med)));
+        this.resScale = Math.max(this.opts.minRes, Math.round(this.resScale * k * 100) / 100);
+        this.pause(now);
+        return true;
+      }
+      return this.stepDown(now, med > this.opts.slowMs * 2 ? 2 : 1);
     }
-    if (median <= this.opts.fastMs && this.level > 0) {
+    if (hitches > this.opts.hitchShare) {
+      // stutter: fine on average, but the frames keep catching
+      this.fastRun = this.resFast = 0;
+      if (++this.stutterRun >= 2) {
+        this.stutterRun = 0;
+        return this.stepDown(now, 1);
+      }
+      return false;
+    }
+    this.stutterRun = 0;
+    if (med <= this.opts.fastMs) {
+      // headroom: the resolution comes back first
+      if (now >= this.resCeilUntil) this.resCeil = 1;
+      if (this.resScale < this.resCeil) {
+        if (++this.resFast >= 3) {
+          this.resFast = 0;
+          this.resUpFrom = this.resScale;
+          this.resUpAt = now;
+          this.resScale = Math.min(this.resCeil, Math.round((this.resScale + 0.1) * 100) / 100);
+          this.pause(now);
+          return true;
+        }
+        return false;
+      }
+      if (this.level === 0) return false;
       this.fastRun++;
       const next = this.level - 1;
       const presetChange = QUALITY_STEPS[next].preset !== this.step.preset;
@@ -197,8 +283,20 @@ export class FrameGovernor {
         this.move(next, now, true);
         return true;
       }
-    } else this.fastRun = 0;
+    } else this.fastRun = this.resFast = 0;
     return false;
+  }
+
+  /** This level is too slow: keep away from it for a while (for good after failing twice right after stepping up to it). */
+  private stepDown(now: number, by: number): boolean {
+    if (this.level >= this.maxLevel) return false;
+    const L = this.level;
+    const failedTry = this.enteredUp && now - this.enteredAt < this.opts.probationMs;
+    if (failedTry) this.fails[L] = (this.fails[L] ?? 0) + 1;
+    const n = this.fails[L] ?? 0;
+    this.blockedUntil[L] = n >= 2 ? Infinity : now + this.opts.blockMs * Math.pow(2, n);
+    this.move(Math.min(this.maxLevel, L + by), now, false);
+    return true;
   }
 }
 
