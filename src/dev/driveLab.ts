@@ -34,7 +34,7 @@ export async function openLab(root: HTMLElement) {
     <button id="again">התחלה מחדש · R</button><a href="./">חזרה למשחק</a></header>
     <aside><strong>טוען…</strong><output></output><div>מהלך מתלים במ״מ</div><section><span></span><span></span><span></span><span></span></section></aside>
     <footer><button data-key="KeyW">גז</button><button data-key="KeyS">בלם / אחורה</button><button data-key="KeyD">→</button><button data-key="KeyA">←</button><button data-key="Space">בלם יד</button>
-    <small>W/S גז ובלם · A/D היגוי · רווח לבלם יד · איתות בפסיק ובנקודה</small></footer></div>`;
+    <small>W/S גז ובלם · A/D היגוי · רווח לבלם יד · איתות בפסיק ובנקודה · גרירה לסיבוב בתצוגת הרכב</small></footer></div>`;
   const lab = root.querySelector('#lab')!;
   const [model, lane, assist] = Array.from(lab.querySelectorAll('select'));
   const speed = lab.querySelector('strong')!,
@@ -58,7 +58,8 @@ export async function openLab(root: HTMLElement) {
   model.selectedIndex = params.get('driveLab') === 'superb' ? 1 : 0;
   lane.selectedIndex = lanes.findIndex((l) => l.x === Number(params.get('lane')));
   if (lane.selectedIndex < 0) lane.selectedIndex = 0;
-  const r = await driveCourse(cars[model.selectedIndex]);
+  const paint = params.get('paint') ?? '';
+  const r = await driveCourse(cars[model.selectedIndex], undefined, /^[0-9a-f]{6}$/i.test(paint) ? '#' + paint : undefined);
   model.onchange = () => {
     params.set('driveLab', model.selectedIndex ? 'superb' : 'mustang');
     params.set('lane', String(lanes[lane.selectedIndex].x));
@@ -67,16 +68,32 @@ export async function openLab(root: HTMLElement) {
   const scene = r.scene;
   const view = new CockpitView();
   const rig = roadRig(r.holder)!;
-  const modes = ['chase', 'cockpit', 'front'];
+  const modes = ['chase', 'cockpit', 'front', 'side', 'rear'];
+  let azimuth = 0;
   let mode = Math.max(0, modes.indexOf(params.get('view') ?? 'chase'));
   function changeView(next: number) {
     mode = next % modes.length;
     params.set('view', modes[mode]);
-    camera.fov = mode === 1 ? 68 : 52;
+    azimuth = [0, 0, 0.372, Math.PI / 2, Math.PI - 0.516][mode];
+    camera.fov = mode === 1 ? 68 : mode >= 2 ? 22 : 52;
+    history.replaceState(null, '', '?' + params.toString());
     camera.updateProjectionMatrix();
-    lab.querySelector('aside')!.style.display = mode === 1 ? 'none' : '';
+    lab.querySelector('aside')!.style.display = mode !== 0 ? 'none' : '';
   }
   changeView(mode);
+  const canvas = renderer.domElement;
+  canvas.style.touchAction = 'none';
+  let dragX = 0;
+  canvas.onpointerdown = (e) => {
+    if (mode < 2) return;
+    canvas.setPointerCapture(e.pointerId);
+    dragX = e.clientX;
+  };
+  canvas.onpointermove = (e) => {
+    if (mode < 2 || !canvas.hasPointerCapture(e.pointerId)) return;
+    azimuth -= ((e.clientX - dragX) * Math.PI * 2) / Math.max(1, canvas.clientWidth);
+    dragX = e.clientX;
+  };
   lab.querySelector<HTMLButtonElement>('#view')!.onclick = () => changeView(mode + 1);
   lab.querySelector<HTMLButtonElement>('#door')!.onclick = () => rig.key('KeyO', Math.hypot(r.state.vx, r.state.vz));
   lab.querySelector<HTMLButtonElement>('#flash')!.onclick = () => rig.key('Slash', 0);
@@ -204,10 +221,11 @@ export async function openLab(root: HTMLElement) {
       g.style.background = w.load > 0 ? '#245967' : '#ae5036';
     });
     if (mode === 1) driverCamera(camera, r.holder, rig);
-    if (mode === 2) {
-      const scale = Math.max(1, 1.35 / camera.aspect);
+    if (mode >= 2) {
+      const span = 2.18 * Math.abs(Math.cos(azimuth)) + 4.87 * Math.abs(Math.sin(azimuth));
+      const distance = Math.max(8.1, span / (0.314 * camera.aspect) + 1.38);
       camera.position
-        .set(3.02 * scale, 1.41 * scale, 4.42 * scale)
+        .set(distance * Math.sin(azimuth), 0.7 + 0.16 * distance, distance * Math.cos(azimuth))
         .applyQuaternion(r.holder.quaternion)
         .add(point);
       camera.lookAt(point.x, point.y + 0.72, point.z);

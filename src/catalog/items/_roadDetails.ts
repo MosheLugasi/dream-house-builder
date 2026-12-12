@@ -1,16 +1,17 @@
+import { endSweep, sideWindow } from './_coachwork';
 import * as THREE from 'three';
 import { Kit, M } from '../kit';
 import type { WheelPart } from '../types';
 import type { BodyGeo } from './_vehicleBody';
 import { wingMirror } from './_vehicleCars';
-import { VM, staticPart, memo } from './_vehicleParts';
+import { VM, staticPart, memo, latheX, roadWheel, type WheelSpec } from './_vehicleParts';
 
 // The outer coating reflects the sky. Inside, a lighter tint preserves road contrast.
 export function roadGlass() {
   return memo('road:clearGlass', () => {
     const glass = VM.carGlass().clone();
     glass.side = THREE.FrontSide;
-    glass.opacity = 0.42;
+    glass.opacity = 0.67;
     return glass;
   });
 }
@@ -19,7 +20,7 @@ export function roadPaint(color: string) {
     const paint = VM.paint(color).clone();
     paint.roughness = 0.29;
     paint.clearcoatRoughness = 0.06;
-    paint.metalness = Math.min(0.68, paint.metalness * 1.32);
+    paint.metalness = Math.min(0.56, paint.metalness * 1.12);
     return paint;
   });
 }
@@ -38,22 +39,16 @@ export function driverDoor(root: THREE.Group, body: BodyGeo, id: string, gt: boo
     k.geo(skin.glass, roadGlass());
     k.geo(skin.lining, VM.liner());
     const z = gt ? -0.47 : 0.045;
-    k.rbox(0.026, 0.033, 0.155, 0.012, paint, body.sideX(z, 0.86), 0.85, z);
+    const y = body.beltAt(z) - 0.093;
+    k.rbox(0.034, 0.033, 0.16, 0.014, paint, body.sideX(z, y), y - 0.014, z);
+    sideWindow(k, body, gt, 1, gt ? -0.59 : -0.066, gt ? 0.705 : 1.03);
     const mid = (door[0] + door[1]) / 2,
       span = door[1] - door[0];
     k.rbox(0.065, 0.58, span - 0.085, 0.03, VM.cabin(), 0.812, 0.293, mid);
     k.rbox(0.032, 0.146, span - 0.16, 0.016, VM.cabin('#353943'), 0.78, 0.64, mid);
     k.rbox(0.082, 0.06, 0.53, 0.025, VM.trim(), 0.75, 0.594, mid);
     k.rbox(0.022, 0.025, 0.14, 0.009, M.chrome(), 0.757, 0.736, mid + 0.22);
-    for (let i = 0; i < 18; i++) {
-      const point = (j: number): [number, number, number] => {
-        const z = door[0] + (span * j) / 18,
-          y = body.beltAt(z) - 0.085;
-        return [body.sideX(z, y), y, z];
-      };
-      k.rod(point(i), point(i + 1), 0.006, paint, 0.006, 6);
-    }
-    wingMirror(k, 1, w / 2 - 0.067, 0.963, gt ? 0.565 : 0.884, paint, 0.95);
+    doorMirror(k, 1, w, gt, paint);
     return k.g;
   });
   leaf.position.copy(hinge.position).negate();
@@ -89,8 +84,6 @@ export function brakes(root: THREE.Group, wheels: WheelPart[], gt: boolean) {
           0.044 * Math.sin(a),
         );
       }
-      for (const x of [-0.056, -0.018, 0.018, 0.056])
-        k.geo(new THREE.TorusGeometry(radius - 0.0017, 0.003, 5, 64).rotateY(Math.PI / 2), VM.cabin('#0b0d10'), x, 0, 0);
       k.geo(
         new THREE.TorusGeometry(radius - 0.062, 0.0025, 6, 60).rotateY(Math.PI / 2),
         VM.cabin('#38393b'),
@@ -211,7 +204,15 @@ export function installCabin(root: THREE.Group, hinge: THREE.Group, gt: boolean,
   const signals = [1, -1].map((side) => {
     const k = new Kit(),
       mat = new THREE.MeshStandardMaterial({ color: 0x63350e, emissive: 0xff7300, emissiveIntensity: 0 });
-    for (const end of [-1, 1]) k.rbox(0.134, 0.018, 0.012, 0.005, mat, side * 0.646, end === 1 ? 0.584 : 0.692, end * (d / 2 - 0.006));
+    for (const end of [-1, 1]) {
+      const f = d / 2 - 0.025;
+      const at = (i: number): [number, number, number] => {
+        const x = (end === 1 ? 0.543 : 0.535) + i * 0.019,
+          y = end === 1 ? (gt ? 0.63 : 0.641) + i * 0.002 : (gt ? 0.704 : 0.788) + i * 0.002;
+        return [side * x, y, endSweep(x, y, end * f, f, gt) + end * 0.037];
+      };
+      for (let i = 0; i < 8; i++) k.rod(at(i), at(i + 1), 0.006, mat, 0.006, 6);
+    }
     root.add(k.g);
     return mat;
   });
@@ -263,4 +264,120 @@ export type RoadRig = ReturnType<typeof installCabin>;
 const rigs = new WeakMap<THREE.Object3D, RoadRig>();
 export function roadRig(holder?: THREE.Object3D) {
   return holder ? rigs.get(holder.userData.body ?? holder) : undefined;
+}
+
+// Dish and split spokes are formed in the YZ plane. Mirror the whole assembly
+// once for the passenger side so the machined faces always point outwards.
+export function forgedWheel(gt: boolean, side: 1 | -1, spec: WheelSpec) {
+  const { r: radius, w: width, rimR: rim } = spec;
+  const assembly = staticPart('road-wheel|' + gt, () => {
+    const k = new Kit(),
+      hw = width / 2;
+    const alloy = gt ? VM.wheelAlloy() : VM.alloy();
+    const graphite = memo(
+      'road:graphite' + gt,
+      () => new THREE.MeshStandardMaterial({ color: gt ? 0x303237 : 0x41454c, metalness: 0.69, roughness: 0.29 }),
+    );
+    const profile: [number, number][] = [
+      [rim, -hw * 0.8],
+      [rim + 0.016, -hw * 0.98],
+      [radius - 0.056, -hw],
+      [radius - 0.014, -hw * 0.88],
+      [radius, -hw * 0.67],
+    ];
+    for (const groove of [-0.055, -0.018, 0.018, 0.055])
+      profile.push([radius, groove - 0.004], [radius - 0.005, groove - 0.003], [radius - 0.005, groove + 0.003], [radius, groove + 0.004]);
+    profile.push(
+      [radius, hw * 0.67],
+      [radius - 0.009, hw * 0.83],
+      [radius - 0.029, hw * 0.94],
+      [radius - 0.057, hw],
+      [rim + 0.013, hw * 0.975],
+      [rim, hw * 0.859],
+    );
+    k.geo(latheX(profile, 56), VM.tire());
+    k.geo(
+      latheX(
+        [
+          [rim + 0.003, hw * 0.86],
+          [rim - 0.007, hw * 0.875],
+          [rim - 0.012, hw * 0.78],
+          [rim - 0.015, -hw * 0.72],
+        ],
+        56,
+      ),
+      alloy,
+    );
+    k.geo(new THREE.CircleGeometry(rim, 48).rotateY(Math.PI / 2), VM.trim(), 0.012, 0, 0);
+    k.geo(new THREE.CircleGeometry(rim, 48).rotateY(-Math.PI / 2), VM.trim(), -hw * 0.71, 0, 0);
+    const blade = (base: number, branch: number, highlight: boolean) => {
+      const arc = gt ? 0.168 : 0.214;
+      const pts: [number, number][] = gt
+        ? [
+            [0.047, 0.017],
+            [0.088, 0.021],
+            [0.145, 0.017],
+            [rim - 0.014, 0.022],
+          ]
+        : [
+            [0.046, 0.026],
+            [0.092, 0.024],
+            [0.17, 0.018],
+            [rim - 0.013, 0.031],
+          ];
+      const vertices: number[] = [],
+        idx: number[] = [];
+      pts.forEach(([r, b], j) => {
+        const t = j / (pts.length - 1);
+        const az = base + branch * arc * t + (gt ? 0.078 : 0) * Math.sin(t * Math.PI);
+        const x = hw * (0.72 + 0.21 * Math.sin(t * Math.PI * 0.85)) + (highlight ? 0.0015 : 0);
+        for (const [a, depth] of [
+          [-1, -0.023],
+          [-1, 0],
+          [1, 0],
+          [1, -0.023],
+        ]) {
+          const v = (highlight ? (a * 0.39 + 0.53) * branch : a) * b;
+          vertices.push(x + depth, r * Math.cos(az) - v * Math.sin(az), r * Math.sin(az) + v * Math.cos(az));
+        }
+        if (!j) return;
+        for (const u of highlight ? [1] : [0, 1, 2]) {
+          const q = j * 4 + u;
+          if (highlight && branch < 0) idx.push(q - 4, q - 3, q, q, q - 3, q + 1);
+          else idx.push(q - 4, q, q - 3, q, q + 1, q - 3);
+        }
+      });
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+      geometry.setIndex(idx);
+      geometry.computeVertexNormals();
+      k.geo(geometry, highlight ? VM.brushed() : graphite);
+    };
+    for (let i = 0; i < 5; i++) {
+      const a = (i * 2 * Math.PI) / 5;
+      for (const branch of [-1, 1]) {
+        blade(a, branch, false);
+        blade(a, branch, true);
+      }
+    }
+    k.rod([0.03, 0, 0], [hw * 0.79, 0, 0], 0.072, graphite, 0.057, 32);
+    k.rod([hw * 0.79, 0, 0], [hw * 0.85, 0, 0], 0.03, alloy, 0.03, 32);
+    k.geo(new THREE.CircleGeometry(0.024, 28).rotateY(Math.PI / 2), VM.trim(), hw * 0.86, 0, 0);
+    return k.g;
+  });
+  if (side < 0) assembly.rotation.y = Math.PI;
+  const spin = new THREE.Group();
+  spin.add(new THREE.LOD().addLevel(assembly, 0).addLevel(roadWheel(spec, side, gt ? VM.wheelAlloy() : VM.alloy()), 19, 0.1));
+  return spin;
+}
+
+export function doorMirror(k: Kit, s: number, w: number, gt: boolean, paint: THREE.Material) {
+  const z = gt ? 0.565 : 0.884,
+    x = w / 2 + 0.03375;
+  wingMirror(k, s, w / 2 - 0.067, 0.963, z, paint, 0.95);
+  k.rod([s * (x - 0.169), 0.944, z + 0.032], [s * (x - 0.019), 0.979, z], 0.026, VM.trim(), 0.021, 12);
+  k.rbox(0.16, 0.032, 0.071, 0.015, VM.trim(), s * x, 0.958, z);
+  const cap = new THREE.SphereGeometry(1, 20, 12).scale(0.079, 0.046, 0.071);
+  k.geo(cap, paint, s * x, 1.015, z + 0.038);
+  k.rbox(0.119, 0.009, 0.017, 0.004, VM.brushed(), s * x, 0.99, z + 0.089).rotation.y = s * 0.24;
 }

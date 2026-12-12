@@ -48,12 +48,12 @@ export function courseWorld() {
 }
 
 /** Both the interactive course and the regression suite use the production driver and solver. */
-export async function driveCourse(id: string, road = courseWorld()) {
+export async function driveCourse(id: string, road = courseWorld(), paint?: string) {
   const physics = await loadPhysics();
   const def = getFurniture(id)!;
   const driver = MotorDriver.for(def)!;
   const scene = new THREE.Scene();
-  const holder = def.build({ colors: resolveColors(def) });
+  const holder = def.build({ colors: resolveColors(def, paint ? { body: paint } : undefined) });
   holder.rotation.order = 'YXZ';
   scene.add(holder);
   physics.setWorld(road);

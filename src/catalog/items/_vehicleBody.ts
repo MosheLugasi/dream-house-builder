@@ -54,6 +54,10 @@ export interface BodySpec {
   liner: [number, number];
   /** Optional movable driver side panel, rear and front stations (local +X). */
   door?: [number, number];
+  /** Project end sections onto a curved bumper and deck. */
+  sweep?: (x: number, y: number, z: number) => number;
+  quarter?: (z: number) => number;
+  bonnet?: (x: number, z: number) => number;
   extraStations?: number[];
 }
 
@@ -160,7 +164,8 @@ export function loftBody(spec: BodySpec): BodyGeo {
   };
   const sideProfile = (W: number, yu: number, yb: number, y: number): number => {
     const u = Math.min(1, Math.max(0, (y - yu) / Math.max(0.05, yb - yu)));
-    return W - tuck * (1 - u) ** 3 - shoulder * u ** 7;
+    const crease = spec.sweep ? 0.013 * Math.exp(-(((u - 0.81) / 0.045) ** 2)) - 0.014 * Math.exp(-(((u - 0.31) / 0.11) ** 2)) : 0;
+    return W - tuck * (1 - u) ** 3 - shoulder * u ** 7 + crease;
   };
 
   const ring = (z: number): Pt[][] => {
@@ -173,13 +178,14 @@ export function loftBody(spec: BodySpec): BodyGeo {
     // rows sit at fixed heights (so stripes and lamps stay level); over a wheel arch the lower
     // rows are pushed up and row 0 becomes a narrow lip that follows the arch
     const side: Pt[] = [];
+    const rows = spec.sweep ? [0, 0.07, 0.14, 0.21, 0.245, 0.31, 0.4, 0.55, 0.64, 0.71, 0.755, 0.79, 0.813, 0.88, 0.965, 1] : SIDE_T;
     let yPrev = ysb;
-    SIDE_T.forEach((t, j) => {
+    rows.forEach((t, j) => {
       let y = yu + (yb - yu) * t;
       if (j === 0) y = ysb;
       else if (j === 1) y = Math.max(y, ysb + 0.05);
       else y = Math.max(y, yPrev + 0.004);
-      y = Math.min(y, yb - (SIDE_T.length - 1 - j) * 0.002);
+      y = Math.min(y, yb - (rows.length - 1 - j) * 0.002);
       yPrev = y;
       side.push({ x: sideProfile(W, yu, yb, y), y });
     });
@@ -191,14 +197,19 @@ export function loftBody(spec: BodySpec): BodyGeo {
     const xg = xb - spec.tumble * hs;
     const xr = Math.max(0.01, xg - rr);
     const ye = yt - c;
+    const split = Math.min(0.999, spec.quarter?.(z) ?? gSplit);
     const upper: Pt[] = [
       { x: xb, y: yb },
-      { x: xb - spec.tumble * hs * gSplit, y: yb + hs * gSplit },
+      { x: xb - spec.tumble * hs * split, y: yb + hs * split },
       { x: xg, y: yb + hs },
       { x: xg - rr * 0.293, y: yb + hs + rr * 0.707 },
       { x: xr, y: ye },
     ];
-    for (const s of [0.5, 1]) upper.push({ x: xr * (1 - s), y: yt - c * (1 - s) ** 2 });
+    const divisions = spec.sweep ? 16 : 2;
+    for (let n = 1; n <= divisions; n++) {
+      const t = 1 - n / divisions;
+      upper.push({ x: xr * t, y: yt - c * t * t + (spec.bonnet?.(xr * t, z) ?? 0) * (1 - t ** 8) });
+    }
     return [
       [
         { x: 0, y: yu },
@@ -241,7 +252,7 @@ export function loftBody(spec: BodySpec): BodyGeo {
   for (let i = 0; i < st.length; i++) {
     const prev = thinned[thinned.length - 1];
     const isArch = archZ.includes(st[i]);
-    if (i === 0 || isArch || st[i] - prev > 0.035) thinned.push(st[i]);
+    if (i === 0 || isArch || st[i] - prev > (spec.sweep ? 0.002 : 0.035)) thinned.push(st[i]);
   }
   if (thinned[thinned.length - 1] !== spec.zFront) {
     if (spec.zFront - thinned[thinned.length - 1] < 0.035 && !archZ.includes(thinned[thinned.length - 1])) thinned.pop();
@@ -253,7 +264,7 @@ export function loftBody(spec: BodySpec): BodyGeo {
   for (let i = 0; i < st.length; i++) {
     if (i > 0) {
       const gap = st[i] - st[i - 1];
-      const n = Math.ceil(gap / 0.3);
+      const n = Math.ceil(gap / (spec.sweep ? 0.089 : 0.3));
       for (let k = 1; k < n; k++) filled.push(st[i - 1] + (gap * k) / n);
     }
     filled.push(st[i]);
@@ -291,11 +302,12 @@ export function loftBody(spec: BodySpec): BodyGeo {
           if (j >= l.rows[0] && j <= l.rows[1] && z > Math.min(l.z[0], l.z[1]) && z < Math.max(l.z[0], l.z[1])) return l.mat;
         }
       }
-      if (j < (spec.cladding ?? 0)) return 'dark';
+      if (j < (spec.cladding ?? 0) && (!spec.sweep || !inArch(z))) return 'dark';
       if (spec.stripeRow !== undefined && j === spec.stripeRow) return 'stripe';
       return 'paint';
     }
     if (cap) return 'paint';
+    if (j === 1 && spec.quarter && spec.quarter(z) < 0.999) return 'paint';
     if (j < 2) return j < glassRows && inRange(spec.glassSide, z) ? 'glass' : 'paint';
     if (j < 4) return 'paint';
     return inRange(spec.glassTop, z) ? 'glass' : 'paint';
@@ -303,7 +315,8 @@ export function loftBody(spec: BodySpec): BodyGeo {
 
   const idx: Record<Mat, number[]> = { paint: [], glass: [], dark: [], stripe: [], lampF: [], lampR: [], amber: [] };
   const linerTris: number[] = [];
-  const doorPaint: number[] = [], doorGlass: number[] = [];
+  const doorPaint: number[] = [],
+    doorGlass: number[] = [];
   for (let i = 0; i < nS - 1; i++) {
     const zm = (st[i] + st[i + 1]) / 2;
     const lined = zm > spec.liner[0] && zm < spec.liner[1];
@@ -314,7 +327,10 @@ export function loftBody(spec: BodySpec): BodyGeo {
         const B = vid[i + 1][g][j];
         const C = vid[i + 1][g][j + 1];
         const Dv = vid[i][g][j + 1];
-        const moving = spec.door && zm >= spec.door[0] && zm <= spec.door[1] &&
+        const moving =
+          spec.door &&
+          zm >= spec.door[0] &&
+          zm <= spec.door[1] &&
           ((g === G_SIDE && m === 'paint') || (g === G_UPPER && j < 2 && m === 'glass'));
         const bucket = moving ? (m === 'paint' ? doorPaint : doorGlass) : idx[m];
         bucket.push(A, Dv, C, A, C, B);
@@ -330,6 +346,37 @@ export function loftBody(spec: BodySpec): BodyGeo {
     [0, false],
     [nS - 1, true],
   ] as Array<[number, boolean]>) {
+    if (spec.sweep) {
+      // Share the edge vertices with the side and bonnet. Separate columns across the
+      // width preserve the curvature of the panels between the two wheel arches.
+      const upper = vid[i][G_UPPER];
+      const contour = [...vid[i][G_SIDE], ...upper.slice(1, 4)];
+      const last = upper.slice(4);
+      const cols = 2 * (last.length - 1);
+      let previous: number[] = [];
+      for (const edge of [...contour, -1]) {
+        const row: number[] = [];
+        for (let j = 0; j <= cols; j++) {
+          if (edge === -1) row.push(last[Math.min(j, cols - j)] + (j > cols / 2 ? 1 : 0));
+          else if (j === 0 || j === cols) row.push(edge + (j === 0 ? 0 : 1));
+          else {
+            row.push(pos.length / 3);
+            pos.push(pos[edge * 3] * (1 - (2 * j) / cols), pos[edge * 3 + 1], st[i]);
+          }
+        }
+        if (previous.length)
+          for (let j = 0; j < cols; j++) {
+            const a = previous[j],
+              b = row[j],
+              c = row[j + 1],
+              d = previous[j + 1];
+            if (front) idx.paint.push(a, b, c, a, c, d);
+            else idx.paint.push(a, c, b, a, d, c);
+          }
+        previous = row;
+      }
+      continue;
+    }
     for (let g = 0; g < vid[i].length; g++) {
       for (let j = 0; j < vid[i][g].length - 1; j++) {
         const m = classify(g, j, st[i], true);
@@ -344,6 +391,7 @@ export function loftBody(spec: BodySpec): BodyGeo {
   }
 
   /* ---- smooth normals over the whole skin ---- */
+  if (spec.sweep) for (let i = 0; i < pos.length; i += 3) pos[i + 2] = spec.sweep(pos[i], pos[i + 1], pos[i + 2]);
   const position = new THREE.Float32BufferAttribute(pos, 3);
   const all = new THREE.BufferGeometry();
   all.setAttribute('position', position);
@@ -407,11 +455,12 @@ export function loftBody(spec: BodySpec): BodyGeo {
     const p: number[] = [];
     const n: number[] = [];
     const out: number[] = [];
-    const hw = 0.0045;
+    const hw = spec.sweep ? 0.0027 : 0.0045;
     for (const s of sides) {
       const base = p.length / 3;
       for (const pt of pts) {
-        p.push(s * (pt.x + 0.0025), pt.y, z - hw, s * (pt.x + 0.0025), pt.y, z + hw);
+        const dz = spec.sweep ? spec.sweep(pt.x, pt.y, z) : z;
+        p.push(s * (pt.x + 0.0025), pt.y, dz - hw, s * (pt.x + 0.0025), pt.y, dz + hw);
         n.push(s, 0, 0, s, 0, 0);
       }
       for (let j = 0; j < pts.length - 1; j++) {
