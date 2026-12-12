@@ -248,24 +248,26 @@ const FWD = new THREE.Vector3(0, 0, 1),
 
 /** half outline of the grille mouth (x ≥ 0), front view */
 export const MOUTH: XY[] = [
-  [0, 0.472],
-  [0.18, 0.474],
-  [0.36, 0.479],
-  [0.5, 0.486],
-  [0.574, 0.482],
-  [0.604, 0.462],
-  [0.598, 0.42],
-  [0.57, 0.345],
-  [0.537, 0.29],
-  [0.497, 0.262],
-  [0.42, 0.25],
+  [0, 0.47],
+  [0.18, 0.472],
+  [0.34, 0.479],
+  [0.45, 0.492],
+  [0.52, 0.51],
+  [0.565, 0.531],
+  [0.588, 0.534],
+  [0.6, 0.515],
+  [0.604, 0.46],
+  [0.59, 0.38],
+  [0.56, 0.31],
+  [0.515, 0.272],
+  [0.43, 0.252],
   [0.25, 0.245],
   [0, 0.243],
 ];
 /** headlamp outline in the oblique view from ahead and above (ray `HEAD_RAY` from the plane z = ZF + 0.05) */
 export const HEAD_RAY = new THREE.Vector3(0, -0.48, -0.877).normalize();
 export const HEADLAMP: XY[] = [
-  [0.45, 0.69],
+  [0.43, 0.668],
   [0.55, 0.697],
   [0.65, 0.718],
   [0.74, 0.75],
@@ -275,8 +277,8 @@ export const HEADLAMP: XY[] = [
   [0.775, 0.878],
   [0.7, 0.85],
   [0.6, 0.79],
-  [0.52, 0.744],
-  [0.46, 0.705],
+  [0.52, 0.742],
+  [0.445, 0.688],
 ];
 
 export function nose(k: Kit, paint: Mat, signal: (s: number) => Mat) {
@@ -310,20 +312,20 @@ export function nose(k: Kit, paint: Mat, signal: (s: number) => Mat) {
       f.satin,
     );
     const pocket: XY[] = [
-      [0.622, 0.43],
-      [0.672, 0.445],
-      [0.722, 0.428],
-      [0.742, 0.37],
-      [0.728, 0.305],
-      [0.695, 0.285],
-      [0.64, 0.29],
-      [0.615, 0.335],
+      [0.645, 0.405],
+      [0.69, 0.418],
+      [0.73, 0.405],
+      [0.748, 0.36],
+      [0.735, 0.305],
+      [0.705, 0.286],
+      [0.66, 0.292],
+      [0.638, 0.34],
     ];
     patch(k, pocket, onFront(s, 0.003), FWD, f.gloss);
     trace(k, pocket, onFront(s, 0.005), 0.005, f.satin, true);
-    for (const y of [0.33, 0.39]) trace(k, [[0.632, y], [0.728, y + 0.004]], onFront(s, 0.008), 0.004, f.satin);
+    for (const y of [0.325, 0.365]) trace(k, [[0.65, y], [0.735, y + 0.004]], onFront(s, 0.008), 0.004, f.satin);
     // the front indicator: a slim amber strip at the top of the pocket
-    trace(k, [[0.642, 0.425], [0.685, 0.436], [0.72, 0.424]], onFront(s, 0.009), 0.0055, signal(s));
+    trace(k, [[0.66, 0.398], [0.7, 0.408], [0.728, 0.398]], onFront(s, 0.009), 0.0055, signal(s));
     // headlamp: black housing, chrome-lined bowls, the LED projector, the light guide and a clear cover
     const head = onRay(s, ZF + 0.05, HEAD_RAY, 0.002);
     patch(k, HEADLAMP, head, FWD, f.housing, 0.014);
@@ -341,8 +343,8 @@ export function nose(k: Kit, paint: Mat, signal: (s: number) => Mat) {
     trace(
       k,
       [
-        [0.47, 0.698],
-        [0.55, 0.704],
+        [0.45, 0.68],
+        [0.55, 0.703],
         [0.65, 0.725],
         [0.74, 0.758],
         [0.8, 0.798],
@@ -365,18 +367,18 @@ export function nose(k: Kit, paint: Mat, signal: (s: number) => Mat) {
 
 /** half outline of a tail lamp (x ≥ 0), rear view: a slim capsule that wraps round the corner */
 export const TAIL: XY[] = [
-  [0.43, 0.772],
-  [0.45, 0.796],
-  [0.52, 0.808],
-  [0.65, 0.813],
-  [0.75, 0.806],
-  [0.8, 0.79],
-  [0.815, 0.765],
-  [0.803, 0.739],
-  [0.76, 0.727],
-  [0.65, 0.726],
-  [0.52, 0.735],
-  [0.455, 0.748],
+  [0.425, 0.772],
+  [0.445, 0.802],
+  [0.52, 0.818],
+  [0.65, 0.824],
+  [0.75, 0.817],
+  [0.802, 0.798],
+  [0.818, 0.766],
+  [0.805, 0.733],
+  [0.76, 0.716],
+  [0.65, 0.714],
+  [0.52, 0.726],
+  [0.45, 0.745],
 ];
 
 export function tail(k: Kit, paint: Mat, signal: (s: number) => Mat) {
@@ -386,8 +388,8 @@ export function tail(k: Kit, paint: Mat, signal: (s: number) => Mat) {
     trace(k, TAIL, onRear(s, 0.005), 0.004, f.gloss, true);
     // two round light rings (tail / brake), an amber indicator segment and the clear reversing segment
     for (const [x, y, r] of [
-      [0.705, 0.768, 0.034],
-      [0.575, 0.769, 0.03],
+      [0.705, 0.768, 0.04],
+      [0.578, 0.77, 0.035],
     ] as const) {
       trace(k, ellipse(x, y, r, r * 0.95, 28), onRear(s, 0.008), 0.0065, VM.tail(), true);
       patch(k, ellipse(x, y, r * 0.55, r * 0.5), onRear(s, 0.006), BACK, f.housing, 0.01);

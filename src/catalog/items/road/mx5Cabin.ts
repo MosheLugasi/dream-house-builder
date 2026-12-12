@@ -440,6 +440,42 @@ export function cabin(k: Kit, seats: string, paint: Mat, studio = false) {
 /* ------------------------------------------------------------------ steering wheel */
 
 /** the small three-spoke wheel, authored in its own frame (rim in the xy plane, the driver towards −z) */
+/** the airbag cover: a soft rounded trapezoid, wider at the top, its face towards the driver (−z) */
+function hubCover(studio: boolean): THREE.BufferGeometry {
+  const corners: XY[] = [
+    [-0.077, 0.036],
+    [0.077, 0.036],
+    [0.059, -0.072],
+    [-0.059, -0.072],
+  ];
+  const r = 0.03;
+  const shape = new THREE.Shape();
+  corners.forEach((c, i) => {
+    const a = corners[(i + 3) % 4],
+      b = corners[(i + 1) % 4];
+    const towards = (p: XY, t: number): XY => {
+      const d = Math.hypot(p[0] - c[0], p[1] - c[1]);
+      return [c[0] + ((p[0] - c[0]) * t) / d, c[1] + ((p[1] - c[1]) * t) / d];
+    };
+    const p0 = towards(a, r),
+      p1 = towards(b, r);
+    if (!i) shape.moveTo(...p0);
+    else shape.lineTo(...p0);
+    shape.quadraticCurveTo(c[0], c[1], ...p1);
+  });
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.026,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.009,
+    bevelSegments: studio ? 5 : 2,
+    curveSegments: studio ? 8 : 3,
+  });
+  g.translate(0, 0, -0.068 + 0.014);
+  return g;
+}
+
 export function steeringWheel(k: Kit, studio = false) {
   const f = cabinFinish('#1d1d1f');
   const r = CAB.wheelR;
@@ -452,8 +488,7 @@ export function steeringWheel(k: Kit, studio = false) {
   // airbag hub (a plain blank oval badge), two side spokes drooping slightly with flush switch panels, a bright
   // lower spoke; the spokes are flat and wide like the ND's
   const seg = studio ? 4 : 2;
-  k.rbox(0.15, 0.108, 0.05, 0.035, f.soft, 0, -0.072, -0.04, seg);
-  k.rbox(0.14, 0.098, 0.006, 0.03, f.grain, 0, -0.067, -0.066, seg);
+  k.geo(hubCover(studio), f.soft);
   k.geo(new THREE.CircleGeometry(1, 28).scale(0.022, 0.012, 1).rotateY(Math.PI), f.deco, 0, -0.012, -0.07);
   for (const s of [-1, 1]) {
     const sp = new Kit();

@@ -90,8 +90,8 @@ const K: Record<string, Key[]> = {
   ],
   /** ridge: wing top, door top, rear haunch */
   yr: [
-    [ZR, 0.8],
-    [-1.85, 0.866],
+    [ZR, 0.828],
+    [-1.85, 0.878],
     [-1.55, 0.893],
     [ZA_R, 0.897],
     [-0.85, 0.874],
@@ -119,8 +119,8 @@ const K: Record<string, Key[]> = {
   ],
   /** centre line: bonnet (low between the wing tops, a beak at the nose), rear deck */
   yc: [
-    [ZR, 0.8],
-    [-1.85, 0.858],
+    [ZR, 0.83],
+    [-1.85, 0.862],
     [-1.5, 0.866],
     [-1.1, 0.868],
     [-0.7, 0.86],
@@ -248,9 +248,9 @@ export function sculpt(z: number, y: number): number {
   const mid = smooth(z, -1.75, -1.35) * (1 - smooth(z, 1.45, 1.8));
   // the front wing's volume runs back and down through the door as a soft feature line
   const lineY = THREE.MathUtils.lerp(0.6, 0.42, smooth(z, -0.55, 1.15));
-  const feature = 0.006 * Math.exp(-(((y - lineY) / 0.035) ** 2)) * smooth(z, -0.7, 0.2) * (1 - smooth(z, 0.9, 1.35));
+  const feature = 0.009 * Math.exp(-(((y - lineY) / 0.035) ** 2)) * smooth(z, -0.7, 0.2) * (1 - smooth(z, 0.9, 1.35));
   // below it the door is hollowed (a scoop that catches the light), filled again by the rear haunch
-  const scoop = -0.011 * Math.exp(-(((y - lineY + 0.1) / 0.075) ** 2)) * smooth(z, -0.85, -0.35) * (1 - smooth(z, 0.35, 0.85));
+  const scoop = -0.016 * Math.exp(-(((y - lineY + 0.1) / 0.075) ** 2)) * smooth(z, -0.85, -0.35) * (1 - smooth(z, 0.35, 0.85));
   return mid * (feature + scoop);
 }
 
@@ -323,7 +323,7 @@ export function sweep(x: number, y: number, z: number): number {
   const corner = front ? 0.11 * u * u : 0.07 * u * u;
   const depth = front
     ? 0.13 * smooth(y, 0.5, 0.68) + 0.06 * (1 - smooth(y, 0.2, 0.4))
-    : 0.075 * smooth(y, 0.6, 0.87) + 0.06 * (1 - smooth(y, 0.26, 0.44));
+    : 0.05 * smooth(y, 0.7, 0.88) + 0.06 * (1 - smooth(y, 0.26, 0.44));
   return z - Math.sign(z) * (corner + depth) * t ** 1.35;
 }
 
