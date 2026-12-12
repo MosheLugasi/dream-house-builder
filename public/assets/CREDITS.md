@@ -1,6 +1,7 @@
 # Asset credits and licences
 
 The two road cars in `vehicles/road/` are original approximations generated locally by `npm run cars` from the project geometry. They contain no third-party car meshes and are not manufacturer scans.
+`vehicles/road/car-fiat500-2016.glb` (פיאט 500) is likewise original geometry built by `npm run cars` (recipe `tools/assets/road/fiat500.mjs`): no third-party meshes, logos or wordmarks.
 
 Every other file under `public/assets/` was downloaded once, converted for the web and committed; nothing is fetched
 from the network at runtime. All files are **CC0 1.0** (public domain dedication) except the oak and bush

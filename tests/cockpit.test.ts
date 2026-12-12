@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Group, PerspectiveCamera, Vector3 } from 'three';
-import { voiceOf } from '../src/audio/vehicle';
+import { MODEL_VOICE, voiceOf } from '../src/audio/vehicle';
 import { getFurniture, resolveColors } from '../src/catalog';
 import { roadRig } from '../src/catalog/items/_roadDetails';
 import { cars, driveCourse } from '../src/dev/driveCourse';
@@ -30,7 +30,8 @@ describe.each(cars)('%s • cockpit', (id) => {
     a.update(1, 4, 0);
     expect(a.hinge.rotation.y).toBe(0);
     expect(a.signals.map((m) => m.emissiveIntensity)).toEqual([5, 5]);
-    expect(voiceOf({ kind: 'car', model: id })).toBe(id === cars[0] ? 'v8' : 'tsi');
+    expect(voiceOf({ kind: 'car', model: id })).toBe(MODEL_VOICE[id]);
+    expect(MODEL_VOICE[cars[0]]).toBe('v8');
   });
   it('tracks suspension without spinning the caliper and looks forward on banked roads', () => {
     const root = build(),

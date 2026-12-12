@@ -31,7 +31,7 @@ function wobble(p: Patch, target: GainNode, cutoff: number, depth: number): void
 }
 
 /** Combustion engine voices (`VehicleSound.engine`, or the default of a kind). */
-type Voice = 'v8' | 'tsi' | 'car' | 'bus' | 'truck' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad';
+type Voice = 'v8' | 'tsi' | 'car' | 'bus' | 'truck' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad' | 'fire';
 
 interface EngineCfg {
   /** firing frequency at idle / at the redline, Hz */
@@ -64,7 +64,15 @@ interface EngineCfg {
   vmax?: number;
 }
 
+// ---- Fiat 500 1.2 8V (FIRE 1242 cc, two valves per cylinder): a small, buzzy, slightly raspy four with little bass.
+// Combustion frequency 4 × rpm / 120: ~26 Hz at its 780 rpm idle, 208 Hz at the 6250 rpm cut.
+const FIRE: EngineCfg = {
+  idle: 26, top: 208, lp0: 470, lpT: 860, lpR: 640, sub: 0.09, hp: 96, gears: [8, 15, 23, 32, 42], tyre: 600, body: 610, level: 0.16, clatter: 0.17, detune: 7, tame: 2700, clatterF: 2050,
+  pulse: { gain: 0.3, hp: 170, res: [[360, 3, 0.5], [880, 3, 0.42], [1700, 3, 0.18]] },
+};
+
 const ENGINES: Record<Voice, EngineCfg> = {
+  fire: FIRE,
   // Four-stroke combustion frequency = rpm × cylinders / 120.
   v8: { idle: 63, top: 500, lp0: 380, lpT: 1350, lpR: 880, sub: 0.63, hp: 38, gears: [8, 16, 25, 37, 49], tyre: 680, body: 320, level: 0.21, clatter: 0.14, detune: 11, tame: 3450, clatterF: 1330, saw: 0.72,
     pulse: { gain: 0.42, hp: 90, res: [[135, 3, 0.68], [350, 4, 0.44], [870, 3, 0.24]] } },
@@ -204,7 +212,7 @@ function engine(g: Graph, voice: Voice, out: AudioNode): Model {
         rpm = Math.max(rpm, throttle * 0.38) + throttle * 0.06;
         rpm = clamp(rpm, 0, 1.1);
       }
-      const f = simRpm !== undefined && (voice === 'v8' || voice === 'tsi') ? Math.max(16, C.top * simRpm) : C.idle + (C.top - C.idle) * rpm;
+      const f = simRpm !== undefined && (voice === 'v8' || voice === 'tsi' || voice === 'fire') ? Math.max(16, C.top * simRpm) : C.idle + (C.top - C.idle) * rpm;
       sF[0].set(f, now);
       sF[1].set(f, now);
       sF[2].set(f / 2, now);
@@ -402,6 +410,7 @@ function scooter(g: Graph, out: AudioNode): Model {
 export const MODEL_VOICE: Readonly<Record<string, string>> = {
   'car-mustang-gt-2022': 'v8',
   'car-superb-2021': 'tsi',
+  'car-fiat500-2016': 'fire',
 };
 
 /** Which synthesized voice plays a vehicle sound. */
