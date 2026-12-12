@@ -337,6 +337,7 @@ export const CATALOG: FinishSpec[] = [
   },
   {
     id: 'brick-white',
+    macro: { strength: 0.072, tint: '#bfae93', tintAmount: 0.14 },
     name: 'לבנים צבועות לבן',
     kinds: ['wall', 'exterior'],
     color2d: '#e9e6df',
@@ -366,6 +367,7 @@ export const CATALOG: FinishSpec[] = [
   // --------------------------------------------------------------------------------- exterior
   {
     id: 'stucco-white',
+    macro: { strength: 0.072, tint: '#bfae93', tintAmount: 0.14 },
     name: 'טיח חוץ (שליכט) לבן',
     kinds: ['exterior', 'wall'],
     color2d: '#f1efe9',
@@ -376,6 +378,7 @@ export const CATALOG: FinishSpec[] = [
   },
   {
     id: 'stucco-sand',
+    macro: { strength: 0.072, tint: '#bfae93', tintAmount: 0.14 },
     name: 'טיח חוץ (שליכט) בגוון חול',
     kinds: ['exterior', 'wall'],
     color2d: '#d8c6a6',
@@ -386,6 +389,7 @@ export const CATALOG: FinishSpec[] = [
   },
   {
     id: 'brick-red',
+    macro: { strength: 0.072, tint: '#bfae93', tintAmount: 0.14 },
     name: 'לבנים אדומות',
     kinds: ['exterior', 'wall'],
     color2d: '#9d4f3a',
@@ -404,6 +408,7 @@ export const CATALOG: FinishSpec[] = [
   },
   {
     id: 'jerusalem-stone',
+    macro: { strength: 0.072, tint: '#bfae93', tintAmount: 0.14 },
     name: 'אבן ירושלמית (טלטיש)',
     kinds: ['exterior', 'wall'],
     color2d: '#dccba6',
@@ -413,6 +418,7 @@ export const CATALOG: FinishSpec[] = [
   },
   {
     id: 'jerusalem-stone-rough',
+    macro: { strength: 0.072, tint: '#bfae93', tintAmount: 0.14 },
     name: 'אבן ירושלמית מבוקעת (טובזה)',
     kinds: ['exterior', 'wall'],
     color2d: '#d6c39c',

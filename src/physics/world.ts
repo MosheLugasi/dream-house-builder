@@ -1,3 +1,4 @@
+import { brushScale } from './foliage';
 import { Chassis, rampCells } from './chassis';
 import { VehicleSim } from './vehicleSim';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -955,6 +956,22 @@ export class PhysicsWorld implements WalkPhysics {
       v.w = av.y;
       const q = b.rotation(this.sq);
       const yaw = yawOfQuat(q.x, q.y, q.z, q.w);
+      if (this.walkWorld?.foliage && !r.air && (r.intent || r.sim)) {
+        const pos = b.translation(this.sp);
+        const p = r.profile;
+        const density = this.walkWorld.foliage.sample(pos.x, pos.y, pos.z, yaw, p.hx, p.hz, p.hy + p.cy);
+        if (density > 0) {
+          const factor = brushScale(density, Math.hypot(v.vx, v.vz), p.mass, h);
+          v.vx *= factor;
+          v.vz *= factor;
+          if (r.chassis) {
+            this.tv.x = v.vx;
+            this.tv.y = lv.y;
+            this.tv.z = v.vz;
+            b.setLinvel(this.tv, false);
+          }
+        }
+      }
       if (r.chassis && r.sim instanceof VehicleSim && this.walkWorld) {
         r.chassis.step(this.world, this.walkWorld, r.sim, h, yaw);
         const after = b.linvel(this.sv);

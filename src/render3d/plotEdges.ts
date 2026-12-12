@@ -246,7 +246,7 @@ export class PlotEdges {
     const mb = new MeshBuilder();
     for (const item of plotEdgeItems(site, buildings)) {
       const s = item.size!;
-      this.boxes.push({ x: item.x, y: item.y, hw: s.w / 2, hd: s.d / 2, rotation: item.rotation, y0: 0, y1: s.h });
+      this.boxes.push({ foliage: item.catalogId === 'hedge' ? 1 : undefined, x: item.x, y: item.y, hw: s.w / 2, hd: s.d / 2, rotation: item.rotation, y0: 0, y1: s.h });
       if (item.catalogId === 'stone-wall') {
         // u runs along the whole line, so the stone courses carry on from piece to piece
         const d = { x: Math.cos(item.rotation), y: Math.sin(item.rotation) };

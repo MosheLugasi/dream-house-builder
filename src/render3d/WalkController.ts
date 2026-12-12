@@ -36,6 +36,8 @@ export interface WalkWall {
 
 /** Oriented box obstacle (furniture, props, parked vehicles). */
 export interface WalkBox {
+  foliage?: number;
+  border?: number;
   id?: string;
   x: number;
   y: number;
@@ -103,6 +105,7 @@ export interface WalkVehicle {
 }
 
 export interface WalkWorld {
+  foliage?: import('../physics/foliage').Foliage;
   walls: WalkWall[];
   boxes: WalkBox[];
   seats: SeatInstance[];
@@ -468,6 +471,7 @@ export class WalkController {
   /** the motor vehicle's driving simulation (null: bicycles, scooters, boards keep the simple model) */
   private motor: MotorDriver | null = null;
   /** driving assist from the player's settings ('easy': more grip, traction and stability control) */
+  wetness = 0;
   driveAssist: DriveAssist = 'realistic';
   /** what the ground is under a point (tyre grip); set by the engine */
   groundKind: ((x: number, z: number) => GroundKind) | null = null;
@@ -1134,7 +1138,7 @@ export class WalkController {
       if (motor) {
         // engine, gearbox, brakes, handbrake and tyres (physics/vehicleSim.ts); the solver handles the crashes
         const cond = this.vehicleCondition?.(v.id);
-        motor.input({ gas, turn, hand: k.has('Space') }, { assist: this.driveAssist, slope: theta, power: cond?.power ?? 1, pull: cond?.pull ?? 0, ground: this.groundKind, fence: this.fence(holder.position.x, holder.position.z, phi) }, holder, dt);
+        motor.input({ gas, turn, hand: k.has('Space') }, { assist: this.driveAssist, slope: theta, power: cond?.power ?? 1, pull: cond?.pull ?? 0, ground: this.groundKind, wetness: this.wetness, fence: this.fence(holder.position.x, holder.position.z, phi) }, holder, dt);
         this.steer = motor.steer;
         if (phys) {
           phys.simulate(v.id, motor.sim, y0);
@@ -1719,7 +1723,8 @@ export class WalkController {
         mx /= l;
         my /= l;
         const target = k.has('ShiftLeft') || k.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
-        this.speed += (target - this.speed) * Math.min(1, dt * 8);
+        const brush = this.world.foliage?.sample(this.pos.x, this.y + this.jumpLift, this.pos.y, 0, RADIUS, RADIUS, 1.7) ?? 0;
+        this.speed += (target * (1 - 0.56 * brush) - this.speed) * Math.min(1, dt * 8);
         const prev = { ...this.pos };
         const upstairs = this.floorCtx;
         this.pos.x += mx * this.speed * dt;

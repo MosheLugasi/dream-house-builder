@@ -3,7 +3,12 @@ import { roadRig } from '../catalog/items/_roadDetails';
 import { driverCamera, CockpitView } from '../render3d/drive/CockpitView';
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { assetUrl, loadTexture } from '../assets/loader';
+import { Weather, type WeatherMode } from '../render3d/render/Weather';
+import { brushAt, updateEffects } from '../render3d/effects';
+import { getFurniture, resolveColors } from '../catalog';
+import { finishes, roadWetness } from '../materials/finishes';
+import { brushLane } from './driveCourse';
+import { assetUrl } from '../assets/loader';
 import { cars, driveCourse, lanes } from './driveCourse';
 import { localTop } from '../render3d/walkSurfaces';
 
@@ -31,13 +36,14 @@ export async function openLab(root: HTMLElement) {
     <select aria-label="רכב"><option>Ford Mustang GT</option><option>Škoda Superb</option></select>
     <select aria-label="מסלול">${lanes.map((l) => '<option>' + l.label + '</option>').join('')}</select>
     <select aria-label="נהיגה"><option>מציאותית</option><option>קלה</option></select>
+    <select aria-label="מזג אוויר"><option value="clear">בהיר</option><option value="overcast">מעונן</option><option value="rain">גשם</option></select>
     <button id="view">מצלמה · V</button><button id="door">דלת · O</button><button id="flash">אזהרה</button>
     <button id="again">התחלה מחדש · R</button><a href="./">חזרה למשחק</a></header>
     <aside><strong>טוען…</strong><output></output><div>מהלך מתלים במ״מ</div><section><span></span><span></span><span></span><span></span></section></aside>
     <footer><button data-key="KeyW">גז</button><button data-key="KeyS">בלם / אחורה</button><button data-key="KeyD">→</button><button data-key="KeyA">←</button><button data-key="Space">בלם יד</button>
     <small>W/S גז ובלם · A/D היגוי · רווח לבלם יד · איתות בפסיק ובנקודה · גרירה לסיבוב בתצוגת הרכב</small></footer></div>`;
   const lab = root.querySelector<HTMLElement>('#lab')!;
-  const [model, lane, assist] = Array.from(lab.querySelectorAll('select'));
+  const [model, lane, assist, sky] = Array.from(lab.querySelectorAll('select'));
   const speed = lab.querySelector('strong')!,
     out = lab.querySelector('output')!;
   const gauges = Array.from(lab.querySelectorAll<HTMLSpanElement>('section span'));
@@ -67,6 +73,19 @@ export async function openLab(root: HTMLElement) {
     location.search = params.toString();
   };
   const scene = r.scene;
+  const weather = new Weather();
+  sky.value = ['rain', 'overcast'].includes(params.get('weather') ?? '') ? params.get('weather')! : 'clear';
+  if (sky.value === 'rain') roadWetness.value = 1;
+  sky.onchange = () => {
+    params.set('weather', sky.value);
+    history.replaceState(null, '', '?' + params);
+  };
+  for (const { id, x, z } of brushLane) {
+    const def = getFurniture(id)!;
+    const plant = def.build({ colors: resolveColors(def) });
+    plant.position.set(x, 0, z);
+    scene.add(plant);
+  }
   const view = new CockpitView();
   const rig = roadRig(r.holder)!;
   const modes = ['chase', 'cockpit', 'front', 'side', 'rear', 'cabin', 'seats'];
@@ -101,7 +120,11 @@ export async function openLab(root: HTMLElement) {
   window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
   window.addEventListener('pagehide', (e) => {
     audio.setVehicle(null);
-    if (!e.persisted) view.dispose();
+    if (!e.persisted) {
+      view.dispose();
+      weather.dispose();
+      brushAt();
+    }
   });
   scene.background = new THREE.Color(0xc6dfea);
   scene.fog = new THREE.FogExp2(0xc6dfea, 0.0065);
@@ -131,29 +154,14 @@ export async function openLab(root: HTMLElement) {
   }
   // Avoid coincident ground surfaces and large triangles near the camera.
   for (const side of [-1, 1]) {
-    box(side * 344.5, -0.061, 250, 640, 0.12, 1800, 0x738260);
-    box(0, -0.061, 250 + side * 600, 49, 0.12, 600, 0x738260);
+    box(side * 348, -0.061, 250, 640, 0.12, 1800, 0x738260);
+    box(0, -0.061, 250 + side * 600, 56, 0.12, 600, 0x738260);
   }
-  box(0, -0.05, 250, 49, 0.1, 600, 0x41474c);
-  Promise.all(
-    ['color', 'normal', 'rough'].map(async (name) => {
-      const tex = (await loadTexture('textures/asphalt/' + name + '.webp', { srgb: name === 'color' })).clone();
-      tex.repeat.set(9.8, 120);
-      tex.anisotropy = 4;
-      return tex;
-    }),
-  )
-    .then(([map, normalMap, roughnessMap]) => {
-      const road = mats.get(0x41474c)!;
-      Object.assign(road, { map, normalMap, roughnessMap });
-      road.normalScale.setScalar(0.45);
-      road.color.set(0xbbc0c4);
-      road.needsUpdate = true;
-    })
-    .catch(() => {
-      /* Keep the plain proving ground when offline. */
-    });
-  for (const x of [-20, -12, -4, 4, 12, 20]) box(x, 0.003, 250, 0.1, 0.005, 600, 0xd3d6cb);
+  const asphalt = box(0, -0.05, 250, 56, 0.1, 600, 0x41474c);
+  asphalt.material = finishes.material('asphalt');
+  const uv = asphalt.geometry.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 56, uv.getY(i) * 600);
+  for (const x of [-27, -20, -12, -4, 4, 12, 20]) box(x, 0.003, 250, 0.1, 0.005, 600, 0xd3d6cb);
   for (const l of lanes) {
     box(l.x, 0.006, 3, 5, 0.006, 0.22, 0xffffff);
     for (let n = 0; n < 5; n++) box(l.x, 0.008, 7 + n, 2.3 - n * 0.4, 0.01, 0.25, 0xffc55d);
@@ -185,7 +193,11 @@ export async function openLab(root: HTMLElement) {
     r.reset(lanes[lane.selectedIndex].x);
     chase = 0;
   }
-  lane.onchange = reset;
+  lane.onchange = () => {
+    params.set('lane', String(lanes[lane.selectedIndex].x));
+    history.replaceState(null, '', '?' + params);
+    reset();
+  };
   lab.querySelector<HTMLButtonElement>('#again')!.onclick = reset;
   window.addEventListener('keydown', (e) => {
     audio.unlock();
@@ -215,6 +227,13 @@ export async function openLab(root: HTMLElement) {
   const point = new THREE.Vector3();
   function frame(now: number) {
     const dt = Math.max(0, Math.min(0.1, (now - prev) / 1000));
+    const modeSky = sky.value as WeatherMode;
+    weather.update(scene, modeSky, dt, false, 0, innerWidth < 700, 0);
+    sun.intensity = modeSky === 'clear' ? 2.65 : 0.75;
+    scene.backgroundIntensity = modeSky === 'clear' ? 0.88 : 0.49;
+    scene.fog!.color.set(modeSky === 'clear' ? 0xc6dfea : 0x9baabb);
+    (scene.fog as THREE.FogExp2).density = modeSky === 'clear' ? 0.0065 : 0.018;
+    updateEffects(dt);
     acc += dt;
     prev = now;
     while (acc >= 1 / 60) {
@@ -222,6 +241,7 @@ export async function openLab(root: HTMLElement) {
         { gas: +held.has('KeyW') - +held.has('KeyS'), turn: +held.has('KeyD') - +held.has('KeyA'), hand: held.has('Space') },
         1 / 60,
         assist.selectedIndex ? 'easy' : 'realistic',
+        roadWetness.value,
       );
       acc -= 1 / 60;
     }
@@ -268,6 +288,7 @@ export async function openLab(root: HTMLElement) {
     }
     const velocity = Math.hypot(st.vx, st.vz);
     const sim = r.driver.sim;
+    brushAt(r.holder, 1.91, 4.83, r.driver.forwardOf(st.yaw));
     rig.update(dt, velocity, r.driver.steer);
     r.holder.userData.vehicleLights.set({
       brake: sim.controls.brake > 0.12 || sim.controls.handbrake,

@@ -238,7 +238,16 @@ export class Atmosphere {
     this.moon.position.copy(this.lightDir).multiplyScalar(850);
 
     this.hemi.intensity = L.hemiDay * day + L.hemiDusk * dusk + L.hemiNight * night;
-    this.scene.environmentIntensity = L.env;
+    const cloudy = this.weather === 'overcast';
+    this.sky.material.uniforms.cloudCoverage.value = cloudy ? 0.92 : 0.38;
+    if (cloudy) {
+      this.sun.intensity *= 0.27;
+      this.sun.color.lerp(new THREE.Color('#d6e3ef'), 0.66);
+      this.hemi.intensity *= 1.65;
+      this.stars.visible = false;
+      this.moon.visible = false;
+    }
+    this.scene.environmentIntensity = L.env * (cloudy ? 0.83 : 1);
     this.hemi.color.set('#fff9f0').lerp(new THREE.Color('#7f8fc8'), night);
     this.hemi.groundColor.set('#b3a78f').lerp(new THREE.Color('#1c1d28'), night);
 
@@ -254,7 +263,7 @@ export class Atmosphere {
     mix('ground', this.envUniforms.ground.value);
     mix('fog', this.fogBase);
     this.fog.color.copy(this.fogBase);
-    this.fog.near = DAY.haze * day + DUSK.haze * dusk + NIGHT.haze * night;
+    this.fog.near = (DAY.haze * day + DUSK.haze * dusk + NIGHT.haze * night)*(cloudy?.43:1);
     const su = this.sky.material.uniforms;
     su.nightZenith.value.copy(this.nightSky.zenith);
     su.nightHorizon.value.copy(this.nightSky.horizon);
@@ -271,7 +280,7 @@ export class Atmosphere {
     const h = this.envUniforms.horizon.value;
     this.skyColor.setRGB((z.r + h.r * 2) / 3, (z.g + h.g * 2) / 3, (z.b + h.b * 2) / 3);
     // clouds catch less light at night
-    this.sky.material.uniforms.cloudDensity.value = 0.45 - 0.2 * night;
+    this.sky.material.uniforms.cloudDensity.value = (cloudy ? .85 : .45) - .2 * night;
   }
 
   private photoSun = new THREE.Color();
@@ -304,7 +313,7 @@ export class Atmosphere {
   setWeather(w: SkyWeather): void {
     if (w === this.weather) return;
     this.weather = w;
-    this.refreshEnvironment();
+    this.retune();
   }
 
   /**

@@ -30,15 +30,30 @@ const TIMES = [
 ] as const;
 
 export function TimeOfDayChips() {
+  const weather = useStore(s => s.view.weather ?? 'clear');
   const tod = useStore((s) => momentOf(s.view.timeOfDay));
   const setView = useStore((s) => s.setView);
   return (
     <div className="chip-group" role="group" aria-label="שעה ביום">
       {TIMES.map((t) => (
-        <button key={t.id} className={`chip ${tod === t.id ? 'on' : ''}`} title={t.label} onClick={() => setView({ timeOfDay: DAY_MOMENTS[t.id], autoTime: false })}>
+        <button
+          key={t.id}
+          className={`chip ${tod === t.id ? 'on' : ''}`}
+          title={t.label}
+          onClick={() => setView({ timeOfDay: DAY_MOMENTS[t.id], autoTime: false })}
+        >
           {t.icon} <span className="chip-label">{t.label}</span>
         </button>
       ))}
+      <button
+        className={`chip ${weather === 'clear' ? '' : 'on'}`}
+        title="החלפת מזג אוויר"
+        aria-label="החלפת מזג אוויר"
+        onClick={() => setView({ weather: weather === 'clear' ? 'overcast' : weather === 'overcast' ? 'rain' : 'clear' })}
+      >
+        {weather === 'clear' ? '🌤️' : weather === 'rain' ? '🌧️' : '☁️'}{' '}
+        <span className="chip-label">{weather === 'clear' ? 'בהיר' : weather === 'rain' ? 'גשם' : 'מעונן'}</span>
+      </button>
     </div>
   );
 }

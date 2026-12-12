@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 // (the finish library paints its textures on canvases: Node has none)
 vi.mock('../src/materials/finishes', () => ({ finishes: { material: () => new THREE.MeshStandardMaterial() } }));
+import {separatePlants} from '../src/physics/foliage';
+import {emptyWorld} from '../src/render3d/WalkController';
 import { sampleProject } from '../src/model/neighborhood';
 import { ROAD_CELL } from '../src/model/types';
 import { PlotEdges, plotEdgeItems } from '../src/render3d/plotEdges';
@@ -36,12 +38,17 @@ describe('garden walls along the sidewalks', () => {
     for (const i of items) expect(i.size!.w).toBeGreaterThan(1.19);
   });
 
-  it('draws the stone walls as a few plain boxes and makes every piece solid in walk mode', () => {
+  it('draws the stone walls as a few plain boxes and gives only stone edges solid colliders', () => {
     const edges = new PlotEdges();
     expect(edges.update(p.site, p.buildings)).toBe(true);
     expect(edges.update(p.site, p.buildings)).toBe(false);
     expect(edges.boxes.length).toBe(items.length);
     const stone = items.filter((i) => i.catalogId === 'stone-wall').length;
+    const world = emptyWorld();
+    world.boxes = edges.boxes.slice();
+    separatePlants(world);
+    expect(world.boxes).toHaveLength(stone);
+    expect(world.foliage).toBeDefined();
     let tris = 0;
     edges.group.traverse((o) => {
       const m = o as THREE.Mesh;

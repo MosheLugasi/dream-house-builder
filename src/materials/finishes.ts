@@ -103,6 +103,9 @@ function paintMaterial(hex: string): THREE.MeshStandardMaterial {
 
 // --- macro variation --------------------------------------------------------------------------
 
+// Shared with the tyre model. Reuse the two existing noise samples for damp patches.
+export const roadWetness = { value: 0 };
+
 let macroTexture: THREE.CanvasTexture | null = null;
 
 /** small smooth noise texture shared by all finishes that use macro variation */
@@ -134,7 +137,9 @@ function addMacroVariation(
   tileH: number,
   macro: NonNullable<FinishSpec['macro']>,
 ): void {
+  const paving = ['asphalt', 'pavers', 'cobblestone'].includes(mat.name);
   const uniforms = {
+    roadWetness,
     finishMacroMap: { value: getMacroTexture() },
     // map-uv -> macro-uv scales for both layers, strength, tint amount
     finishMacroScale: { value: new THREE.Vector4(tileW / 9.7, tileH / 9.7, tileW / 23.3, tileH / 23.3) },
@@ -150,6 +155,7 @@ function addMacroVariation(
       .replace(
         '#include <map_pars_fragment>',
         `#include <map_pars_fragment>
+uniform float roadWetness;
 uniform sampler2D finishMacroMap;
 uniform vec4 finishMacroScale;
 uniform vec2 finishMacroParams;
@@ -158,6 +164,7 @@ uniform vec3 finishMacroTint;`,
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
+float film=0.;
 #ifdef USE_MAP
 {
   vec2 fmUv = vMapUv;
@@ -165,13 +172,18 @@ uniform vec3 finishMacroTint;`,
   vec2 fmRot = vec2( fmUv.x * 0.8 - fmUv.y * 0.6, fmUv.x * 0.6 + fmUv.y * 0.8 );
   float fm2 = texture2D( finishMacroMap, fmRot * finishMacroScale.zw + 0.37 ).r;
   float fm = ( fm1 * 0.55 + fm2 * 0.45 - 0.5 ) * 2.6;
+  ${paving?'film=roadWetness*(.46+.54*smoothstep(-.5,.54,-fm)); diffuseColor.rgb*=1.-.42*film;':''}
   diffuseColor.rgb *= 1.0 + clamp( fm, -1.0, 1.0 ) * finishMacroParams.x;
   diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * finishMacroTint, clamp( fm, 0.0, 1.0 ) * finishMacroParams.y );
 }
 #endif`,
       );
+    if (paving) shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <roughnessmap_fragment>',
+      '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.28,film);',
+    );
   };
-  mat.customProgramCacheKey = () => 'finish-macro-variation';
+  mat.customProgramCacheKey = () => paving ? 'finish-wet-paving' : 'finish-macro-variation';
 }
 
 // --- catalog finishes -------------------------------------------------------------------------
@@ -404,8 +416,8 @@ function buildMaterial(spec: FinishSpec): THREE.MeshStandardMaterial {
   const ns = spec.normalScale ?? 1;
   mat.normalScale.set(ns, ns);
   if (spec.envMapIntensity !== undefined) mat.envMapIntensity = spec.envMapIntensity;
-  if (spec.macro) addMacroVariation(mat, spec.tile[0], spec.tile[1], spec.macro);
   mat.name = spec.id;
+  if (spec.macro) addMacroVariation(mat, spec.tile[0], spec.tile[1], spec.macro);
   if (progressive && spec.res > PREVIEW_RES) {
     applyTextures(spec, mat, PREVIEW_RES);
     // a photographic set replaces the generated textures anyway: generate the full resolution only if

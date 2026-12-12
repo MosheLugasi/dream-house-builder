@@ -55,6 +55,9 @@ function loadPlant(file: string, ahead = false): Promise<PlantModel> {
       // leaf cards lack the light that passes through real leaves: lift them a little (the generated
       // trees have it in their textures: `extras.lifted`)
       for (const l of lod0.concat(lod1, lod2)) if (l.mat.alphaTest > 0 && !l.mat.userData.lifted) {
+        // Mip filtering averages tiny leaves with transparent texels. Keep the
+        // shrub silhouette at road distance without increasing leaf-card count.
+        if (file === 'bush') l.mat.alphaTest = 0.19;
         l.mat.color.multiplyScalar(1.3);
         l.mat.userData.lifted = true;
       }
@@ -151,7 +154,7 @@ function levelGroup(lv: Level[], c: Colors, spec: PlantSpec): THREE.Group {
     const isLeaf = l.mat.name === 'leaves' || l.mat.alphaTest > 0;
     const own = spec.tints?.[l.mat.name];
     const mat = own
-      ? windMat(tintMat(l.mat, c[own[0]], own[1]), l.mat.alphaTest > 0 ? spec.wind : undefined)
+      ? windMat(tintMat(l.mat, c[own[0]], own[1]), l.mat.alphaTest > 0 || spec.file === 'hedge' ? spec.wind : undefined)
       : isLeaf
           ? windMat(tintMat(l.mat, c.leaves, spec.leaves), spec.wind)
           : tintMat(l.mat, c.trunk, spec.trunk);

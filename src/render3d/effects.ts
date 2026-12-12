@@ -4,6 +4,21 @@ import { applyShaderPatches } from '../materials/shaderPatches';
 /** Shared clock for wind and water so that every material animates in sync. */
 export const windTime = { value: 0 };
 export const windStrength = { value: 1 };
+const brush = { value: new THREE.Vector4() };
+const heading = { value: new THREE.Vector4() };
+// One contact field shared by all instanced or batched leaves. The longer trailing
+// edge lets branches spring back once the rear axle clears the plant.
+export function brushAt(holder?: THREE.Object3D, width = 0, length = 0, speed = 0) {
+  if (!holder) {
+    brush.value.w = 0;
+    return;
+  }
+  const p = holder.position;
+  const yaw = holder.rotation.y + (speed < 0 ? Math.PI : 0);
+  brush.value.set(p.x, p.y, p.z, width * 0.5);
+  heading.value.set(Math.sin(yaw), Math.cos(yaw), length * 0.5, Math.min(1, Math.abs(speed) * 0.09));
+}
+
 
 /**
  * Makes a foliage material sway in the wind. Geometry is expected in item-local coordinates
@@ -12,10 +27,12 @@ export const windStrength = { value: 1 };
 export function addWind<T extends THREE.Material>(mat: T, amount = 1): T {
   mat.onBeforeCompile = (shader) => {
     applyShaderPatches(shader);
+    shader.uniforms.uBrush=brush;
+    shader.uniforms.uHeading=heading;
     shader.uniforms.uWindTime = windTime;
     shader.uniforms.uWindStrength = windStrength;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uWindTime;\nuniform float uWindStrength;')
+      .replace('#include <common>', '#include <common>\nuniform float uWindTime;\nuniform float uWindStrength;\nuniform vec4 uBrush,uHeading;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -34,6 +51,27 @@ export function addWind<T extends THREE.Material>(mat: T, amount = 1): T {
           float windAmp = ${(0.014 * amount).toFixed(4)} * windH * uWindStrength;
           transformed.x += windA * windAmp;
           transformed.z += windB * windAmp * 0.7;
+          vec3 gap=windWorld.xyz-uBrush.xyz;
+          if(uBrush.w>0. && abs(gap.y-.8)<1.35 && dot(gap.xz,gap.xz)<100.){
+            vec2 along=uHeading.xy;
+            vec2 side=vec2(along.y,-along.x);
+            float lateral=dot(gap.xz,side);
+            float depth=dot(gap.xz,along);
+            float bend=(1.-smoothstep(uBrush.w*.65,uBrush.w+.32,abs(lateral)))*
+              (1.-smoothstep(uHeading.z-.25,uHeading.z+.32,depth))*
+              smoothstep(-uHeading.z-.35-2.*uHeading.w,-uHeading.z,depth)*
+              smoothstep(.01,.63,gap.y);
+            vec2 push=side*clamp(lateral*1.8,-1.,1.)*.38+along*(.12+.22*uHeading.w);
+            vec3 offset=vec3(push.x,-.5,push.y)*bend;
+            mat3 basis=mat3(modelMatrix);
+            #ifdef USE_BATCHING
+              basis=basis*mat3(batchingMatrix);
+            #endif
+            #ifdef USE_INSTANCING
+              basis=basis*mat3(instanceMatrix);
+            #endif
+            transformed+=(offset*basis)/max(vec3(.001),vec3(dot(basis[0],basis[0]),dot(basis[1],basis[1]),dot(basis[2],basis[2])));
+          }
         }`,
       );
   };

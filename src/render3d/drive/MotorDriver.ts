@@ -35,6 +35,7 @@ export interface DriverEnv {
   /** what the ground under a point is (null: asphalt) */
   ground: ((x: number, z: number) => GroundKind) | null;
   /** 0..1 past the edge of the site heading out: the engine fades and the brakes come on */
+  wetness?:number;
   fence?: number;
 }
 
@@ -153,7 +154,16 @@ export class MotorDriver {
     }
     for (let i = 0; i < sim.wheels.length; i++) {
       const t = groundTraction(this.p, this.grounds[i]);
-      sim.env.grip[i] = t.grip;
+      const surface = this.grounds[i];
+      const loss =
+        surface === 'water'
+          ? 0
+          : surface === 'grass' || surface === 'dirt'
+            ? 0.34
+            : surface === 'stone' || surface === 'metal' || surface === 'tile'
+              ? 0.31
+              : 0.21;
+      sim.env.grip[i] = t.grip * (1 - loss * (env.wetness ?? 0));
       sim.env.rolling[i] = t.rolling;
     }
   }

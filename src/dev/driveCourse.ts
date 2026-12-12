@@ -1,3 +1,4 @@
+import { plantDensity, separatePlants } from '../physics/foliage';
 import * as THREE from 'three';
 import { getFurniture, resolveColors } from '../catalog';
 import { loadPhysics, type VehicleState } from '../physics';
@@ -11,6 +12,14 @@ export const lanes = [
   { x: -8, label: 'רמפה' },
   { x: 16, label: 'פגיעה בקיר' },
   { x: -16, label: 'רמפה צדית' },
+  { x: -24, label: 'שיחים וגדר חיה' },
+];
+export const brushLane = [
+  { id: 'bush', x: -24, z: 9 },
+  { id: 'bush', x: -23.42, z: 15 },
+  { id: 'bush', x: -24.52, z: 15.1 },
+  { id: 'hedge', x: -24.8, z: 25 },
+  { id: 'hedge', x: -23.2, z: 25 },
 ];
 export function courseWorld() {
   const road = emptyWorld();
@@ -44,6 +53,11 @@ export function courseWorld() {
     },
   ];
   road.walls.push({ a: { x: 13, y: 28 }, b: { x: 19, y: 28 }, half: 0.25, y0: 0, y1: 2 });
+  for (const { id, x, z } of brushLane) {
+    const size = getFurniture(id)!.size;
+    road.boxes.push({ x, y: z, hw: size.w / 2, hd: size.d / 2, rotation: 0, y0: 0, y1: size.h, foliage: plantDensity(id) });
+  }
+  separatePlants(road);
   return road;
 }
 
@@ -67,8 +81,8 @@ export async function driveCourse(id: string, road = courseWorld(), paint?: stri
     driver.reset(speed, yaw);
     physics.read(id, state);
   }
-  function tick(keys: DriverInput, dt = 1 / 60, assist: DriveAssist = 'realistic') {
-    driver.input(keys, { assist, slope: 0, power: 1, pull: 0, ground: null }, holder, dt);
+  function tick(keys: DriverInput, dt = 1 / 60, assist: DriveAssist = 'realistic', wetness = 0) {
+    driver.input(keys, { assist, slope: 0, power: 1, pull: 0, ground: null, wetness }, holder, dt);
     physics.simulate(id, driver.sim, state.y);
     physics.step(dt, { x: state.x, y: state.y, z: state.z, active: false });
     physics.read(id, state);

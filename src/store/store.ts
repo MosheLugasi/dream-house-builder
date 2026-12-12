@@ -48,6 +48,7 @@ export interface ViewOptions {
   showDimensions: boolean;
   firstPerson: boolean;
   /** hour of the day, 0…24 */
+  weather?: import('../render3d/render/Weather').WeatherMode;
   timeOfDay: number;
   /** let the clock run (a full day takes a few minutes) */
   autoTime: boolean;

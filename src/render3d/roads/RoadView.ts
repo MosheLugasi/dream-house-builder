@@ -611,7 +611,8 @@ export class RoadView {
       this.group.add(holder);
       this.treeIds.push(id);
       itemBatches.current?.add(id, holder);
-      if (t.catalogId !== 'bush') this.boxes.push({ x: t.x, y: t.y, hw: 0.22, hd: 0.22, rotation: 0, y0: t.z, y1: t.z + 3 });
+      if (t.catalogId === 'bush') this.boxes.push({ foliage: .52, x:t.x,y:t.y,hw:.55,hd:.48,rotation:t.rotation,y0:t.z,y1:t.z+.8 });
+      else this.boxes.push({ x: t.x, y: t.y, hw: 0.22, hd: 0.22, rotation: 0, y0: t.z, y1: t.z + 3 });
     });
   }
 

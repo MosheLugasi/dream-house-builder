@@ -172,6 +172,15 @@ export class DriveSystem {
     this.skids.update(dt);
     const walk = this.walk;
     const me = walk.currentVehicle;
+    if (me && walk.world.foliage && Math.abs(walk.vehicleSpeed) > 2 && Math.random() < dt * 12) {
+      const { position: p, rotation: q } = me.holder;
+      const size = me.def.size;
+      const reach = Math.sign(walk.vehicleSpeed) * size.d * 0.45;
+      tmp.set(p.x + Math.sin(q.y) * reach, p.y + 0.48, p.z + Math.cos(q.y) * reach);
+      const leaves = walk.world.foliage.sample(tmp.x, p.y, tmp.z, q.y, size.w * 0.45, 0.35, size.h);
+      if (leaves > 0)
+        this.particles.emit('crumb', tmp, { count: 3, size: 0.047, r: 0.24, g: 0.46, b: 0.08, gravity: 4, life: 0.72, vy: 1.1, jitter: 1.5, spread: 0.42 });
+    }
     // damaged vehicles
     for (const [id, w] of this.wrecks) {
       if (!w.v.holder.parent) {
@@ -214,13 +223,18 @@ export class DriveSystem {
       for (let i = 0; i < sim.wheels.length; i++) {
         const wh = sim.wheels[i];
         const s = skidOf(wh);
+        if (walk.wetness > 0.1 && wh.load > 0 && Math.abs(walk.vehicleSpeed) > 5 && Math.random() < dt * 9 * walk.wetness) {
+          tmp.set(wh.x, 0.07, wh.z);
+          h.localToWorld(tmp);
+          this.particles.emit('smoke', tmp, { count: 1, size: 0.22, alpha: 0.24, r: 0.67, g: 0.75, b: 0.78, life: 0.34, vy: 0.42, jitter: 0.55 });
+        }
         if (s < 0.14) continue;
         tmp.set(wh.x, 0, wh.z);
         h.localToWorld(tmp);
         const ground = motor.groundUnder(i);
         this.skids.mark(i, tmp.x, h.position.y, tmp.z, width, (s - 0.1) * 1.8, ground);
         // smoke off hot rubber on hard ground, dust elsewhere
-        if (s > 0.45 && Math.random() < dt * 14 * s) {
+        if (s > 0.45 && walk.wetness < 0.3 && Math.random() < dt * 14 * s) {
           const dusty = ground === 'grass' || ground === 'dirt' || ground === 'sand';
           if (ground !== 'water') this.particles.emit('smoke', tmp2.set(tmp.x, h.position.y + 0.12, tmp.z), dusty ? { count: 1, spread: 0.2, size: 0.3, alpha: 0.3, r: 0.6, g: 0.52, b: 0.4, life: 1.4, vy: 0.3 } : { count: 1, spread: 0.15, size: 0.26, alpha: 0.28, r: 0.92, g: 0.92, b: 0.92, life: 1.6, vy: 0.35 });
         }

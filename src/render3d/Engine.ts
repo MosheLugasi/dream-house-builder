@@ -42,7 +42,7 @@ import { buildSite, DEPTH_LAYER, roadPieces, roadSet, setDepthLayer, SIDEWALK_HE
 import { roadQuery, type RoadQuery } from '../model/roads/query';
 import { RoadView } from './roads/RoadView';
 import { addSurfaces } from './walkSurfaces';
-import { updateEffects } from './effects';
+import { brushAt, updateEffects } from './effects';
 import { ItemLayer, makeItemHolder, type ItemEntry } from './ItemLayer';
 import { itemBatches, StaticBatches } from './StaticBatches';
 import { Particles, Stars } from './Life';
@@ -73,6 +73,9 @@ import { FlightSystem, flightRange } from './flight/FlightSystem';
 import { Horizon } from './flight/Horizon';
 import { installHelipads, liftChoices } from './flight/helipads';
 import { runwayStarts } from '../model/airfields';
+import { Weather } from './render/Weather';
+import { roadWetness } from '../materials/finishes';
+import { plantDensity, separatePlants } from '../physics/foliage';
 import { groundKindAt } from './drive/ground';
 import { useDriveSettings } from '../store/driveSettings';
 import { gameTicks } from './gameTicks';
@@ -155,6 +158,7 @@ export class Engine {
   private selectionBox = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#ff8a3d'));
   private ghost: { catalogId: string; holder: THREE.Group } | null = null;
   private ghostRotation = 0;
+  private weather = new Weather();
   private cockpitView = new CockpitView();
   readonly walk: WalkController;
   /** vehicle damage, tyre marks, repairs */
@@ -337,10 +341,13 @@ export class Engine {
     this.walk.vehicleCondition = (id) => this.drive.condition(id);
     this.walk.onRepair = () => this.drive.repair();
     this.walk.groundKind = (x, z) => {
-      // asphalt on any street at grade, and on bridge decks / ramps (the vehicle rides above the ground there)
+      // Keep the bridge deck distinct from the surface beneath it.
       const rq = this.rq;
       const onDeck = this.walk.y - rq.groundAt(x, z) > 0.5 && rq.levelsAt(x, z).length > 0;
-      return groundKindAt(useStore.getState().project.site, rq.onRoad(x, z) || onDeck ? 1 : 0, x, z);
+      const surface = onDeck ? 'asphalt' : rq.kindAt(x, z);
+      if (surface === 'sidewalk') return 'stone';
+      if (surface === 'median' || surface === 'island') return 'grass';
+      return groundKindAt(useStore.getState().project.site, surface ? 1 : 0, x, z);
     };
     this.drive.repairSpots = () => this.repairSpots();
     this.flight = new FlightSystem({
@@ -451,6 +458,8 @@ export class Engine {
   }
 
   dispose(): void {
+    brushAt();
+    this.weather.dispose();
     this.cockpitView.dispose();
     for (const t of this.assetTimers) clearTimeout(t);
     this.unsubTier();
@@ -578,7 +587,12 @@ export class Engine {
       this.realism.invalidate();
       this.sunShadowKey = '';
     }
+    const sky = useStore.getState().view.weather ?? 'clear';
+    this.atmosphere.setWeather(sky === 'clear' ? 'clear' : 'overcast');
     this.advanceClock(dt);
+    const sheltered = (sky === 'rain' || roadWetness.value > 0) && this.mode === 'walk' && this.walk.indoors;
+    this.weather.update(this.scene, sky, dt, sheltered, this.mode === 'walk' ? this.walk.y : 0, this.quality === 'low', this.atmosphere.night);
+    this.walk.wetness = sheltered ? 0 : roadWetness.value;
     if (this.mode === 'walk') {
       const walk = this.walk;
       walk.night = this.atmosphere.night;
@@ -603,6 +617,10 @@ export class Engine {
       }
       this.updateHeadlight();
     } else this.controls.update();
+    const vehicle = this.mode === 'walk' ? this.walk.currentVehicle : null;
+    if (vehicle && !vehicle.def.vehicle?.aircraft) brushAt(vehicle.holder, vehicle.def.size.w, vehicle.def.size.d, this.walk.vehicleSpeed);
+    else if (this.mode === 'walk' && !vehicle) brushAt(this.walk.character.root, 0.56, 0.52, this.walk.speed);
+    else brushAt();
     this.particles.update(dt);
     this.atmosphere.update(dt, this.camera);
     updateEffects(dt);
@@ -1402,6 +1420,8 @@ export class Engine {
         const at = tx({ x: b.x, y: b.z });
         world.boxes.push({
           id: f.id,
+          foliage: plantDensity(def.id),
+          border: def.id==='flower-bed' ? .2*b.h/def.size.h : undefined,
           x: at.x,
           y: at.y,
           hw: b.w / 2,
@@ -1447,6 +1467,7 @@ export class Engine {
       if (def?.vehicle && entry) world.vehicles.push({ id: f.id, def, holder: entry.holder, ...(def.vehicle.aircraft ? { park: () => {} } : {}) });
     }
     world.boxes.push(...this.plots.boxes);
+    separatePlants(world);
     this.stars.build(project, world.groundAt, (x, y, h) => {
       const at = { x, y };
       collideCircle(world, at, 0.35, h);

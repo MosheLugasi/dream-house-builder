@@ -456,6 +456,7 @@ const ficus: FurnitureDef = {
 /** photographic bush clump: three copies of one game-ready bush (see public/assets/CREDITS.md) */
 const BUSH: PlantSpec = {
   file: 'bush',
+  wind: 0.85,
   leaves: '#5b8a48',
   stretch: 1.6,
   copies: [
