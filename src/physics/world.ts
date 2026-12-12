@@ -1,3 +1,5 @@
+import { Chassis, rampCells } from './chassis';
+import { VehicleSim } from './vehicleSim';
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { Collider, RigidBody } from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
@@ -14,8 +16,8 @@ import type { ImpactEvent, ImpactKind, VehicleState, WalkerBody, WalkItem, WalkP
  * The walk-mode rigid-body world (Rapier). Built from the walk world: walls, floors, sidewalks and the
  * solid boxes of static things become fixed colliders; small things, street furniture and vehicles
  * become bodies whose 3D holders are moved while they are simulated and put back afterwards (play
- * state – the project is never written). Vehicles are planar bodies (they slide and spin, never roll
- * over) driven through `drive.ts`; anchored things (lamp posts, signs) stand fixed until a hit is hard
+ * state – the project is never written). Driven four-wheel vehicles use sprung rigid bodies.
+ * Parked and traffic vehicles stay planar. Anchored things stand fixed until a hit is hard
  * enough to break them loose.
  *
  * Per frame (`step`, called by the walk controller between the driver's intent and its read-back):
@@ -36,6 +38,8 @@ const AWAY_DIST = 45;
 type Role = 'prop' | 'vehicle' | 'traffic';
 
 interface Rec {
+  chassis?: Chassis;
+  preY?: number;
   id: string;
   role: Role;
   def: FurnitureDef;
@@ -182,7 +186,7 @@ export class PhysicsWorld implements WalkPhysics {
 
   constructor() {
     const ground = RAPIER.ColliderDesc.cuboid(4000, 1, 4000).setTranslation(0, -1, 0).setFriction(0.8);
-    ground.setCollisionGroups(groups(GROUP.GROUND, GROUP.LIGHT | GROUP.HEAVY));
+    ground.setCollisionGroups(groups(GROUP.GROUND, GROUP.LIGHT | GROUP.HEAVY | GROUP.VEHICLE));
     this.world.createCollider(ground);
     const wb = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -100, 0);
     this.walker = this.world.createRigidBody(wb);
@@ -277,10 +281,13 @@ export class PhysicsWorld implements WalkPhysics {
         .setRestitution(0.15);
       addFixed(desc, GROUP.STATIC, solid);
     }
-    // raised ground (sidewalks): props stand on them, vehicles roll over them (their bodies float)
+    // Ground also supports a driven car when it bottoms out or lands on its roof.
     for (const [x0, y0, x1, y1, top] of w.raised ?? []) {
       const desc = RAPIER.ColliderDesc.cuboid((x1 - x0) / 2, top / 2, (y1 - y0) / 2).setTranslation((x0 + x1) / 2, top / 2, (y0 + y1) / 2).setFriction(0.8);
-      addFixed(desc, GROUP.GROUND, GROUP.LIGHT | GROUP.HEAVY);
+      addFixed(desc, GROUP.GROUND, solid);
+    }
+    for (const s of w.surfaces ?? []) {
+      for (const cd of rampCells(s)) addFixed(cd, GROUP.GROUND, GROUP.VEHICLE, s.id);
     }
     // floors of every storey (indoor props fall onto them)
     for (const floors of w.floors) {
@@ -311,7 +318,7 @@ export class PhysicsWorld implements WalkPhysics {
         }
         if (!idx.length || lv.y < 0.02) continue;
         const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(verts), new Uint32Array(idx)).setFriction(0.7);
-        addFixed(desc, GROUP.GROUND, GROUP.LIGHT | GROUP.HEAVY);
+        addFixed(desc, GROUP.GROUND, solid);
       }
     }
   }
@@ -605,6 +612,19 @@ export class PhysicsWorld implements WalkPhysics {
     if (this.drivenId === id) return;
     const prev = this.drivenId ? this.recs.get(this.drivenId) : null;
     if (prev) {
+      if (prev.chassis) {
+        const p = prev.body.translation(), q = prev.body.rotation();
+        const yaw = yawOfQuat(q.x, q.y, q.z, q.w);
+        prev.chassis.park(prev.profile.mass);
+        prev.chassis = undefined;
+        const floor = this.walkWorld?.groundAt(p.x, p.z) ?? 0;
+        const y = Math.max(floor, surfaceTop(this.walkWorld?.surfaces, p.x, p.z, p.y + 0.3)?.h ?? floor);
+        this.place(prev.id, p.x, y, p.z, yaw);
+        if (prev.holder) {
+          prev.holder.position.y = y;
+          prev.holder.rotation.set(0, yaw, 0);
+        }
+      }
       prev.driven = false;
       prev.intent = null;
       prev.sim = null;
@@ -659,6 +679,15 @@ export class PhysicsWorld implements WalkPhysics {
   simulate(id: string, model: TyreModel | null, y: number): void {
     const rec = this.recs.get(id);
     if (!rec) return;
+    if (rec.driven && rec.profile.planar && model instanceof VehicleSim && !model.p.twoWheels && !rec.chassis) {
+      // Origin of the visual model is not necessarily the centre of mass.
+      const holder = rec.holder;
+      const wheels = holder?.userData.body?.userData.wheels ?? holder?.userData.wheels;
+      const steer = wheels?.find((w: { steer?: THREE.Object3D }) => w.steer)?.steer;
+      const frontZ = steer && holder ? holder.worldToLocal(steer.getWorldPosition(new THREE.Vector3())).z :
+        rec.def.id === 'car-mustang-gt-2022' ? 1.47 : rec.def.id === 'car-superb-2021' ? 1.53 : model.p.a;
+      rec.chassis = new Chassis(rec.body, rec.collider, rec.def.id, model.p, frontZ);
+    }
     rec.sim = model;
     rec.intent = null;
     rec.air = null;
@@ -684,7 +713,24 @@ export class PhysicsWorld implements WalkPhysics {
     const q = rec.body.rotation();
     const v = rec.body.linvel();
     out.x = p.x;
-    out.y = rec.profile.planar || rec.driven ? rec.y : p.y;
+    out.y = rec.chassis ? p.y : rec.profile.planar || rec.driven ? rec.y : p.y;
+    if (rec.chassis) {
+      const state = out.chassis ??= { rotation: new THREE.Quaternion(), vy: 0, contacts: 0, supported: false };
+      state.rotation.set(q.x, q.y, q.z, q.w);
+      state.vy = v.y;
+      state.contacts = rec.chassis.contacts;
+      state.supported = state.contacts > 0;
+      // A grazing bumper at the ramp lip is not a landing. A tipped car can
+      // genuinely come to rest on its roof or side with every tyre off the ground.
+      const upY = 1 - 2 * (q.x * q.x + q.z * q.z);
+      if (!state.supported && upY < 0.5) {
+        this.world.contactPairsWith(rec.collider, other => {
+          this.world.contactPair(rec.collider, other, manifold => {
+            if (manifold.numSolverContacts() && Math.abs(manifold.normal().y) > 0.45) state.supported = true;
+          });
+        });
+      }
+    } else out.chassis = undefined;
     out.z = p.z;
     out.yaw = yawOfQuat(q.x, q.y, q.z, q.w);
     out.vx = v.x;
@@ -771,7 +817,8 @@ export class PhysicsWorld implements WalkPhysics {
   step(dt: number, walker: WalkerBody): void {
     if (!(dt > 0)) return;
     dt = Math.min(dt, STEP * MAX_SUBSTEPS);
-    const n = Math.max(1, Math.ceil(dt / STEP - 1e-6));
+    const sprung = this.drivenId && this.recs.get(this.drivenId)?.chassis;
+    const n = Math.max(1, Math.ceil(dt / (sprung ? STEP / 2 : STEP) - 1e-6));
     const h = dt / n;
     this.syncBoxes();
     this.syncRecords();
@@ -908,6 +955,15 @@ export class PhysicsWorld implements WalkPhysics {
       v.w = av.y;
       const q = b.rotation(this.sq);
       const yaw = yawOfQuat(q.x, q.y, q.z, q.w);
+      if (r.chassis && r.sim instanceof VehicleSim && this.walkWorld) {
+        r.chassis.step(this.world, this.walkWorld, r.sim, h, yaw);
+        const after = b.linvel(this.sv);
+        r.pre.vx = after.x;
+        r.pre.vz = after.z;
+        r.preY = after.y - 9.81 * h;
+        r.pre.w = b.angvel(this.sw).y;
+        continue;
+      }
       if (r.air) {
         v.vx = r.air.vx;
         v.vz = r.air.vz;
@@ -1040,7 +1096,7 @@ export class PhysicsWorld implements WalkPhysics {
     for (const r of this.planar) {
       if (!r.enabled || r.body.isSleeping()) continue;
       const v = r.body.linvel(this.sv);
-      const dv = Math.hypot(v.x - r.pre.vx, v.z - r.pre.vz);
+      const dv = Math.hypot(v.x - r.pre.vx, v.z - r.pre.vz, r.chassis ? v.y - (r.preY ?? v.y) : 0);
       if (dv < HIT_DV || (r.hit && r.hit.dv >= dv)) continue;
       // who was it?
       let other: Rec | null = null;
@@ -1088,7 +1144,7 @@ export class PhysicsWorld implements WalkPhysics {
         pz = p.z;
       }
       const o = other as Rec | null;
-      if (o && o.profile.pushable && !o.profile.planar && r.profile.mass > o.profile.mass * 4) {
+      if (!r.chassis && o && o.profile.pushable && !o.profile.planar && r.profile.mass > o.profile.mass * 4) {
         // a light thing (a bin pinned against a wall, a cone) never stops a car: it gets shoved aside
         this.tv.x = r.pre.vx * 0.97;
         this.tv.y = 0;
@@ -1270,7 +1326,7 @@ function staticKey(w: WalkWorld): string {
   }
   parts.push(-2);
   for (const r of w.raised ?? []) parts.push(...r.map(r3));
-  return parts.join(',');
+  return parts.join(',') + JSON.stringify(w.surfaces?.map(s => [s.x,s.y,s.y0,s.rotation,s.hw,s.hd,s.top,s.profileX,s.profileZ,s.id]));
 }
 
 function isIdentity(m: THREE.Matrix4): boolean {

@@ -4,8 +4,8 @@ import { groundTraction, perfOf, simplePerf, torqueAt, vehicleParams, type PerfD
 /**
  * Driving simulation of a motor vehicle in the ground plane (pure: no Rapier, no three.js).
  *
- * The body is planar (x, z, yaw); the vertical dynamics only decide the wheel loads (weight transfer
- * under acceleration, braking and cornering) and the body pitch / roll that is drawn. Each step applies
+ * Chassis supplies measured normal forces and applies the resulting impulses at the contact points.
+ * The standalone model (bikes, tuning and fallback) estimates loads from acceleration. Each step applies
  * the tyre forces as impulses at the four (two) contact patches:
  *  - lateral force from the slip angle (rises to a peak, falls back to the sliding friction beyond it),
  *  - longitudinal force from the engine (torque curve → automatic gearbox → final drive), the brakes
@@ -150,6 +150,18 @@ export class VehicleSim {
   maxStep = MAX_H;
   /** the drive force could not be put down (wheelspin), 0..1.5 */
   private spinning = 0;
+  // Integrated impulses in the vehicle's horizontal frame, in N·s.
+  readonly jx = new Float64Array(4);
+  readonly jz = new Float64Array(4);
+  private normalLoads?: readonly number[];
+
+  contactStep(v: PlanarVelocity, yaw: number, h: number, loads: readonly number[]) {
+    this.normalLoads = loads;
+    this.jx.fill(0);
+    this.jz.fill(0);
+    try { this.step(v, yaw, h); } finally { this.normalLoads = undefined; }
+  }
+
   private sumX = 0;
   private sumZ = 0;
   private readonly staticLoad: number[];
@@ -238,7 +250,7 @@ export class VehicleSim {
       this.sub(v, yaw, hs);
       yaw += v.w * hs;
     }
-    this.springs(h);
+    if (!this.normalLoads) this.springs(h);
   }
 
   /** In the air: no tyre forces, the engine revs freely with the throttle. */
@@ -291,6 +303,8 @@ export class VehicleSim {
       loads[2].load = Math.max(0, (nr * scale) / 2 - dr);
       loads[3].load = Math.max(0, (nr * scale) / 2 + dr);
     }
+
+    if (this.normalLoads) for (let i = 0; i < nW; i++) loads[i].load = this.normalLoads[i];
 
     // ---- engine → wheels
     const drive = this.engine(hs, u);
@@ -408,6 +422,10 @@ export class VehicleSim {
       s += jx / m;
       u += jz / m;
       w += (lz * jx - lx * jz) / I;
+      if (this.normalLoads) {
+        this.jx[i] += jx;
+        this.jz[i] += jz;
+      }
       this.sumX += jx;
       this.sumZ += jz;
     }

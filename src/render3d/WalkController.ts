@@ -886,6 +886,7 @@ export class WalkController {
 
   private mount(v: WalkVehicle): void {
     this.vehicle = v;
+    this.pState.chassis = undefined;
     this.vSpeed = 0;
     this.steer = 0;
     this.seat = null;
@@ -1062,10 +1063,12 @@ export class WalkController {
       if (motor && (moved || respeed)) motor.reset(this.vSpeed, phi);
     }
 
-    if (!this.vAir) {
+    // Once the motor uses a sprung chassis the solver owns the entire jump, too.
+    const rigid = !!(phys && motor && !motor.p.twoWheels);
+    if (!this.vAir || rigid) {
       // slope under the wheels along the heading (standable surfaces; the ground itself is flat)
       const slope = this.vSurface ? surfaceSlopeAlong(this.vSurface, holder.position.x, holder.position.z, Math.sin(phi), Math.cos(phi)) : 0;
-      theta = Math.atan(slope);
+      theta = rigid ? 0 : Math.atan(slope);
       const coast = (body?.userData.coast as number | undefined) ?? 1;
       if (motor) {
         // the simulation decides the speed (below)
@@ -1139,46 +1142,69 @@ export class WalkController {
         this.resolveCollisions(p, spec.radius, v.id);
         if (Math.hypot(p.x - before.x, p.y - before.y) > 1e-4) this.vSpeed *= 0.6; // bumped into something
       }
-      let ground = this.world.groundAt(p.x, p.y);
-      if (surfs) {
-        // too high to roll onto (the side of a box, a rail): solid
-        const dir = Math.sign(horiz) || 1;
-        const fx = p.x + Math.sin(phi) * dir * spec.radius * 0.8;
-        const fy = p.y + Math.cos(phi) * dir * spec.radius * 0.8;
-        if (surfaceBlocks(surfs, p.x, p.y, y0, VEHICLE_STEP, 1.2, this.vSurface) || surfaceBlocks(surfs, fx, fy, y0, VEHICLE_STEP, 1.2, this.vSurface)) {
-          p = { x: holder.position.x, y: holder.position.z };
-          this.vSpeed *= -0.25;
-          ground = this.world.groundAt(p.x, p.y);
-          phys?.place(v.id, p.x, y0, p.y, phi, this.vSpeed);
-          motor?.reset(this.vSpeed, phi);
+      if (rigid && st.chassis) {
+        const state = st.chassis;
+        hy = st.y;
+        const top = surfaceTop(surfs, p.x, p.y, hy + VEHICLE_STEP);
+        // Ignore a momentary loss of all four contacts at the suspension limit.
+        const clearance = hy - (top?.h ?? this.world.groundAt(p.x, p.y));
+        const flying = !state.supported && (this.vAir || Math.abs(state.vy) > 0.25 || clearance > 0.2);
+        if (flying && !this.vAir) this.takeOff(v, { x: st.vx, y: st.vz }, state.vy);
+        if (this.vAir) {
+          this.airT += dt;
+          this.airSpinTotal += dt * st.yawRate;
+          if (!flying) {
+            this.vAir = false;
+            const impact = Math.max(0, -this.vVy);
+            if (impact > 2) sound.sfx('clack', Math.min(1, impact / 6));
+            this.emitAir({ phase: 'land', vehicle: true, airTime: this.airT, spin: this.airSpinTotal,
+              align: this.vSpeed / Math.max(0.01, Math.hypot(st.vx, st.vz)), impact, speed: Math.abs(this.vSpeed), surface: top?.s ?? null, y: hy });
+          }
         }
-        let surf: WalkSurface | null = null;
-        const top = surfaceTop(surfs, p.x, p.y, y0 + VEHICLE_STEP);
-        if (top && top.h >= ground) {
-          ground = top.h;
-          surf = top.s;
-        }
-        // the ground falls away (below the plane we are rolling on) faster than gravity would pull us
-        // down: fly – ramp lips, the coping of a quarter pipe, edges of boxes. A concave ramp never launches.
-        const tangentVy = slope * horiz;
-        const predicted = y0 + tangentVy * dt - 0.5 * GRAVITY * dt * dt;
-        if (ground < predicted - 0.03 && (tangentVy > 0.6 || y0 - ground > DROP)) {
-          const motion = Math.sign(horiz) || 1;
-          const along = this.vSurface ? surfaceSlopeAlong(this.vSurface, holder.position.x, holder.position.z, Math.sin(phi) * motion, Math.cos(phi) * motion) : 0;
-          let vel: Vec2 = { x: Math.sin(phi) * horiz, y: Math.cos(phi) * horiz };
-          // off a near-vertical wall (quarter pipe): straight up, drifting back over the ramp
-          if (Math.atan(along) > VERT_LAUNCH) vel = { x: -Math.sin(phi) * motion * 0.45, y: -Math.cos(phi) * motion * 0.45 };
-          this.takeOff(v, vel, Math.max(0, tangentVy));
-          hy = y0;
+        this.vSurface = flying ? null : top?.s ?? null;
+        this.vVy = state.vy;
+      } else {
+        let ground = this.world.groundAt(p.x, p.y);
+        if (surfs) {
+          // too high to roll onto (the side of a box, a rail): solid
+          const dir = Math.sign(horiz) || 1;
+          const fx = p.x + Math.sin(phi) * dir * spec.radius * 0.8;
+          const fy = p.y + Math.cos(phi) * dir * spec.radius * 0.8;
+          if (surfaceBlocks(surfs, p.x, p.y, y0, VEHICLE_STEP, 1.2, this.vSurface) || surfaceBlocks(surfs, fx, fy, y0, VEHICLE_STEP, 1.2, this.vSurface)) {
+            p = { x: holder.position.x, y: holder.position.z };
+            this.vSpeed *= -0.25;
+            ground = this.world.groundAt(p.x, p.y);
+            phys?.place(v.id, p.x, y0, p.y, phi, this.vSpeed);
+            motor?.reset(this.vSpeed, phi);
+          }
+          let surf: WalkSurface | null = null;
+          const top = surfaceTop(surfs, p.x, p.y, y0 + VEHICLE_STEP);
+          if (top && top.h >= ground) {
+            ground = top.h;
+            surf = top.s;
+          }
+          // the ground falls away (below the plane we are rolling on) faster than gravity would pull us
+          // down: fly – ramp lips, the coping of a quarter pipe, edges of boxes. A concave ramp never launches.
+          const tangentVy = slope * horiz;
+          const predicted = y0 + tangentVy * dt - 0.5 * GRAVITY * dt * dt;
+          if (ground < predicted - 0.03 && (tangentVy > 0.6 || y0 - ground > DROP)) {
+            const motion = Math.sign(horiz) || 1;
+            const along = this.vSurface ? surfaceSlopeAlong(this.vSurface, holder.position.x, holder.position.z, Math.sin(phi) * motion, Math.cos(phi) * motion) : 0;
+            let vel: Vec2 = { x: Math.sin(phi) * horiz, y: Math.cos(phi) * horiz };
+            // off a near-vertical wall (quarter pipe): straight up, drifting back over the ramp
+            if (Math.atan(along) > VERT_LAUNCH) vel = { x: -Math.sin(phi) * motion * 0.45, y: -Math.cos(phi) * motion * 0.45 };
+            this.takeOff(v, vel, Math.max(0, tangentVy));
+            hy = y0;
+          } else {
+            hy = ground;
+            this.vSurface = surf;
+            this.vVy = surf ? surfaceSlopeAlong(surf, p.x, p.y, Math.sin(phi), Math.cos(phi)) * horiz : 0;
+          }
         } else {
           hy = ground;
-          this.vSurface = surf;
-          this.vVy = surf ? surfaceSlopeAlong(surf, p.x, p.y, Math.sin(phi), Math.cos(phi)) * horiz : 0;
+          this.vSurface = null;
+          this.vVy = 0;
         }
-      } else {
-        hy = ground;
-        this.vSurface = null;
-        this.vVy = 0;
       }
     } else {
       // ---- in the air: ballistic, spins with A/D
@@ -1244,24 +1270,29 @@ export class WalkController {
     this.vWritten.z = p.y;
     this.vWritten.yaw = phi;
 
-    // two-wheelers lean into the turn; cars roll outwards and pitch a little; everything follows a ramp
-    const accel = (this.vSpeed - speedBefore) / Math.max(dt, 1e-3);
-    const lean = spec.lean ?? 0.4;
-    let roll = twoWheels
-      ? Math.max(-lean, Math.min(lean, this.steer * this.vSpeed * (spec.kind === 'motorcycle' ? 0.11 : 0.085)))
-      : Math.max(-0.045, Math.min(0.045, -this.steer * this.vSpeed * 0.006));
-    let pitch = twoWheels ? 0 : Math.max(-0.03, Math.min(0.03, -accel * 0.004));
-    if (motor) {
-      // the body on its springs (pitch when braking / accelerating, roll in corners); motorbikes lean
-      roll = motor.p.twoWheels ? motor.sim.lean : motor.sim.roll;
-      pitch = motor.p.twoWheels ? 0 : motor.sim.pitch;
+    if (rigid && st.chassis) {
+      holder.quaternion.copy(st.chassis.rotation);
+      this.vWritten.yaw = holder.rotation.y;
+    } else {
+      // two-wheelers lean into the turn; cars roll outwards and pitch a little; everything follows a ramp
+      const accel = (this.vSpeed - speedBefore) / Math.max(dt, 1e-3);
+      const lean = spec.lean ?? 0.4;
+      let roll = twoWheels
+        ? Math.max(-lean, Math.min(lean, this.steer * this.vSpeed * (spec.kind === 'motorcycle' ? 0.11 : 0.085)))
+        : Math.max(-0.045, Math.min(0.045, -this.steer * this.vSpeed * 0.006));
+      let pitch = twoWheels ? 0 : Math.max(-0.03, Math.min(0.03, -accel * 0.004));
+      if (motor) {
+        // the body on its springs (pitch when braking / accelerating, roll in corners); motorbikes lean
+        roll = motor.p.twoWheels ? motor.sim.lean : motor.sim.roll;
+        pitch = motor.p.twoWheels ? 0 : motor.sim.pitch;
+      }
+      if (this.vAir) {
+        roll = 0;
+        pitch = holder.rotation.x;
+      } else if (surfs) pitch -= theta;
+      holder.rotation.z += (roll - holder.rotation.z) * Math.min(1, dt * (motor ? 20 : 6));
+      holder.rotation.x += (pitch - holder.rotation.x) * Math.min(1, dt * (this.vSurface || motor ? 14 : 5));
     }
-    if (this.vAir) {
-      roll = 0;
-      pitch = holder.rotation.x;
-    } else if (surfs) pitch -= theta;
-    holder.rotation.z += (roll - holder.rotation.z) * Math.min(1, dt * (motor ? 20 : 6));
-    holder.rotation.x += (pitch - holder.rotation.x) * Math.min(1, dt * (this.vSurface || motor ? 14 : 5));
     if (this.rode > 5) {
       report(pedalled(spec) ? 'cycled' : 'drove', this.rode);
       this.rode = 0;
@@ -1269,7 +1300,7 @@ export class WalkController {
     if (motor) {
       const sim = motor.sim;
       audio.setVehicle({ kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: sim.controls.throttle, rpm: sim.rev, gear: sim.gear, skid: this.vAir ? 0 : sim.skid });
-      motor.drawWheels(holder, dt, this.vAir);
+      motor.drawWheels(holder, dt, this.vAir, rigid && !!st.chassis);
     } else {
       audio.setVehicle({ kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: Math.max(0, gas * Math.sign(this.vSpeed || 1)) });
       for (const w of (body?.userData.wheels ?? holder.userData.wheels ?? []) as WheelPart[]) {
@@ -1282,8 +1313,10 @@ export class WalkController {
     const c = Math.cos(phi);
     const s = Math.sin(phi);
     const r = spec.rider;
-    this.pos = { x: p.x + r.x * c + r.z * s, y: p.y - r.x * s + r.z * c };
-    this.y = holder.position.y + (spec.rider.pose === 'stand' ? r.y : 0);
+    const seatOffset = rigid && st.chassis ? new THREE.Vector3(r.x, 0, r.z).applyQuaternion(holder.quaternion) : null;
+    this.pos = seatOffset ? { x: p.x + seatOffset.x, y: p.y + seatOffset.z } :
+      { x: p.x + r.x * c + r.z * s, y: p.y - r.x * s + r.z * c };
+    this.y = holder.position.y + (seatOffset?.y ?? 0) + (spec.rider.pose === 'stand' ? r.y : 0);
     this.facing = this.stanceOf(v) ? phi - Math.PI / 2 : phi;
     this.speed = Math.abs(this.vSpeed);
     this.surfaceUnder = this.vAir ? null : this.vSurface;
@@ -1334,6 +1367,12 @@ export class WalkController {
     this.vSpeed = 0;
     this.steer = 0;
     this.spinRate = 0;
+    if (this.pState.chassis) {
+      const p = v.holder.position;
+      p.y = Math.max(this.world.groundAt(p.x, p.z), surfaceTop(this.world.surfaces, p.x, p.z, p.y + 0.3)?.h ?? 0);
+      this.vAir = false;
+      this.vVy = 0;
+    }
     v.holder.rotation.x = 0;
     v.holder.rotation.z = 0;
     this.physics?.place(v.id, v.holder.position.x, v.holder.position.y, v.holder.position.z, v.holder.rotation.y, 0);
@@ -1743,6 +1782,7 @@ export class WalkController {
     ch.root.rotation.z = this.vehicle ? this.vehicle.holder.rotation.z : 0;
     // (in an aircraft the pilot pitches and banks with it)
     if (this.vehicle && this.flight?.active) this.flight.placeRider(ch.root);
+    else if (this.vehicle && this.pState.chassis) ch.root.quaternion.copy(this.vehicle.holder.quaternion);
     ch.lift = occ ? (occ.lift ?? 0) : this.jumpLift;
     const animSpeed = occ ? (occ.speed ?? 0) : this.jumpLift > 0 ? 0 : this.vehicle && this.vehicle.def.vehicle!.rider.pose === 'stand' ? 0 : this.speed;
     ch.update(dt, animSpeed);
@@ -1788,6 +1828,10 @@ export class WalkController {
     } else if (seat) headY = seat.kind === 'lie' ? seat.height + 0.35 : seat.height + ch.eyeHeight * 0.52;
     else if (this.vehicle && this.vehicle.def.vehicle!.rider.pose !== 'stand') headY = this.y + this.vehicle.def.vehicle!.rider.y + ch.eyeHeight * 0.5;
     const head = new THREE.Vector3(this.pos.x, headY, this.pos.y);
+    if (this.firstPerson && this.vehicle && this.pState.chassis) {
+      const r = this.vehicle.def.vehicle!.rider;
+      head.set(r.x, r.y + ch.eyeHeight * 0.5, r.z).applyQuaternion(this.vehicle.holder.quaternion).add(this.vehicle.holder.position);
+    }
     // at speed the camera falls back a little and the view widens (from ~30 km/h, full at ~170)
     const fast = this.vehicle && !this.firstPerson ? Math.min(1, Math.max(0, (Math.abs(this.vSpeed) - 8) / 40)) : 0;
     this.speedCam += (fast - this.speedCam) * Math.min(1, dt * 1.5);
@@ -1810,8 +1854,13 @@ export class WalkController {
       this.camDist = Math.min(this.camDist, fixedCam.eye.distanceTo(fixedCam.target));
     } else if (this.firstPerson) {
       const look = new THREE.Vector3(fx * Math.cos(this.pitch), -Math.sin(this.pitch), fy * Math.cos(this.pitch));
+      if (this.vehicle && this.pState.chassis) {
+        look.applyAxisAngle(new THREE.Vector3(0, 1, 0), -this.vehicle.holder.rotation.y).applyQuaternion(this.vehicle.holder.quaternion);
+        this.camera.up.set(0, 1, 0).applyQuaternion(this.vehicle.holder.quaternion);
+      }
       this.camera.position.copy(head).addScaledVector(new THREE.Vector3(fx, 0, fy), 0.05);
       this.camera.lookAt(head.clone().add(look));
+      this.camera.up.set(0, 1, 0);
     } else {
       const pivot = head.clone().add(new THREE.Vector3(0, 0.12, 0));
       // getting in / out of a vehicle: glide from the old pivot instead of jumping

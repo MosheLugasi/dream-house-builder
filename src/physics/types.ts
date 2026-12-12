@@ -13,6 +13,8 @@ export type { DriveIntent, TyreModel } from './drive';
 
 /** Pose and planar velocity of a vehicle body (plan x / y = 3D x / z). */
 export interface VehicleState {
+  /** Only present for a driven sprung chassis. */
+  chassis?: { rotation: THREE.Quaternion; vy: number; contacts: number; supported: boolean };
   x: number;
   y: number;
   z: number;
@@ -78,7 +80,7 @@ export interface WalkerBody {
 export interface WalkPhysics {
   /** (re)build the fixed colliders and reconcile the bodies with a new walk world */
   setWorld(world: WalkWorld): void;
-  /** advance the simulation by `dt` seconds (sub-stepped, at most ~60 Hz per step) */
+  /** advance the simulation by `dt` seconds (sub-stepped at 60 Hz or faster, 120 Hz with a sprung chassis) */
   step(dt: number, walker: WalkerBody): void;
   /** register a vehicle of the walk world (project or mini-game vehicle); true when it has a body */
   ensureVehicle(v: { id: string; def: FurnitureDef; holder: THREE.Object3D }): boolean;

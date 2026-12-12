@@ -1,0 +1,175 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { cars, driveCourse, lanes } from './driveCourse';
+import { localTop } from '../render3d/walkSurfaces';
+
+/** Optional standalone proving ground. No project loads, modifications or autosaves. */
+export async function openLab(root: HTMLElement) {
+  root.dir = 'rtl';
+  root.innerHTML = `<style>
+    #lab{position:fixed;inset:0;overflow:hidden;background:#c2dae8;color:white;font:15px system-ui}
+    #lab canvas{display:block;width:100%;height:100%}
+    #lab header,#lab aside,#lab footer{position:absolute;z-index:1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#0a192ce8;padding:12px 16px;border:1px solid #ffffff22;border-radius:18px}
+    #lab header{top:14px;right:2%;left:2%}
+    #lab aside{bottom:18px;right:2%;display:grid;min-width:172px}
+    #lab footer{bottom:18px;left:2%;max-width:52%}
+    #lab select,#lab button,#lab a{font:inherit;background:#233d55;color:white;border-radius:9px;border:1px solid #ffffff33;padding:7px 10px;text-decoration:none;touch-action:none}
+    #lab a{margin-inline-start:auto} #lab button:active{background:#0f7e74}
+    #lab strong{font-size:29px;font-variant-numeric:tabular-nums;color:#68efcf}
+    #lab output{font-variant-numeric:tabular-nums}
+    #lab section{display:grid;grid-template-columns:1fr 1fr;gap:5px;direction:ltr}
+    #lab section span{border-radius:4px;padding:4px;background:#285867;text-align:center;font-size:13px}
+    @media(max-width:660px){#lab header,#lab aside,#lab footer{font-size:12px;padding:7px;gap:4px}#lab aside{min-width:38%}#lab small{display:none}}
+  </style>
+  <div id="lab"><header><b>מסלול ניסוי</b>
+    <select aria-label="רכב"><option>Ford Mustang GT</option><option>Škoda Superb</option></select>
+    <select aria-label="מסלול">${lanes.map((l) => '<option>' + l.label + '</option>').join('')}</select>
+    <select aria-label="נהיגה"><option>מציאותית</option><option>קלה</option></select>
+    <button id="again">התחלה מחדש · R</button><a href="./">חזרה למשחק</a></header>
+    <aside><strong>טוען…</strong><output></output><div>מהלך מתלים במ״מ</div><section><span></span><span></span><span></span><span></span></section></aside>
+    <footer><button data-key="KeyW">גז</button><button data-key="KeyS">בלם / אחורה</button><button data-key="KeyD">→</button><button data-key="KeyA">←</button><button data-key="Space">בלם יד</button>
+    <small>W/S גז ובלם · A/D היגוי · רווח לבלם יד</small></footer></div>`;
+  const lab = root.querySelector('#lab')!;
+  const [model, lane, assist] = Array.from(lab.querySelectorAll('select'));
+  const speed = lab.querySelector('strong')!,
+    out = lab.querySelector('output')!;
+  const gauges = Array.from(lab.querySelectorAll<HTMLSpanElement>('section span'));
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  lab.append(renderer.domElement);
+  const camera = new THREE.PerspectiveCamera(52, 1, 0.08, 600);
+  function size() {
+    renderer.setSize(innerWidth, innerHeight, false);
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+  }
+  size();
+  window.addEventListener('resize', size);
+  const params = new URLSearchParams(location.search);
+  model.selectedIndex = params.get('driveLab') === 'superb' ? 1 : 0;
+  lane.selectedIndex = lanes.findIndex((l) => l.x === Number(params.get('lane')));
+  if (lane.selectedIndex < 0) lane.selectedIndex = 0;
+  const r = await driveCourse(cars[model.selectedIndex]);
+  model.onchange = () => {
+    params.set('driveLab', model.selectedIndex ? 'superb' : 'mustang');
+    params.set('lane', String(lanes[lane.selectedIndex].x));
+    location.search = params.toString();
+  };
+  const scene = r.scene;
+  scene.background = new THREE.Color(0xc6dfea);
+  scene.fog = new THREE.FogExp2(0xc6dfea, 0.0065);
+  const pm = new THREE.PMREMGenerator(renderer),
+    room = new RoomEnvironment();
+  scene.environment = pm.fromScene(room).texture;
+  scene.environmentIntensity = 0.52;
+  pm.dispose();
+  room.dispose();
+  const sun = new THREE.DirectionalLight(0xffedd2, 2.65);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, far: 65 });
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.normalBias = 0.016;
+  scene.add(sun, sun.target, new THREE.HemisphereLight(0xe2f4ff, 0x8a8171, 1.3));
+  const mats = new Map<number, THREE.MeshStandardMaterial>();
+  function box(x: number, y: number, z: number, w: number, h: number, d: number, color: number) {
+    if (!mats.has(color)) mats.set(color, new THREE.MeshStandardMaterial({ color }));
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats.get(color));
+    m.position.set(x, y, z);
+    m.receiveShadow = true;
+    m.castShadow = h > 0.08;
+    scene.add(m);
+    return m;
+  }
+  box(0, -0.061, 0, 5000, 0.12, 5000, 0x738260);
+  box(0, -0.05, 250, 49, 0.1, 600, 0x41474c);
+  for (const x of [-20, -12, -4, 4, 12, 20]) box(x, 0.003, 250, 0.1, 0.005, 600, 0xd3d6cb);
+  for (const l of lanes) {
+    box(l.x, 0.006, 3, 5, 0.006, 0.22, 0xffffff);
+    for (let n = 0; n < 5; n++) box(l.x, 0.008, 7 + n, 2.3 - n * 0.4, 0.01, 0.25, 0xffc55d);
+  }
+  for (const [x, z, u, v, h] of r.road.raised!) box((x + u) / 2, h / 2, (z + v) / 2, u - x, h, v - z, 0xced4d1);
+  for (const wall of r.road.walls) {
+    box((wall.a.x + wall.b.x) / 2, 1, wall.a.y, wall.b.x - wall.a.x, 2, 2 * wall.half, 0xdddcd3);
+    for (let n = -2; n <= 2; n++) box(16 + n, 1, 27.73, 0.36, 1.8, 0.05, 0xce4b29).rotation.z = -0.32;
+  }
+  for (const s of r.road.surfaces!) {
+    const profile = s.profileZ!;
+    for (let i = 1; i < profile.length; i++) {
+      const z0 = profile[i - 1][0],
+        z1 = profile[i][0];
+      const m = box(s.x, 0, s.y, 2 * s.hw, 1, z1 - z0, 0x909ea8);
+      const a = m.geometry.attributes.position;
+      for (let j = 0; j < a.count; j++) {
+        const z = a.getZ(j) + (z0 + z1) / 2;
+        a.setXYZ(j, a.getX(j), a.getY(j) > 0 ? localTop(s, a.getX(j), z) : -0.005, z);
+      }
+      m.geometry.computeVertexNormals();
+    }
+  }
+  const held = new Set<string>();
+  let chase = 0;
+  function reset() {
+    held.clear();
+    r.reset(lanes[lane.selectedIndex].x);
+    chase = 0;
+  }
+  lane.onchange = reset;
+  lab.querySelector<HTMLButtonElement>('#again')!.onclick = reset;
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyR') {
+      reset();
+      return;
+    }
+    if (['KeyW', 'KeyS', 'KeyA', 'KeyD', 'Space'].includes(e.code)) {
+      e.preventDefault();
+      held.add(e.code);
+    }
+  });
+  window.addEventListener('keyup', (e) => held.delete(e.code));
+  window.addEventListener('blur', () => held.clear());
+  lab.querySelectorAll<HTMLButtonElement>('[data-key]').forEach((btn) => {
+    btn.onpointerdown = (e) => {
+      btn.setPointerCapture(e.pointerId);
+      held.add(btn.dataset.key!);
+    };
+    btn.onlostpointercapture = () => held.delete(btn.dataset.key!);
+  });
+  reset();
+  let prev = performance.now(),
+    acc = 0;
+  const point = new THREE.Vector3();
+  function frame(now: number) {
+    acc += Math.min(0.1, (now - prev) / 1000);
+    prev = now;
+    while (acc >= 1 / 60) {
+      r.tick(
+        { gas: +held.has('KeyW') - +held.has('KeyS'), turn: +held.has('KeyD') - +held.has('KeyA'), hand: held.has('Space') },
+        1 / 60,
+        assist.selectedIndex ? 'easy' : 'realistic',
+      );
+      acc -= 1 / 60;
+    }
+    const st = r.state;
+    chase += Math.atan2(Math.sin(st.yaw - chase), Math.cos(st.yaw - chase)) * 0.16;
+    point.copy(r.holder.position);
+    sun.target.position.copy(point);
+    sun.position.set(8, 16, -6).add(point);
+    const dist = innerWidth < innerHeight ? 10 : 7.2;
+    camera.position.set(-Math.sin(chase) * dist, 3.05, -Math.cos(chase) * dist).add(point);
+    camera.lookAt(point.x, point.y + 0.96, point.z);
+    speed.textContent = Math.round(Math.hypot(st.vx, st.vz) * 3.6) + ' קמ״ש';
+    out.textContent = 'מגע בקרקע ' + (st.chassis?.contacts ?? 4) + '/4 · גובה ' + st.y.toFixed(2) + ' מ׳';
+    gauges.forEach((g, i) => {
+      const w = r.driver.sim.wheels[i];
+      g.textContent = ['FL', 'FR', 'RL', 'RR'][i] + ' ' + Math.round(w.travel * 1000);
+      g.style.background = w.load > 0 ? '#245967' : '#ae5036';
+    });
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}

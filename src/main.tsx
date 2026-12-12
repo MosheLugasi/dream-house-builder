@@ -37,15 +37,26 @@ void audioReady.then((a) => {
   useWalk.getState().set({ muted: a.muted });
 });
 
-// build the 3D view's items and materials in idle time while the player is still in the 2D editor
-// (the finishes' full-resolution textures wait for the 3D view: see Engine)
-pauseFinishUpgrades(true);
-startPrebuilding(useStore);
-// installable, playable offline (production builds: see src/pwa/)
-startPwa();
+if (new URLSearchParams(location.search).has('driveLab')) {
+  const root = document.getElementById('root')!;
+  root.textContent = 'טוען מסלול ניסוי…';
+  void import('./dev/driveLab')
+    .then((m) => m.openLab(root))
+    .catch((error) => {
+      console.error(error);
+      root.innerHTML = 'טעינת המסלול נכשלה. <a href="./">חזרה למשחק</a>';
+    });
+} else {
+  // build the 3D view's items and materials in idle time while the player is still in the 2D editor
+  // (the finishes' full-resolution textures wait for the 3D view: see Engine)
+  pauseFinishUpgrades(true);
+  startPrebuilding(useStore);
+  // installable, playable offline (production builds: see src/pwa/)
+  startPwa();
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}

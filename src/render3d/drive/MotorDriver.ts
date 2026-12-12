@@ -164,13 +164,17 @@ export class MotorDriver {
   }
 
   /** Spin and steer the drawn wheels, keep them on the ground while the body moves on its springs. */
-  drawWheels(holder: THREE.Object3D, dt: number, airborne: boolean): void {
+  drawWheels(holder: THREE.Object3D, dt: number, airborne: boolean, sprung = false): void {
     const links = (this.links ??= this.link(holder));
     for (const l of links) {
       const w = this.sim.wheels[l.sim];
       l.part.spin.rotation.x += (airborne ? this.forwardOf(holder.rotation.y) / Math.max(0.05, l.part.radius) : w.omega * (this.p.wheelRadius / Math.max(0.05, l.part.radius))) * dt;
-      if (l.part.steer) l.part.steer.rotation.y = -this.steer;
-      l.node.position.y = l.baseY + (airborne ? -0.04 : w.travel);
+      if (l.part.steer) {
+        const base = this.p.a + this.p.b;
+        l.part.steer.rotation.y = sprung && Math.abs(this.steer) > 1e-4 ?
+          -Math.atan(base / (base / Math.tan(this.steer) + w.x)) : -this.steer;
+      }
+      l.node.position.y = l.baseY + (airborne && !sprung ? -0.04 : w.travel);
     }
   }
 
