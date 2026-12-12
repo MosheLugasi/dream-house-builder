@@ -48,9 +48,11 @@ const BELT: Key[] = [
   [SCREEN[1], 1.155],
   [ZF, 1.145],
   [2.25, 1.133],
-  [2.38, 1.125],
-  [2.45, 1.112],
-  [F, 1.075],
+  [2.36, 1.126],
+  [2.43, 1.115],
+  [2.47, 1.1],
+  [2.495, 1.083],
+  [F, 1.068],
 ];
 /** centre line: bonnet, windscreen (straight, ~59° from horizontal), flat roof, rounded tail edge */
 const TOP: Key[] = [
@@ -68,13 +70,15 @@ const TOP: Key[] = [
   [1.37, 1.2],
   [1.7, 1.182],
   [2.1, 1.168],
-  [2.36, 1.158],
-  [2.43, 1.148],
-  [2.47, 1.135],
-  [F, 1.095],
+  [2.3, 1.162],
+  [2.39, 1.155],
+  [2.44, 1.145],
+  [2.475, 1.13],
+  [2.497, 1.111],
+  [F, 1.088],
 ];
 /** plan-view corner rounding (elliptic): front and rear, along z and across */
-const ROUND = { fz: 0.2, fx: 0.16, rz: 0.12, rx: 0.1 };
+export const ROUND = { fz: 0.25, fx: 0.18, rz: 0.13, rx: 0.1 };
 /** shoulder radius, ledge width (glass stands inboard of the body side), glass lean, roof rail radius, roof crown */
 const RS = 0.035;
 const LEDGE = 0.055;
@@ -91,7 +95,7 @@ export const WINDOWS: Array<[number, number]> = [
 /** the alpine lights in the roof rail above the C-pillar panels */
 export const ALPINE: [number, number] = [-2.0, -1.32];
 /** rear window on the tailgate: half width, bottom, top */
-export const REAR_WINDOW = { bottom: 1.27, top: 1.8 };
+export const REAR_WINDOW = { bottom: 1.3, top: 1.78, half: 0.62 };
 
 export const beltAt = (z: number) => lerpKeys(BELT, z);
 export const topAt = (z: number) => Math.max(lerpKeys(TOP, z), beltAt(z) + 0.012);
@@ -146,7 +150,8 @@ export function sweep(x: number, y: number, z: number): number {
     if (!t) return z;
     const bumper = 1 - smooth(y, 0.8, 0.86);
     const corner = mix(0.022 * u * u + 0.045 * u ** 6, 0.066 * u * u + 0.11 * u ** 6, bumper);
-    const profile = 0.1 * (1 - smooth(y, 0.45, 0.57)) + 0.045 * smooth(y, 0.8, 0.86);
+    // chin swept back, the grille / lamp plane set back from the bumper, the nose rolling into the bonnet
+    const profile = 0.1 * (1 - smooth(y, 0.45, 0.57)) + 0.045 * smooth(y, 0.8, 0.86) + 0.03 * smooth(y, 1.03, 1.1);
     return z - (corner + profile) * t ** 1.4;
   }
   const t = Math.max(0, (T + 0.4 - z) / 0.4);
@@ -530,6 +535,6 @@ function endFinish(front: boolean, s: number, x: number, y1: number, clad: numbe
   const tailgate = x < 0.8 * xr + 1e-4;
   if (s >= P.glass + 3) return 'black';
   if (!tailgate) return 'black';
-  if (s === P.glass + 2) return 'glass';
+  if (s === P.glass + 2 && x < REAR_WINDOW.half * xr + 1e-4) return 'glass';
   return 'paint';
 }

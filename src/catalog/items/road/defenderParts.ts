@@ -79,15 +79,11 @@ function spoke(k: Kit, a: number, st: SpokeStation[], face: THREE.Material, flan
   }
 }
 
-/** The near wheel (tyre with sidewall and tread, split-spoke rim, hub); outward = +X before mirroring. */
-function wheelModel() {
-  return staticPart('defender-wheel', () => {
-    const k = new Kit();
+/** 255/60 R20 all-season tyre: tall rounded sidewall, square shoulder, four grooves (axle = X, outward +X) */
+export function tyreGeo() {
+  return memo('defender:tyre', () => {
     const { r, w, rimR: rim } = WHEEL;
     const hw = w / 2;
-    const grey = wheelPaint(),
-      face = machined();
-    // 255/60 R20 all-season: tall rounded sidewall, square shoulder, four grooves
     const profile: Array<[number, number]> = [
       [rim + 0.004, -hw * 0.84],
       [rim + 0.028, -hw * 0.97],
@@ -108,18 +104,36 @@ function wheelModel() {
       [rim + 0.016, hw * 0.94],
       [rim + 0.004, hw * 0.87],
     );
-    k.geo(latheX(profile, 64), VM.tire());
-    // shoulder lugs, staggered, a little proud of the shoulder
-    const lug = memo('defender:lug', () => new THREE.BoxGeometry(0.026, 0.016, 0.034));
-    for (let i = 0; i < 44; i++) {
-      const a = (i / 44) * Math.PI * 2;
-      for (const sx of [-1, 1]) {
-        const off = (i % 2 ? 0.006 : -0.004) * sx;
-        const m = k.geo(lug, VM.tire(), sx * (hw * 0.86 + off), (r - 0.019) * Math.cos(a), (r - 0.019) * Math.sin(a));
-        m.rotation.x = -a + Math.PI / 2;
-        m.rotation.z = sx * 0.55;
-      }
+    return latheX(profile, 64);
+  });
+}
+
+/** staggered shoulder lugs, a little proud of the shoulder */
+export function lugs(k: Kit, n = 44) {
+  const { r, w } = WHEEL;
+  const hw = w / 2;
+  const lug = memo('defender:lug', () => new THREE.BoxGeometry(0.026, 0.016, 0.034));
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    for (const sx of [-1, 1]) {
+      const off = (i % 2 ? 0.006 : -0.004) * sx;
+      const m = k.geo(lug, VM.tire(), sx * (hw * 0.86 + off), (r - 0.019) * Math.cos(a), (r - 0.019) * Math.sin(a));
+      m.rotation.x = -a + Math.PI / 2;
+      m.rotation.z = sx * 0.55;
     }
+  }
+}
+
+/** The near wheel (tyre with sidewall and tread, split-spoke rim, hub); outward = +X before mirroring. */
+function wheelModel() {
+  return staticPart('defender-wheel', () => {
+    const k = new Kit();
+    const { r, w, rimR: rim } = WHEEL;
+    const hw = w / 2;
+    const grey = wheelPaint(),
+      face = machined();
+    k.geo(tyreGeo(), VM.tire());
+    lugs(k);
     // rim flange and barrel
     k.geo(
       latheX(
@@ -156,8 +170,8 @@ function wheelModel() {
           const rr = 0.078 + (rim - 0.093) * t;
           return {
             r: rr,
-            off: side * (0.011 + 0.033 * t ** 1.2),
-            w: 0.024 - 0.006 * t,
+            off: side * (0.013 + 0.024 * t ** 1.3),
+            w: 0.03 - 0.007 * t,
             x: hw * (0.86 - 0.1 * Math.sin(Math.PI * t) + 0.05 * t),
             d: 0.03,
           };

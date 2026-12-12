@@ -72,13 +72,17 @@ const FIRE: EngineCfg = {
 };
 
 /* ---- voices of single detailed road car models (followed by the simulation's revs, like 'v8' / 'tsi') ---- */
-type ModelVoice = 'skyactiv' | 'fire';
+type ModelVoice = 'skyactiv' | 'fire' | 'd6';
 const MODEL_ENGINES: Record<ModelVoice, EngineCfg> = {
   fire: FIRE,
   // Mazda MX-5 ND2: naturally aspirated 2.0 in-line four, 750 – 7500 rpm (25 – 250 Hz firing): a clean, rising
   // intake howl with a light raspy edge near the redline
   skyactiv: { idle: 25, top: 250, lp0: 520, lpT: 1150, lpR: 1050, sub: 0.14, hp: 70, gears: [8, 16, 25, 37, 49], tyre: 600, body: 640, level: 0.18, clatter: 0.07, detune: 6, tame: 3600, clatterF: 2300, saw: 0.62,
     pulse: { gain: 0.28, hp: 140, res: [[300, 3, 0.55], [720, 3, 0.42], [1550, 3, 0.18]] } },
+  // Land Rover Defender D300: 3.0 inline-six diesel, firing rate rpm × 6 / 120 (idle 750 rpm = 37.5 Hz, 4600 rpm
+  // limiter = 230 Hz): a smooth six-cylinder hum, the diesel knock in the clatter band, eight close gears
+  d6: { idle: 37.5, top: 230, lp0: 330, lpT: 640, lpR: 420, sub: 0.38, hp: 45, gears: [7, 13, 19, 26, 34, 43, 53], tyre: 520, body: 300, level: 0.19, clatter: 0.34, detune: 7, tame: 1900, clatterF: 1250, saw: 0.6,
+    pulse: { gain: 0.3, hp: 70, res: [[180, 3, 0.6], [420, 3, 0.45], [1100, 3, 0.2]] } },
 };
 const SIM_VOICES: ReadonlySet<string> = new Set(['v8', 'tsi', ...Object.keys(MODEL_ENGINES)]);
 
@@ -423,6 +427,7 @@ export const MODEL_VOICE: Readonly<Record<string, string>> = {
   'car-superb-2021': 'tsi',
   'car-fiat500-2016': 'fire',
   'car-mx5-2019': 'skyactiv',
+  'car-defender110-2020': 'd6',
 };
 
 /** Which synthesized voice plays a vehicle sound. */

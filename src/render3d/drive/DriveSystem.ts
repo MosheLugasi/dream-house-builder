@@ -64,6 +64,7 @@ export const DOOR_MIRRORS: Readonly<Record<string, { y: number; z: number }>> = 
   'car-superb-2021': { y: 1, z: 0.884 },
   'car-fiat500-2016': { y: 1.002, z: 0.61 },
   'car-mx5-2019': { y: 0.923, z: 0.375 },
+  'car-defender110-2020': { y: 1.3, z: 0.93 },
 };
 
 export class DriveSystem {

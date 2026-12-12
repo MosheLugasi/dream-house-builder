@@ -23,6 +23,8 @@ import { cabin, doorCard, fitCockpit } from './defenderCabin';
 import { DOOR, HEIGHT, ID, LENGTH, MIRROR_X, SEAT, STUDIO_COLORS, TRACK, WHEEL, WHEELBASE, WIDTH, ZF, ZR } from './defenderSpec';
 
 export const defenderShell = () => memo('defender|shell', buildShell);
+/** Ebony headliner and pillar trims */
+const LINER = '#3f3e3c';
 
 /** what the studio build adds (close-range parts that only live in the GLB) */
 export interface DefenderStudio {
@@ -56,7 +58,7 @@ function shell(c: Record<string, string>, studio?: DefenderStudio) {
   k.geo(s.glass, tint());
   for (const g of [s.paint, s.black, s.clad]) k.geo(g, inner());
   k.geo(s.well, well());
-  k.geo(s.liner, VM.liner('#77746e'));
+  k.geo(s.liner, VM.liner(LINER));
   exterior(k, paint);
   if (studio) studio.body(k, paint);
   else cabin(k, c);
@@ -77,7 +79,7 @@ function driverDoor(root: THREE.Group, color: string, studio?: DefenderStudio) {
     k.geo(skin.glass, roadGlass());
     k.geo(skin.glass, tint());
     k.geo(skin.paint, inner());
-    k.geo(skin.lining, VM.liner('#77746e'));
+    k.geo(skin.lining, VM.liner(LINER));
     doorTrim(k, paint);
     if (studio) studio.door(k, paint);
     else doorCard(k);
