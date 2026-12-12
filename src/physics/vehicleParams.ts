@@ -251,6 +251,8 @@ export interface VehiclePerf {
 export const PERF: Readonly<Record<string, VehiclePerf>> = {
   // cars
   'car-compact': { top: 170, to: [100, 12] },
+  'car-mustang-gt-2022': { top: 250, to: [100, 4.6] },
+  'car-superb-2021': { top: 242, to: [100, 7.7] },
   'car-family': { top: 180, to: [100, 10.5] },
   'car-taxi': { top: 180, to: [100, 10.8] },
   'car-police': { top: 200, to: [100, 8.8] },
@@ -387,7 +389,14 @@ export function vehicleParams(def: PerfDef, mass?: number): VehicleParams | null
   const cls = vehicleClass(def);
   const spec = def.vehicle;
   if (!cls || !spec) return null;
-  const t = TUNE[cls];
+  // Keep tyre and track geometry aligned with the visible wheels. The torque curve
+  // is still calibrated by the simulator, not a manufacturer engine map.
+  const base = TUNE[cls];
+  const t = def.id === 'car-mustang-gt-2022'
+    ? { ...base, wheel: 0.35, trackShare: 1.6 / def.size.w, front: 0.54, gears: 10, redline: 7500, area: 2.19, cd: 0.35, cg: 0.52 }
+    : def.id === 'car-superb-2021'
+      ? { ...base, wheel: 0.331, trackShare: 1.58 / def.size.w, gears: 7, redline: 6500, shift: 0.12, area: 2.27, cd: 0.27 }
+      : base;
   const perf = perfOf(def);
   const m = mass ?? def.physics?.mass ?? t.mass;
   const L = Math.max(0.6, spec.wheelbase);

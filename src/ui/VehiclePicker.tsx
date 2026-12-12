@@ -11,9 +11,19 @@ import { requestThumbnail } from './thumbnails';
 import './vehicle-picker.css';
 
 /** A catalog thumbnail (rendered once, cached). */
-function Thumb({ def }: { def: FurnitureDef }) {
+const paints = [
+  ['#b51e34', 'אדום'],
+  ['#244664', 'כחול'],
+  ['#f1f2f3', 'לבן'],
+  ['#212227', 'שחור'],
+  ['#9ca4af', 'כסף'],
+  ['#155848', 'ירוק'],
+  ['#ef9a19', 'כתום'],
+];
+
+function Thumb({ def, paint }: { def: FurnitureDef; paint?: string }) {
   const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => requestThumbnail(def.id, setUrl), [def.id]);
+  useEffect(() => requestThumbnail(paint ? def.id + '|paint=' + paint : def.id, setUrl), [def.id, paint]);
   return url ? <img src={url} alt="" draggable={false} /> : <span className="vp-thumb-wait" aria-hidden="true" />;
 }
 
@@ -32,6 +42,7 @@ function choose(def: FurnitureDef): void {
 
 /** "🚗 כלי רכב": every vehicle of the catalog, grouped, as big thumbnails (mouse and touch). */
 export function VehiclePicker() {
+  const chosen = useVehicles((s) => s.paints);
   const open = useVehicles((s) => s.open);
   const placing = useVehicles((s) => s.placing);
   const mode = useStore((s) => s.mode);
@@ -83,10 +94,20 @@ export function VehiclePicker() {
           <div className="vp-assist">
             <span>סגנון נהיגה:</span>
             <div className="segmented" role="group" aria-label="סגנון נהיגה">
-              <button className={assist === 'easy' ? 'active' : ''} aria-pressed={assist === 'easy'} onClick={() => useDriveSettings.getState().setAssist('easy')} title="יותר אחיזה, הרכב לא מסתחרר ונזקים כמעט לא מאטים אותו">
+              <button
+                className={assist === 'easy' ? 'active' : ''}
+                aria-pressed={assist === 'easy'}
+                onClick={() => useDriveSettings.getState().setAssist('easy')}
+                title="יותר אחיזה, הרכב לא מסתחרר ונזקים כמעט לא מאטים אותו"
+              >
                 🙂 קלה
               </button>
-              <button className={assist === 'realistic' ? 'active' : ''} aria-pressed={assist === 'realistic'} onClick={() => useDriveSettings.getState().setAssist('realistic')} title="החלקות, סחרור עם בלם יד (רווח) ונזק שמשפיע על הנסיעה">
+              <button
+                className={assist === 'realistic' ? 'active' : ''}
+                aria-pressed={assist === 'realistic'}
+                onClick={() => useDriveSettings.getState().setAssist('realistic')}
+                title="החלקות, סחרור עם בלם יד (רווח) ונזק שמשפיע על הנסיעה"
+              >
                 🏎️ מציאותית
               </button>
             </div>
@@ -98,10 +119,26 @@ export function VehiclePicker() {
               </h3>
               <div className="vp-grid">
                 {s.items.map((def) => (
-                  <button key={def.id} className="vp-tile" onClick={() => choose(def)} disabled={mode === 'walk' && gameOn} title={def.name}>
-                    <Thumb def={def} />
-                    <span className="vp-name">{def.name}</span>
-                  </button>
+                  <div key={def.id} className="vp-choice">
+                    <button className="vp-tile" onClick={() => choose(def)} disabled={mode === 'walk' && gameOn} title={def.name}>
+                      <Thumb def={def} paint={chosen[def.id]} />
+                      <span className="vp-name">{def.name}</span>
+                    </button>
+                    {(def.id === 'car-mustang-gt-2022' || def.id === 'car-superb-2021') && (
+                      <div className="vp-paints" role="group" aria-label={'צבע הרכב ' + def.name}>
+                        {paints.map(([color, name]) => (
+                          <button
+                            key={color}
+                            aria-label={name}
+                            title={name}
+                            aria-pressed={(chosen[def.id] ?? def.colors?.[0].default) === color}
+                            onClick={() => useVehicles.getState().setPaint(def.id, color)}
+                            style={{ backgroundColor: color }}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
             </section>

@@ -89,3 +89,12 @@
 .vp-placing-icon {
   font-size: 22px;
 }
+.vp-choice { display: flex; flex-direction: column; min-width: 0; }
+.vp-choice .vp-tile { width: 100%; flex: 1; }
+.vp-paints { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; padding: 7px 0; }
+.vp-paints button {
+  width: 25px; height: 25px; padding: 0; border-radius: 50%;
+  border: 1px solid #0003; cursor: pointer;
+}
+.vp-paints button[aria-pressed=true] { box-shadow: 0 0 0 2px white, 0 0 0 4px #4773ca; }
+.vp-paints button:focus-visible { outline: 3px dashed currentColor; outline-offset: 2px; }

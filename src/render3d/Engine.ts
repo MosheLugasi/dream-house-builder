@@ -838,7 +838,7 @@ export class Engine {
         return;
       }
       const heading = req.heading ?? (req.at ? this.roadHeading(req.at) : null);
-      this.pickedVehicle = this.summonVehicle(req.catalogId, { at: req.at ?? undefined, heading: heading ?? undefined });
+      this.pickedVehicle = this.summonVehicle(req.catalogId, { colors: req.colors, at: req.at ?? undefined, heading: heading ?? undefined });
       return;
     }
     // outside walk mode: walk mode starts at the clicked place (or the usual place), already driving
@@ -1262,7 +1262,7 @@ export class Engine {
       const vs = this.vehicleStart;
       if (vs) {
         this.vehicleStart = null;
-        this.pickedVehicle = this.summonVehicle(vs.catalogId, { at: vs.at ?? undefined, heading: vs.heading ?? undefined });
+        this.pickedVehicle = this.summonVehicle(vs.catalogId, { colors: vs.colors, at: vs.at ?? undefined, heading: vs.heading ?? undefined });
       }
     }
     this.syncSelection();

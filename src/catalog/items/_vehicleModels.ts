@@ -863,7 +863,7 @@ function plainExtras(model: CarModel, c: Colors, lamps: VehicleLamps): THREE.Gro
 const fallbackScale = new Map<string, THREE.Vector3>();
 
 /** Shared lamp materials of a procedural body -> this vehicle's own (so the stand-in's lamps work too). */
-function ownLamps(body: THREE.Object3D, lamps: VehicleLamps): THREE.Mesh | null {
+export function ownLamps(body: THREE.Object3D, lamps: VehicleLamps): THREE.Mesh | null {
   const swap = new Map<THREE.Material, THREE.Material>([
     [VM.headUnit(), lamps.head],
     [VM.lamp(), lamps.head],

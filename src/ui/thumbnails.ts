@@ -82,11 +82,12 @@ export function registerThumbnail(id: string, build: () => THREE.Object3D, dir?:
 async function renderOne(id: string): Promise<string | null> {
   const c = await init();
   const extra = custom.get(id);
-  const def = extra ? undefined : getFurniture(id);
+  const [catalogId, body] = id.split('|paint=');
+  const def = extra ? undefined : getFurniture(catalogId);
   if (!c || (!def && !extra)) return null;
   let obj: THREE.Object3D;
   try {
-    obj = extra ? extra.build() : def!.build({ colors: resolveColors(def!) });
+    obj = extra ? extra.build() : def!.build({ colors: resolveColors(def!, body ? { body } : undefined) });
   } catch {
     return null;
   }

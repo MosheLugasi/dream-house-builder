@@ -27,7 +27,7 @@ function addShell(k: Kit, body: BodyGeo, paint: THREE.Material, stripe?: THREE.M
 }
 
 /** Wing mirror on the +X / -X side: housing on a short foot, mirror glass facing backwards. */
-function wingMirror(k: Kit, s: number, x: number, y: number, z: number, mat: THREE.Material, scale = 1, arm = 0.02): void {
+export function wingMirror(k: Kit, s: number, x: number, y: number, z: number, mat: THREE.Material, scale = 1, arm = 0.02): void {
   const w = 0.17 * scale;
   const h = 0.105 * scale;
   const cx = x + arm + w / 2;
@@ -53,7 +53,7 @@ interface PlanOpts {
 }
 
 /** Top-down car symbol: wheels, body outline, glazed cabin with roof, hood line, mirrors, lamps. */
-function carPlan(ctx: Ctx2D, color: string, w: number, d: number, o: PlanOpts): void {
+export function carPlan(ctx: Ctx2D, color: string, w: number, d: number, o: PlanOpts): void {
   const hd = d / 2;
   const f = tint(color, 0.3);
   const bw = w / 2 - 0.04;

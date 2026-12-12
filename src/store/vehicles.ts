@@ -11,6 +11,7 @@ import type { Vec2 } from '../model/types';
  */
 export interface VehicleRequest {
   catalogId: string;
+  colors?: Record<string, string>;
   /** site point to start from (null = where the walker stands) */
   at: Vec2 | null;
   /** plan heading the vehicle should face (null = the walker's / camera's) */
@@ -25,6 +26,8 @@ interface VehicleMenuState {
   /** a vehicle chosen outside walk mode, waiting for a click on the map */
   placing: string | null;
   request: VehicleRequest | null;
+  paints: Record<string, string>;
+  setPaint(id: string, color: string): void;
   setOpen(open: boolean): void;
   setPlacing(catalogId: string | null): void;
   /** ask for a vehicle (closes the picker, ends placing) */
@@ -39,9 +42,14 @@ export const useVehicles = create<VehicleMenuState>((set, get) => ({
   open: false,
   placing: null,
   request: null,
+  paints: {},
+  setPaint: (id, color) => set((s) => ({ paints: { ...s.paints, [id]: color } })),
   setOpen: (open) => set({ open }),
   setPlacing: (placing) => set({ placing, open: false }),
-  summon: (catalogId, at = null, heading = null) => set({ request: { catalogId, at, heading, seq: ++seq }, open: false, placing: null }),
+  summon: (catalogId, at = null, heading = null) => {
+    const body = get().paints[catalogId];
+    set({ request: { catalogId, at, heading, seq: ++seq, ...(body && { colors: { body } }) }, open: false, placing: null });
+  },
   done: (s) => {
     if (get().request?.seq === s) set({ request: null });
   },
