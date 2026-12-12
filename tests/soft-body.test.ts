@@ -131,3 +131,24 @@ it.each(cars)('couples %s to Rapier, deforms its visible mesh and restores the h
     r.physics.dispose();
   }
 });
+
+it.each(cars)('records a fresh, repeatable slow-motion trace at every selectable speed on %s', async id => {
+  const { recordImpact } = await import('../src/dev/shellLab');
+  const r = await driveCourse(id);
+  try {
+    let previous = 0;
+    for (const speed of [20, 40, 60, 80, 100]) {
+      const { frames, hit } = recordImpact(r, speed);
+      expect(hit).toBeGreaterThan(0);
+      const last = frames.at(-1)!;
+      expect(frames[0].peak).toBe(0);
+      expect(last.peak).toBeGreaterThan(previous - 0.5);
+      expect(last.peak).toBeGreaterThan(last.cm);
+      previous = last.peak;
+    }
+    const again = recordImpact(r, 20);
+    expect(again.frames.at(-1)!.peak).toBeLessThan(15);
+  } finally {
+    r.physics.dispose();
+  }
+});

@@ -48,7 +48,7 @@ export async function openLab(root: HTMLElement) {
     <button id="again">התחלה מחדש · R</button><a href="./">חזרה למשחק</a></header>
     <aside><strong>טוען…</strong><output></output><div>מהלך מתלים במ״מ</div><section><span></span><span></span><span></span><span></span></section></aside>
     <div class="crush" hidden><button id="impact">מבחן פגיעה בהילוך איטי</button>
-    <div id="depth"></div><meter min="0" max="40" value="0" aria-label="עיוות המרכב בסנטימטרים"></meter></div>
+    <div id="depth"></div><meter min="0" max="40" value="0" aria-label="עיוות המרכב בסנטימטרים"></meter><a href="?view=shell">צפייה ברשת הפיזיקלית</a></div>
     <footer><button data-key="KeyW">גז</button><button data-key="KeyS">בלם / אחורה</button><button data-key="KeyD">→</button><button data-key="KeyA">←</button><button data-key="Space">בלם יד</button>
     <small>W/S גז ובלם · A/D היגוי · רווח לבלם יד · איתות בפסיק ובנקודה · גרירה לסיבוב בתצוגת הרכב</small></footer></div>`;
   const lab = root.querySelector<HTMLElement>('#lab')!;
@@ -56,7 +56,13 @@ export async function openLab(root: HTMLElement) {
   const speed = lab.querySelector('strong')!,
     out = lab.querySelector('output')!;
   const gauges = Array.from(lab.querySelectorAll<HTMLSpanElement>('section span'));
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  const params = new URLSearchParams(location.search);
+  const diagram = params.get('view') === 'shell';
+  const probe = document.createElement('canvas');
+  if (diagram || !probe.getContext('webgl2', { antialias: true })) {
+    return (await import('./shellLab')).openShellLab(root, params, !diagram);
+  }
+  const renderer = new THREE.WebGLRenderer({ canvas: probe, antialias: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -70,7 +76,7 @@ export async function openLab(root: HTMLElement) {
   }
   size();
   window.addEventListener('resize', size);
-  const params = new URLSearchParams(location.search);
+
   model.selectedIndex = Math.max(0, cars.findIndex((id) => id.includes(params.get('driveLab') || '~')));
   lane.selectedIndex = lanes.findIndex((l) => l.x === Number(params.get('lane')));
   if (lane.selectedIndex < 0) lane.selectedIndex = 0;
@@ -199,6 +205,7 @@ export async function openLab(root: HTMLElement) {
   // damage (lamps, paint, wheel faults) through DriveSystem.
   const crush = lab.querySelector<HTMLElement>('.crush')!;
   const depth = lab.querySelector<HTMLElement>('#depth')!;
+  crush.querySelector('a')!.href = '?' + new URLSearchParams({ driveLab: cars[model.selectedIndex], lane: '16', view: 'shell' });
   const meter = lab.querySelector<HTMLMeterElement>('meter')!;
   const impact = lab.querySelector<HTMLButtonElement>('#impact')!;
   let skin: VehicleDamageView | undefined;
