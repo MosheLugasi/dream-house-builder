@@ -1,3 +1,5 @@
+import { VehicleDamageView } from '../render3d/drive/VehicleDamage';
+import type { VehicleSoftBody } from '../physics/softBody';
 import { audio } from '../audio';
 import { roadRig } from '../catalog/items/_roadDetails';
 import { driverCamera, CockpitView } from '../render3d/drive/CockpitView';
@@ -26,6 +28,11 @@ export async function openLab(root: HTMLElement) {
     #lab a{margin-inline-start:auto} #lab button:active{background:#0f7e74}
     #lab strong{font-size:29px;font-variant-numeric:tabular-nums;color:#68efcf}
     #lab output{font-variant-numeric:tabular-nums}
+    #lab .crush{position:absolute;right:2%;bottom:18px;display:grid;gap:6px;background:#0a192ce8;border-radius:15px;padding:12px 16px}
+    #lab .crush[hidden]{display:none}
+    #lab .crush button{background:#096962}
+    #lab .crush meter{width:100%;accent-color:#68efcf}
+    @media(max-width:660px){#lab .crush{font-size:12px;gap:2px;padding:6px;bottom:110px}}
     #lab section{display:grid;grid-template-columns:1fr 1fr;gap:5px;direction:ltr}
     #lab section span{border-radius:4px;padding:4px;background:#285867;text-align:center;font-size:13px}
     @media(min-width:661px) and (max-width:1120px){#lab header{font-size:13px;gap:6px;padding:8px}#lab header b{display:none}#lab header>*{padding:6px}}
@@ -40,6 +47,8 @@ export async function openLab(root: HTMLElement) {
     <button id="view">מצלמה · V</button><button id="door">דלת · O</button><button id="flash">אזהרה</button>
     <button id="again">התחלה מחדש · R</button><a href="./">חזרה למשחק</a></header>
     <aside><strong>טוען…</strong><output></output><div>מהלך מתלים במ״מ</div><section><span></span><span></span><span></span><span></span></section></aside>
+    <div class="crush" hidden><button id="impact">מבחן פגיעה בהילוך איטי</button>
+    <div id="depth"></div><meter min="0" max="40" value="0" aria-label="עיוות המרכב בסנטימטרים"></meter></div>
     <footer><button data-key="KeyW">גז</button><button data-key="KeyS">בלם / אחורה</button><button data-key="KeyD">→</button><button data-key="KeyA">←</button><button data-key="Space">בלם יד</button>
     <small>W/S גז ובלם · A/D היגוי · רווח לבלם יד · איתות בפסיק ובנקודה · גרירה לסיבוב בתצוגת הרכב</small></footer></div>`;
   const lab = root.querySelector<HTMLElement>('#lab')!;
@@ -98,6 +107,7 @@ export async function openLab(root: HTMLElement) {
     camera.fov = mode === 6 ? 78 : mode === 1 || mode === 5 ? 68 : mode >= 2 ? 22 : 52;
     history.replaceState(null, '', '?' + params.toString());
     camera.updateProjectionMatrix();
+    lab.querySelector<HTMLElement>('.crush')!.style.bottom = mode === 0 ? '210px' : '';
     lab.querySelector('aside')!.style.display = mode !== 0 ? 'none' : '';
   }
   changeView(mode);
@@ -185,14 +195,48 @@ export async function openLab(root: HTMLElement) {
       m.geometry.computeVertexNormals();
     }
   }
+  // Isolate the shell's response in the proving ground. The city adds secondary
+  // damage (lamps, paint, wheel faults) through DriveSystem.
+  const crush = lab.querySelector<HTMLElement>('.crush')!;
+  const depth = lab.querySelector<HTMLElement>('#depth')!;
+  const meter = lab.querySelector<HTMLMeterElement>('meter')!;
+  const impact = lab.querySelector<HTMLButtonElement>('#impact')!;
+  let skin: VehicleDamageView | undefined;
+  let shell: VehicleSoftBody | undefined;
+  let peak = 0, slow = false;
+  r.physics.impacts.add(e => {
+    if (!e.shell || e.kind !== 'player') return;
+    shell = e.shell;
+    skin ??= new VehicleDamageView(r.holder, scene, r.road.groundAt);
+    skin.bindShell(shell);
+  });
   const held = new Set<string>();
   let chase = 0;
   function reset() {
     held.clear();
+    slow = false;
+    peak = 0;
+    if (shell || lanes[lane.selectedIndex].x !== 16) {
+      skin?.restore();
+      skin = undefined;
+    }
+    shell = undefined;
+    r.physics.repairShell(cars[model.selectedIndex]);
+    crush.hidden = lanes[lane.selectedIndex].x !== 16;
     rig.reset();
     r.reset(lanes[lane.selectedIndex].x);
     chase = 0;
   }
+  impact.onclick = async () => {
+    impact.disabled = true;
+    await r.holder.userData.ready;
+    impact.disabled = false;
+    if (lanes[lane.selectedIndex].x !== 16) return;
+    reset();
+    changeView(3);
+    r.reset(16, 12, 60 / 3.6);
+    slow = true;
+  };
   lane.onchange = () => {
     params.set('lane', String(lanes[lane.selectedIndex].x));
     history.replaceState(null, '', '?' + params);
@@ -234,7 +278,8 @@ export async function openLab(root: HTMLElement) {
     scene.fog!.color.set(modeSky === 'clear' ? 0xc6dfea : 0x9baabb);
     (scene.fog as THREE.FogExp2).density = modeSky === 'clear' ? 0.0065 : 0.018;
     updateEffects(dt);
-    acc += dt;
+    if (slow && (r.state.z < 10 || (shell && !shell.active))) slow = false;
+    acc += slow && (r.state.z > 23.4 || shell) ? dt * 0.14 : dt;
     prev = now;
     while (acc >= 1 / 60) {
       r.tick(
@@ -244,6 +289,24 @@ export async function openLab(root: HTMLElement) {
         roadWetness.value,
       );
       acc -= 1 / 60;
+    }
+    if (!crush.hidden && !shell && r.holder.userData.roadModel === 'glb') {
+      skin ??= new VehicleDamageView(r.holder, scene, r.road.groundAt);
+      skin.warm();
+    }
+    skin?.update(dt);
+    if (!crush.hidden) {
+      let nowCm = 0;
+      if (shell) {
+        const p = shell.offset;
+        for (let i = 0; i < p.length; i += 3) {
+          nowCm = Math.max(nowCm, p[i]*p[i] + p[i+1]*p[i+1] + p[i+2]*p[i+2]);
+        }
+        nowCm = 100 * Math.sqrt(nowCm);
+      }
+      peak = Math.max(peak, nowCm);
+      depth.textContent = 'עיוות ' + nowCm.toFixed(1) + ' ס״מ · שיא ' + peak.toFixed(1) + ' ס״מ';
+      meter.value = nowCm;
     }
     const st = r.state;
     chase += Math.atan2(Math.sin(st.yaw - chase), Math.cos(st.yaw - chase)) * 0.16;

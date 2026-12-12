@@ -1,3 +1,4 @@
+import { VehicleSoftBody, type ShellImpact } from './softBody';
 import { MATERIALS } from './materials';
 import { releaseMotion } from './propResponse';
 import { brushScale } from './foliage';
@@ -42,6 +43,9 @@ type Role = 'prop' | 'vehicle' | 'traffic';
 
 interface Rec {
   chassis?: Chassis;
+  shell?: VehicleSoftBody;
+  shellHit?: ShellImpact;
+  refitted?: boolean;
   preY?: number;
   id: string;
   role: Role;
@@ -856,6 +860,21 @@ export class PhysicsWorld implements WalkPhysics {
       this.breakLoose();
       this.collectHits();
     }
+    // Apply the strongest measured impulse once. Shape changes happen outside
+    // Rapier's callbacks and only when a deformed frame has come to rest.
+    for (const r of this.planar) {
+      if (r.shellHit && r.hit) {
+        const p = r.profile;
+        const shell = r.shell ??= new VehicleSoftBody(p.hx, p.hy, p.hz, p.mass, p.cx, p.cy, p.cz);
+        shell.strike(r.shellHit);
+        r.hit.shell = shell;
+        r.hit.local = { x: r.shellHit.x + p.cx, y: r.shellHit.y + p.cy, z: r.shellHit.z + p.cz };
+      }
+      r.shellHit = undefined;
+      if (!r.shell?.active) continue;
+      r.shell.advance(dt);
+      if (!r.shell.active) this.refitShell(r, r.shell);
+    }
     this.writeBack();
     if (this.settle.length) this.settleDown();
     this.awayTimer -= dt;
@@ -1108,7 +1127,10 @@ export class PhysicsWorld implements WalkPhysics {
       speed *= keep;
       const ev = this.event(hitter, r, r.collider.handle, Math.hypot(hitter.pre.vx, hitter.pre.vz) * (1 - keep), r.load, r.loadX, r.loadY, r.loadZ);
       ev.broke = true;
-      if (!hitter.hit || hitter.hit.dv <= ev.dv) hitter.hit = ev;
+      if (!hitter.hit || hitter.hit.dv <= ev.dv) {
+        hitter.hit = ev;
+        hitter.shellHit = undefined;
+      }
     } else if (hitter) {
       const v = hitter.body.linvel();
       speed = Math.hypot(v.x, v.z);
@@ -1155,29 +1177,36 @@ export class PhysicsWorld implements WalkPhysics {
       let px = 0;
       let py = 0;
       let pz = 0;
+      let spread = 0;
       this.world.contactPairsWith(r.collider, (c2) => {
         let imp = 0;
         this.world.contactPair(r.collider, c2, (m) => {
           const k = m.numSolverContacts();
-          for (let i = 0; i < m.numContacts(); i++) imp += m.contactImpulse(i);
-          if (imp > best && k > 0) {
+          let manifoldImpulse = 0;
+          for (let i = 0; i < m.numContacts(); i++) manifoldImpulse += m.contactImpulse(i);
+          if (!k || manifoldImpulse <= imp) return;
+          imp = manifoldImpulse;
+          if (imp > best) {
             // the middle of the contact patch (a flat hit touches at both corners: the dent goes between them)
             let n = 0;
             let sx = 0;
             let sy = 0;
             let sz = 0;
+            let radius2 = 0;
             for (let i = 0; i < k; i++) {
               const pt = m.solverContactPoint(i);
               if (!pt) continue;
               sx += pt.x;
               sy += pt.y;
               sz += pt.z;
+              radius2 += pt.x * pt.x + pt.z * pt.z;
               n++;
             }
             if (n) {
               px = sx / n;
               py = sy / n;
               pz = sz / n;
+              spread = Math.sqrt(Math.max(0, radius2 / n - px * px - pz * pz));
             }
           }
         });
@@ -1208,6 +1237,60 @@ export class PhysicsWorld implements WalkPhysics {
         continue;
       }
       r.hit = this.event(r, other, otherCol, dv, dv * r.profile.mass, px, py, pz);
+      r.shellHit = undefined;
+      if (r.profile.planar && best > 0 && dv > 1.2) {
+        const p = r.body.translation(this.sp), q = r.body.rotation(this.sq);
+        this.q3.set(q.x, q.y, q.z, q.w).invert();
+        const local = this.v3.set(px - p.x, py - p.y, pz - p.z).applyQuaternion(this.q3);
+        const x = local.x - r.profile.cx, y = local.y - r.profile.cy, z = local.z - r.profile.cz;
+        const material = r.hit.otherMaterial;
+        const transfer = material === 'soft' || material === 'fabric' ? 0.28 :
+          material === 'rubber' || material === 'plastic' ? 0.55 : material === 'wood' ? 0.82 : 1;
+        const impulse = this.v3.set(v.x - r.pre.vx, r.chassis ? v.y - (r.preY ?? v.y) : 0, v.z - r.pre.vz)
+          .applyQuaternion(this.q3).multiplyScalar(r.profile.mass * transfer);
+        r.shellHit = { x, y, z, jx: impulse.x, jy: impulse.y, jz: impulse.z, spread };
+      }
+    }
+  }
+
+  // Refit a rounded convex outline to the crushed perimeter. Vertical averaging
+  // keeps small creases off the collision hull and preserves ground clearance.
+  private refitShell(r: Rec, shell: VehicleSoftBody): void {
+    const { hx, hy, hz, nx, ny, nz, origin, offset } = shell;
+    const radius = 0.08;
+    const vertices: number[] = [];
+    let change = 0;
+    for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
+      if (x && z && x < nx - 1 && z < nz - 1) continue;
+      const i = (x + z * nx * ny) * 3;
+      let dx = 0, dz = 0;
+      for (let y = 0; y < ny; y++) {
+        dx += offset[i + 3 * nx * y] / ny;
+        dz += offset[i + 3 * nx * y + 2] / ny;
+      }
+      change = Math.max(change, Math.abs(dx), Math.abs(dz));
+      const ax = Math.max(0.05, hx - radius), az = Math.max(0.05, hz - radius);
+      const px = Math.max(-ax, Math.min(ax, origin[i] * ax / hx + dx));
+      const pz = Math.max(-az, Math.min(az, origin[i+2] * az / hz + dz));
+      const py = Math.max(0.05, hy - radius);
+      vertices.push(px, -py, pz, px, py, pz);
+    }
+    if (change < 0.008 && !r.refitted) return;
+    r.collider.setShape(new RAPIER.RoundConvexPolyhedron(Float32Array.from(vertices), null, radius));
+    r.refitted = true;
+    r.body.recomputeMassPropertiesFromColliders();
+  }
+
+  repairShell(id: string): void {
+    const r = this.recs.get(id);
+    if (!r?.shell) return;
+    r.shell = undefined;
+    r.shellHit = undefined;
+    if (r.refitted) {
+      const { hx, hy, hz } = r.profile;
+      r.collider.setShape(new RAPIER.RoundCuboid(Math.max(0.05, hx-0.08), Math.max(0.05, hy-0.08), Math.max(0.05, hz-0.08), 0.08));
+      r.body.recomputeMassPropertiesFromColliders();
+      r.refitted = false;
     }
   }
 
@@ -1350,6 +1433,7 @@ export class PhysicsWorld implements WalkPhysics {
 
   resetAll(): void {
     for (const r of this.recs.values()) {
+      this.repairShell(r.id);
       if (r.role === 'traffic' || r.driven) continue;
       this.resetRec(r);
     }

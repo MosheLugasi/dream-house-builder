@@ -1,3 +1,5 @@
+import { ShellSkin } from './ShellSkin';
+import type { VehicleSoftBody } from '../../physics/softBody';
 import * as THREE from 'three';
 import type { WheelPart } from '../../catalog/types';
 import { VM } from '../../catalog/items/_vehicleParts';
@@ -56,6 +58,7 @@ interface Panel {
   scuff: THREE.Mesh | null;
   scuffCol: THREE.BufferAttribute | null;
   dirty: boolean;
+  touched: Uint8Array;
   /** vertex range touched since the last upload */
   lo: number;
   hi: number;
@@ -140,7 +143,10 @@ export class VehicleDamageView {
   readonly cx: number;
   readonly cz: number;
   readonly bottom: number;
+  private skin: ShellSkin | null = null;
   private panels: Panel[] | null = null;
+  private pending: Panel[] = [];
+  private prepared = 0;
   private meshes: Array<{ mesh: THREE.Mesh; part: VehiclePart }> = [];
   private pressing: Pressing[] = [];
   private debris: Debris[] = [];
@@ -165,7 +171,7 @@ export class VehicleDamageView {
     private readonly scene: THREE.Object3D,
     private readonly groundAt: (x: number, z: number) => number,
   ) {
-    this.body = (holder.userData.body as THREE.Object3D | undefined) ?? holder.children[0] ?? holder;
+    this.body = (holder.userData.body as THREE.Object3D | undefined) ?? (holder.userData.wheels ? holder : holder.children[0] ?? holder);
     this.lightsApi = (this.body.userData.vehicleLights ?? holder.userData.vehicleLights ?? null) as VehicleDamageView['lightsApi'];
     // the meshes of the body, without the wheels (they turn) and the far level of detail
     const skip = new Set<THREE.Object3D>();
@@ -174,7 +180,7 @@ export class VehicleDamageView {
       if (w.steer) skip.add(w.steer);
     }
     const visit = (o: THREE.Object3D) => {
-      if (skip.has(o) || o.name === 'character') return;
+      if (skip.has(o) || o.name === 'character' || o.name === 'contact') return;
       if ((o as THREE.LOD).isLOD) {
         const first = (o as THREE.LOD).levels[0]?.object;
         if (first) visit(first);
@@ -250,7 +256,7 @@ export class VehicleDamageView {
   }
 
   get busy(): boolean {
-    return this.pressing.length > 0 || this.repairT >= 0 || this.debris.some((d) => !d.rest);
+    return !!this.skin?.shell.active || this.pressing.length > 0 || this.repairT >= 0 || this.debris.some((d) => !d.rest);
   }
 
   get repairing(): boolean {
@@ -277,11 +283,23 @@ export class VehicleDamageView {
 
   private prepare(): Panel[] {
     if (this.panels) return this.panels;
-    this.holder.updateWorldMatrix(true, true);
+    this.warm(this.meshes.length);
+    this.panels = this.pending;
+    this.pending = [];
+    for (const p of this.panels) p.mesh.geometry = p.geo;
+    return this.panels;
+  }
+
+  // Amortize CPU copies for the player's detailed car. Keep drawing the shared
+  // model until a real impact and never prepare the entire parked fleet.
+  warm(limit = 1): void {
+    if (this.prepared >= this.meshes.length) return;
+    this.holder.updateWorldMatrix(true, false);
     tmpInv.copy(this.holder.matrixWorld).invert();
-    const panels: Panel[] = [];
-    for (const { mesh, part } of this.meshes) {
+    while (limit-- > 0 && this.prepared < this.meshes.length) {
+      const { mesh, part } = this.meshes[this.prepared++];
       if (part === 'interior') continue;
+      mesh.updateWorldMatrix(true, false);
       const shared = mesh.geometry;
       const srcPos = shared.getAttribute('position');
       const srcNrm = shared.getAttribute('normal') as THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined;
@@ -328,8 +346,7 @@ export class VehicleDamageView {
       const lin = new THREE.Matrix3().setFromMatrix4(toVeh);
       const toGeo = lin.clone().invert();
       const toGeoN = lin.clone().transpose();
-      mesh.geometry = geo;
-      panels.push({
+      this.pending.push({
         mesh,
         part,
         shared,
@@ -347,12 +364,12 @@ export class VehicleDamageView {
         scuff: null,
         scuffCol: null,
         dirty: false,
+        touched: new Uint8Array(n),
         lo: n,
         hi: -1,
       });
     }
-    this.panels = panels;
-    return panels;
+
   }
 
   private scuffOf(p: Panel): THREE.BufferAttribute | null {
@@ -386,8 +403,16 @@ export class VehicleDamageView {
 
   // ---- damage ----------------------------------------------------------------------------------
 
+  bindShell(shell: VehicleSoftBody): void {
+    if (this.skin?.shell === shell) return;
+    this.skin = new ShellSkin(shell, this.prepare(), this.cx, this.cz);
+  }
+
   /** press a dent in (animated over a few frames) and scuff the paint around it */
   dent(d: Dent, scuff: number): void {
+    // The space frame supplies bulk motion. Retain only short-wavelength
+    // sheet-metal wrinkles and paint damage on top of the physical shape.
+    if (this.skin) d = { ...d, depth: d.depth * 0.18, radius: d.radius * 0.8 };
     const panels = this.prepare();
     const maxPush = MAX_PUSH * this.dims.w;
     const job: Pressing = { t: 0, done: 0, parts: [] };
@@ -400,7 +425,7 @@ export class VehicleDamageView {
       const tilt: number[] = [];
       const loc = p.local;
       const dsp = p.disp;
-      const col = scuff > 0 ? this.scuffOf(p) : null;
+      let col: THREE.BufferAttribute | null = null;
       for (let i = 0; i < n; i++) {
         const k = i * 3;
         const x = loc[k] + dsp[k] - d.x;
@@ -419,6 +444,7 @@ export class VehicleDamageView {
         // never through the cabin: the push is capped
         const already = dsp[k] * d.nx + dsp[k + 2] * d.nz;
         depth = Math.max(0, Math.min(depth, maxPush - already));
+        if (!idx.length && scuff > 0) col = this.scuffOf(p);
         idx.push(i);
         push.push(d.nx * depth, -depth * 0.12 * w, d.nz * depth);
         if (p.localN) {
@@ -635,6 +661,7 @@ export class VehicleDamageView {
 
   private touch(p: Panel, i: number): void {
     p.dirty = true;
+    p.touched[i] = 1;
     if (i < p.lo) p.lo = i;
     if (i > p.hi) p.hi = i;
   }
@@ -647,6 +674,7 @@ export class VehicleDamageView {
   // ---- per frame -------------------------------------------------------------------------------
 
   update(dt: number): void {
+    if (this.repairT < 0) this.skin?.update();
     // dents pressing in
     for (let j = 0; j < this.pressing.length; j++) {
       const job = this.pressing[j];
@@ -687,6 +715,7 @@ export class VehicleDamageView {
           p.scuffCol.needsUpdate = true;
         }
         p.dirty = true;
+        p.touched.fill(1);
         p.lo = 0;
         p.hi = p.local.length / 3 - 1;
       }
@@ -732,35 +761,32 @@ export class VehicleDamageView {
     const nrm = p.nrm ? (p.nrm.array as Float32Array) : null;
     const e = p.toGeo.elements;
     const en = p.toGeoN.elements;
+    const { disp, base, baseN, localN, bend, touched } = p;
     for (let i = p.lo; i <= p.hi; i++) {
+      if (!touched[i]) continue;
+      touched[i] = 0;
       const k = i * 3;
-      const dx = p.disp[k];
-      const dy = p.disp[k + 1];
-      const dz = p.disp[k + 2];
-      pos[k] = p.base[k] + e[0] * dx + e[3] * dy + e[6] * dz;
-      pos[k + 1] = p.base[k + 1] + e[1] * dx + e[4] * dy + e[7] * dz;
-      pos[k + 2] = p.base[k + 2] + e[2] * dx + e[5] * dy + e[8] * dz;
-      if (nrm && p.localN && p.bend && p.baseN) {
-        const bx = p.bend[k];
-        const by = p.bend[k + 1];
-        const bz = p.bend[k + 2];
+      const dx = disp[k];
+      const dy = disp[k + 1];
+      const dz = disp[k + 2];
+      pos[k] = base[k] + e[0] * dx + e[3] * dy + e[6] * dz;
+      pos[k + 1] = base[k + 1] + e[1] * dx + e[4] * dy + e[7] * dz;
+      pos[k + 2] = base[k + 2] + e[2] * dx + e[5] * dy + e[8] * dz;
+      if (nrm && localN && bend && baseN) {
+        const bx = bend[k];
+        const by = bend[k + 1];
+        const bz = bend[k + 2];
         if (bx === 0 && by === 0 && bz === 0) {
-          nrm[k] = p.baseN[k];
-          nrm[k + 1] = p.baseN[k + 1];
-          nrm[k + 2] = p.baseN[k + 2];
+          nrm[k] = baseN[k];
+          nrm[k + 1] = baseN[k + 1];
+          nrm[k + 2] = baseN[k + 2];
           continue;
         }
-        let nx = p.localN[k] + bx;
-        let ny = p.localN[k + 1] + by;
-        let nz = p.localN[k + 2] + bz;
-        let l = Math.hypot(nx, ny, nz) || 1;
-        nx /= l;
-        ny /= l;
-        nz /= l;
+        const nx = localN[k] + bx, ny = localN[k+1] + by, nz = localN[k+2] + bz;
         const gx = en[0] * nx + en[3] * ny + en[6] * nz;
         const gy = en[1] * nx + en[4] * ny + en[7] * nz;
         const gz = en[2] * nx + en[5] * ny + en[8] * nz;
-        l = Math.hypot(gx, gy, gz) || 1;
+        const l = Math.sqrt(gx*gx + gy*gy + gz*gz) || 1;
         nrm[k] = gx / l;
         nrm[k + 1] = gy / l;
         nrm[k + 2] = gz / l;
@@ -785,6 +811,7 @@ export class VehicleDamageView {
 
   /** put the vehicle back as built at once (repair done, walk mode over, vehicle gone) */
   restore(): void {
+    this.skin = null;
     this.pressing.length = 0;
     this.repairT = -1;
     if (this.panels) {
@@ -798,6 +825,8 @@ export class VehicleDamageView {
       }
     }
     this.panels = null;
+    this.prepared = 0;
+    this.pending = [];
     for (const o of this.hidden) o.visible = true;
     this.hidden.length = 0;
     for (const d of this.debris) {

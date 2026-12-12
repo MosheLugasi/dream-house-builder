@@ -58,6 +58,7 @@ export function isRepairSpot(def: FurnitureDef): boolean {
 export class DriveSystem {
   readonly group = new THREE.Group();
   readonly skids = new SkidMarks();
+  private prepared?: VehicleDamageView;
   private wrecks = new Map<string, Wreck>();
   private lamped = new Map<THREE.Object3D, Lamped | null>();
   private time = 0;
@@ -84,7 +85,10 @@ export class DriveSystem {
     const w = this.wreckOf(e.id);
     if (!w) return;
     const view = w.view;
-    view.toVehicle(tmp.set(e.x, e.y, e.z), tmp);
+    if (view.repairing) view.restore();
+    if (e.shell) view.bindShell(e.shell);
+    if (e.local) tmp.set(e.local.x - view.cx, e.local.y, e.local.z - view.cz);
+    else view.toVehicle(tmp.set(e.x, e.y, e.z), tmp);
     const opts = optionsOf(w.cls);
     const hit = applyImpact(w.state, view.dims, { x: tmp.x, y: tmp.y - view.bottom, z: tmp.z, dv: e.dv, otherMaterial: e.otherMaterial }, opts);
     if (hit.amount > 0.3 && (hit.zone === 'left' || hit.zone === 'right')) {
@@ -134,7 +138,10 @@ export class DriveSystem {
     if (!v || !v.holder.parent) return null;
     const cls = vehicleClass(v.def);
     if (!cls) return null; // bicycles, scooters, boards: nothing to dent
-    const w: Wreck = { v, cls, state: newDamage(), view: new VehicleDamageView(v.holder, this.group, (x, z) => this.walk.world.groundAt(x, z)), away: 0, smokeT: 0 };
+    const view = this.prepared?.holder === v.holder ? this.prepared :
+      new VehicleDamageView(v.holder, this.group, (x, z) => this.walk.world.groundAt(x, z));
+    if (view === this.prepared) this.prepared = undefined;
+    const w: Wreck = { v, cls, state: newDamage(), view, away: 0, smokeT: 0 };
     this.wrecks.set(id, w);
     return w;
   }
@@ -142,6 +149,7 @@ export class DriveSystem {
   private drop(id: string): void {
     const w = this.wrecks.get(id);
     if (!w) return;
+    this.walk.physics?.repairShell(id);
     w.view.restore();
     this.wrecks.delete(id);
   }
@@ -166,6 +174,7 @@ export class DriveSystem {
       if (how === 'key') useWalk.getState().toast('🚗 הרכב במצב מצוין – אין מה לתקן');
       return false;
     }
+    this.walk.physics?.repairShell(w.v.id);
     w.state = newDamage();
     w.view.repair();
     if (how !== 'quiet') {
@@ -184,6 +193,14 @@ export class DriveSystem {
     this.skids.update(dt);
     const walk = this.walk;
     const me = walk.currentVehicle;
+    if (this.prepared && this.prepared.holder !== me?.holder) this.prepared = undefined;
+    if (me && !this.wrecks.has(me.id) && Math.abs(walk.vehicleSpeed) > 0.4) {
+      const body = me.holder.userData.body ?? me.holder;
+      if (body.userData.roadModel === 'glb') {
+        this.prepared ??= new VehicleDamageView(me.holder, this.group, (x, z) => walk.world.groundAt(x, z));
+        this.prepared.warm();
+      }
+    }
     if (me && walk.world.foliage && Math.abs(walk.vehicleSpeed) > 2 && Math.random() < dt * 12) {
       const { position: p, rotation: q } = me.holder;
       const size = me.def.size;
@@ -332,6 +349,7 @@ export class DriveSystem {
 
   /** Walk mode is over (or the world was rebuilt): every vehicle as built, no marks. */
   reset(): void {
+    this.prepared = undefined;
     for (const id of [...this.wrecks.keys()]) this.drop(id);
     this.skids.clear();
     this.wake.fill(0);

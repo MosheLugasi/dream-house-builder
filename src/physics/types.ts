@@ -50,6 +50,9 @@ export interface ImpactEvent {
   mass: number;
   /** an anchored thing (lamp post, sign) was knocked loose by this hit */
   broke?: boolean;
+  /** Physical shell and contact in the vehicle frame at the instant of impact. */
+  shell?: import('./softBody').VehicleSoftBody;
+  local?: { x: number; y: number; z: number };
 }
 
 /** A placed catalog item of the walk world that may become a rigid body. */
@@ -110,5 +113,6 @@ export interface WalkPhysics {
   setEnabled(id: string, on: boolean): void;
   /** put everything back where it was placed */
   resetAll(): void;
+  repairShell(id: string): void;
   dispose(): void;
 }
