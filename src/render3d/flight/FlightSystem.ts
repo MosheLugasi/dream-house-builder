@@ -43,6 +43,7 @@ import { SKIRT } from './Horizon';
 
 /** What the flight system needs from the engine. */
 export interface FlightEnv {
+  strikeProp?(id:string,vx:number,vz:number,mass:number,height:number):number|null;
   /** the current walk world */
   world(): WalkWorld;
   /** water at a plan point (floats land, wheels splash) */
@@ -592,6 +593,16 @@ export class FlightSystem implements FlightHooks {
           const s2 = Math.sin(b.rotation);
           n = v3(-sy * s2, 0, sy * c2);
           depth = py;
+        }
+        if (b.id && this.env.strikeProp && this.params) {
+          const loss = this.env.strikeProp(b.id,s.v.x,s.v.z,this.params.mass,w.y);
+          if (loss !== null) {
+            const dv = Math.hypot(s.v.x,s.v.z)*loss;
+            s.v.x *= 1-loss;
+            s.v.z *= 1-loss;
+            if (dv>.5) this.bump(dv,w);
+            continue;
+          }
         }
         const push = Math.min(depth + 0.05, 3);
         s.p.x += n.x * push;

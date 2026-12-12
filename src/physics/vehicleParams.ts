@@ -1,3 +1,4 @@
+import { MATERIALS } from './materials';
 import type { FurnitureDef, VehicleSpec } from '../catalog/types';
 
 /**
@@ -494,16 +495,14 @@ export function easyCap(p: Pick<VehicleParams, 'cls' | 'topSpeed'>): number {
 }
 
 /** What the ground is made of under a wheel (from the walk world's surface). */
-export type GroundKind = 'asphalt' | 'stone' | 'tile' | 'wood' | 'carpet' | 'metal' | 'grass' | 'dirt' | 'sand' | 'water';
+export type GroundKind = 'ice' | 'asphalt' | 'stone' | 'tile' | 'wood' | 'carpet' | 'metal' | 'grass' | 'dirt' | 'sand' | 'water';
 
-const GRIP: Record<GroundKind, number> = { asphalt: 1, stone: 0.92, tile: 0.72, wood: 0.8, carpet: 0.75, metal: 0.72, grass: 0.62, dirt: 0.68, sand: 0.5, water: 0.35 };
-const ROLL: Record<GroundKind, number> = { asphalt: 1, stone: 1.2, tile: 1, wood: 1.3, carpet: 2.5, metal: 1, grass: 4.5, dirt: 3.5, sand: 9, water: 12 };
-const LOOSE: Record<GroundKind, boolean> = { asphalt: false, stone: false, tile: false, wood: false, carpet: false, metal: false, grass: true, dirt: true, sand: true, water: false };
+const LOOSE: Record<GroundKind, boolean> = { ice: false, asphalt: false, stone: false, tile: false, wood: false, carpet: false, metal: false, grass: true, dirt: true, sand: true, water: false };
 
 /** Grip multiplier and rolling resistance coefficient of a vehicle's tyres on a kind of ground. */
 export function groundTraction(p: Pick<VehicleParams, 'rolling' | 'offroad'>, g: GroundKind): { grip: number; rolling: number } {
   const loose = LOOSE[g];
-  const grip = loose ? GRIP[g] + (1 - GRIP[g]) * p.offroad * 0.65 : GRIP[g];
-  const roll = p.rolling * (loose ? 1 + (ROLL[g] - 1) * (1 - p.offroad * 0.6) : ROLL[g]);
+  const grip = loose ? MATERIALS[g].grip + (1 - MATERIALS[g].grip) * p.offroad * 0.65 : MATERIALS[g].grip;
+  const roll = p.rolling * (loose ? 1 + (MATERIALS[g].rolling - 1) * (1 - p.offroad * 0.6) : MATERIALS[g].rolling);
   return { grip, rolling: roll };
 }

@@ -55,7 +55,7 @@ export interface DamageImpact {
   /** velocity change of the vehicle, m/s */
   dv: number;
   /** what it hit is made of (soft things barely scratch) */
-  otherMaterial?: 'metal' | 'wood' | 'plastic' | 'stone' | 'soft' | 'glass';
+  otherMaterial?: import('./profile').PhysMaterial;
 }
 
 /** A dent to press into the body (vehicle coordinates). */
@@ -128,7 +128,7 @@ export function newDamage(): DamageState {
 
 /** How hard a hit is for the body, 0..1, from the velocity change and what was hit. */
 export function hitSeverity(dv: number, otherMaterial?: DamageImpact['otherMaterial']): number {
-  const soft = otherMaterial === 'soft' ? 0.3 : otherMaterial === 'plastic' ? 0.6 : otherMaterial === 'wood' ? 0.85 : 1;
+  const soft = otherMaterial === 'soft' || otherMaterial === 'fabric' ? 0.3 : otherMaterial === 'rubber' ? 0.42 : otherMaterial === 'plastic' ? 0.6 : otherMaterial === 'wood' ? 0.85 : 1;
   return clamp(((dv - DENT_DV) / (FULL_DV - DENT_DV)) * soft, 0, 1);
 }
 

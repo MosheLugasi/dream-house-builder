@@ -396,7 +396,7 @@ export interface PhysicsSpec {
   /** 0..1.5 */
   friction?: number;
   /** what it sounds / sparkles like when hit */
-  material?: 'metal' | 'wood' | 'plastic' | 'stone' | 'soft' | 'glass';
+  material?: 'metal' | 'wood' | 'plastic' | 'stone' | 'soft' | 'glass' | 'rubber' | 'fabric' | 'concrete';
 }
 
 export interface PetSpec {

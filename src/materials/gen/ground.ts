@@ -365,3 +365,17 @@ export function water(n: number, w: number, h: number): Surface {
   s.uniformRough = 0.06;
   return s;
 }
+
+export function ice(n:number,w:number,h:number):Surface {
+ const s=newSurface(n,w,h);
+ const haze=fbm(n,4,4,5,1229,.58);
+ for(let i=0;i<haze.length;i++){
+ const a=haze[i];
+ s.rgba[i*4]=137+78*a;
+ s.rgba[i*4+1]=191+44*a;
+ s.rgba[i*4+2]=216+34*a;
+ s.height[i]=a*.6;
+ }
+ s.uniformRough=.19;
+ return s;
+}

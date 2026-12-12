@@ -18,6 +18,7 @@ const MAX_STEP = 2.2;
 
 /** what a mark multiplies the ground's colour with (rgb) at full strength (a) */
 const TINT: Record<GroundKind, [number, number, number, number]> = {
+  ice: [0.65,0.77,0.85,0.16],
   asphalt: [0.12, 0.12, 0.12, 0.85],
   stone: [0.25, 0.25, 0.25, 0.6],
   tile: [0.3, 0.3, 0.3, 0.5],

@@ -183,5 +183,24 @@ export function sampleProject(): Project {
   // two airfields outside the ring highway and helipads on two roofs
   installAirfields(p);
 
+  // An observation park on the city side of the eastern apron, outside
+  // the flight strip. Keep the through route at y=45 unobstructed.
+  area(427,-67,452,-10,'pavers');
+  area(429,-63,450,-30,'ice');
+  area(427,-8,452,31,'grass');
+  const terminal = (key:string,catalogId:string,x:number,y:number,rotation=0) =>
+    site.props.push({id:'air-park-'+key,catalogId,x,y,rotation,elevation:0});
+  for (let i=0;i<6;i++) terminal('slalom-'+i,'race-cone',439+(i%2?3:-3),-59+5*i);
+  terminal('bench','street-bench',444,-17,-Math.PI/2);
+  terminal('picnic','picnic-table',435,-18);
+  terminal('slide','slide',435,5);
+  terminal('bounce','trampoline',444,7);
+  terminal('swings','swing-set',435,19);
+  terminal('trees-a','tree',448,24);
+  terminal('trees-b','tree',430,11);
+  terminal('water','drinking-fountain',447,-12);
+  terminal('bike','kids-bike',433,-24);
+  terminal('scooter','kick-scooter',435,-24);
+
   return p;
 }

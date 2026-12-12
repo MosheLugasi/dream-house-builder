@@ -1,3 +1,4 @@
+import { MATERIALS } from '../../physics/materials';
 import * as THREE from 'three';
 import type { FurnitureDef, WheelPart } from '../../catalog/types';
 import type { PlanarVelocity } from '../../physics/drive';
@@ -184,7 +185,7 @@ export class MotorDriver {
         l.part.steer.rotation.y = sprung && Math.abs(this.steer) > 1e-4 ?
           -Math.atan(base / (base / Math.tan(this.steer) + w.x)) : -this.steer;
       }
-      l.node.position.y = l.baseY + (airborne && !sprung ? -0.04 : w.travel);
+      l.node.position.y = l.baseY + (airborne && !sprung ? -0.04 : w.travel) - (!airborne && this.groundUnder(l.sim)==='sand' ? MATERIALS.sand.sink : 0);
     }
   }
 

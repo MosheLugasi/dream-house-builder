@@ -1,4 +1,5 @@
 import type { FurnitureCategory, FurnitureDef, ItemSize, PhysicsSpec } from '../catalog/types';
+import { MATERIALS } from './materials';
 import { classMass } from './vehicleParams';
 
 /**
@@ -15,6 +16,7 @@ export interface PhysicsProfile {
   /** kg (0 for static / none) */
   mass: number;
   /** collider: half extents and centre, item-local (origin on the floor, front +Z) */
+  round?: boolean;
   hx: number;
   hy: number;
   hz: number;
@@ -80,10 +82,10 @@ export const OVERRIDES: Record<string, PhysicsSpec> = {
   'garden-lamp': { body: 'anchored', mass: 45, breakImpulse: 2600, material: 'metal' },
   'amuse-lamp-post': { body: 'anchored', mass: 140, breakImpulse: 5000, material: 'metal' },
   'traffic-light': { body: 'anchored', mass: 110, breakImpulse: 5000, material: 'metal' },
-  'stop-sign': { body: 'anchored', mass: 30, breakImpulse: 3000, material: 'metal' },
-  'crosswalk-sign': { body: 'anchored', mass: 30, breakImpulse: 3000, material: 'metal' },
-  'parking-sign': { body: 'anchored', mass: 30, breakImpulse: 3000, material: 'metal' },
-  'street-name-sign': { body: 'anchored', mass: 35, breakImpulse: 3200, material: 'metal' },
+  'stop-sign': { body: 'anchored', mass: 30, breakImpulse: 950, material: 'metal' },
+  'crosswalk-sign': { body: 'anchored', mass: 30, breakImpulse: 950, material: 'metal' },
+  'parking-sign': { body: 'anchored', mass: 30, breakImpulse: 950, material: 'metal' },
+  'street-name-sign': { body: 'anchored', mass: 35, breakImpulse: 1050, material: 'metal' },
   flagpole: { body: 'anchored', mass: 90, breakImpulse: 4500, material: 'metal' },
   'corner-flag': { body: 'anchored', mass: 3, breakImpulse: 150, material: 'plastic' },
   bollard: { body: 'anchored', mass: 120, breakImpulse: 14000, material: 'metal', restitution: 0.15 },
@@ -94,12 +96,15 @@ export const OVERRIDES: Record<string, PhysicsSpec> = {
   'trash-bin': { body: 'dynamic', mass: 14, material: 'plastic', restitution: 0.35 },
   'recycling-bins': { body: 'dynamic', mass: 40, material: 'plastic', restitution: 0.3 },
   'race-cone': { body: 'dynamic', mass: 2.5, material: 'plastic', restitution: 0.45 },
-  'race-tire-stack': { body: 'dynamic', mass: 45, material: 'soft', restitution: 0.55 },
+  'race-tire-stack': { body: 'dynamic', mass: 45, material: 'rubber', restitution: 0.55 },
   'crowd-barrier': { body: 'dynamic', mass: 18, material: 'metal' },
   'shopping-cart': { body: 'dynamic', mass: 16, material: 'metal', restitution: 0.3 },
   'bike-rack': { body: 'dynamic', mass: 35, material: 'metal' },
   'picnic-table': { body: 'dynamic', mass: 60, material: 'wood' },
-  planter: { body: 'static', material: 'stone' },
+  planter: { body: 'dynamic', material: 'concrete' },
+  'plant-small': { body: 'dynamic', material: 'stone' },
+  'plant-large': { body: 'dynamic', material: 'stone' },
+  'plant-snake': { body: 'dynamic', material: 'stone' },
   'stone-wall': { body: 'static', material: 'stone' },
   'farm-hay-bale': { body: 'dynamic', mass: 25, material: 'soft' },
   'farm-crates': { body: 'dynamic', mass: 12, material: 'wood' },
@@ -134,6 +139,9 @@ const CAT_MATERIAL: Partial<Record<FurnitureCategory, PhysMaterial>> = {
 /** Guess the material from the id first (a "plastic chair" in the living room), then the category. */
 export function inferMaterial(def: FurnitureDef): PhysMaterial {
   const id = def.id;
+  if (/rubber|tire|tyre/.test(id)) return 'rubber';
+  if (/pillow|cushion|blanket|cloth|curtain|plush|teddy/.test(id)) return 'fabric';
+  if (/concrete/.test(id)) return 'concrete';
   if (/glass|mirror|vase|aquarium/.test(id)) return 'glass';
   if (/stone|rock|concrete|planter|fountain|well/.test(id)) return 'stone';
   if (SOFT_ID.test(id) || /sofa|couch|pillow|cushion|bean|bed|mattress|hay|tire|tyre|plush|teddy|rug/.test(id)) return 'soft';
@@ -143,14 +151,12 @@ export function inferMaterial(def: FurnitureDef): PhysMaterial {
   return CAT_MATERIAL[def.category] ?? 'wood';
 }
 
-const RESTITUTION: Record<PhysMaterial, number> = { metal: 0.25, wood: 0.2, plastic: 0.35, stone: 0.1, soft: 0.15, glass: 0.2 };
-const FRICTION: Record<PhysMaterial, number> = { metal: 0.45, wood: 0.6, plastic: 0.5, stone: 0.8, soft: 0.9, glass: 0.4 };
-
 /** Mass of an item from its (placed) bounding box and category density, kg. */
 export function inferMass(def: FurnitureDef, size: ItemSize): number {
   // motor vehicles weigh what their driving simulation assumes (a kart is no lorry)
   if (def.vehicle) return classMass(def) ?? VEHICLE_MASS[def.vehicle.kind] ?? 1000;
   const vol = Math.max(0, size.w) * Math.max(0, size.d) * Math.max(0, size.h);
+  if (/oak|walnut|pine|bamboo/.test(def.id)) return Math.max(.5, vol * (/oak|walnut/.test(def.id) ? 68 : 34));
   const density = CATEGORY_DENSITY[def.category] ?? 45;
   return Math.max(0.5, Math.min(4000, vol * density));
 }
@@ -199,8 +205,8 @@ export function physicsProfile(def: FurnitureDef, size: ItemSize, opts: ProfileO
     hz: size.d / 2,
     cy: size.h / 2,
     material,
-    friction: spec.friction ?? FRICTION[material],
-    restitution: spec.restitution ?? RESTITUTION[material],
+    friction: spec.friction ?? MATERIALS[material].friction,
+    restitution: spec.restitution ?? MATERIALS[material].restitution,
   };
   const none = (): PhysicsProfile => ({ ...base, kind: 'none' });
   const fixed = (): PhysicsProfile => ({ ...base, kind: 'static' });
@@ -233,6 +239,16 @@ export function physicsProfile(def: FurnitureDef, size: ItemSize, opts: ProfileO
     };
   }
 
+  if (/^(planter|plant-small|plant-large|plant-snake)$/.test(def.id) && spec.body === 'dynamic') {
+    // Only the container bears weight. Scale soil volume with the actual placed size.
+    const street = def.id === 'planter';
+    const height = size.h * (street ? .49 : .34);
+    const radius = Math.min(size.w,size.d) * (street ? .475 : .33);
+    const mass = Math.max(.65,Math.PI*radius*radius*height*(street ? 320 : 460));
+    const pot = { ...base, hx:radius, hz:radius, hy:height/2, cy:height/2, round:true };
+    if (mass > 350) return {...pot,kind:'static'};
+    return {...pot,kind:'dynamic',mass,pushable:mass<=PUSHABLE_MASS,linearDamping:.35,angularDamping:.8};
+  }
   if (spec.body === 'static') return fixed();
   if (def.ride || opts.multiBox) return fixed();
   if (!spec.body) {

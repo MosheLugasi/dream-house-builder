@@ -40,6 +40,11 @@ export function cityStreets(): StreetNetwork {
   const { left: L, right: Rt, top: T, bottom: B, bridge: Z } = RING;
   const ring = 'כביש הטבעת';
   const nodes: StreetNode[] = [
+    // Carry through traffic over the two airport roads. Clear spans over
+    // the paths and sidewalks keep the highway and approach lanes independent.
+    node('c-E-n', Rt, 23, { z: Z }), node('c-E-s', Rt, 67, { z: Z }),
+    node('c-W-n', L, 23, { z: Z }), node('c-W-s', L, 67, { z: Z }),
+    node('c-east-terminal', Rt + 47, 45), node('c-west-terminal', L - 27, 45),
     // ring highway
     node('c-rN1', L + R, T),
     node('c-rN2', Rt - R, T),
@@ -98,7 +103,10 @@ export function cityStreets(): StreetNetwork {
     // ring highway (clockwise on the map), corners as quarter circles
     edge('c-h1', 'c-rN1', 'c-rN2', 'highway', ring),
     edge('c-h2', 'c-rN2', 'c-rE1', 'highway', ring, { x: Rt - R + k, y: T }, { x: Rt, y: T + R - k }),
-    edge('c-h3', 'c-rE1', 'c-rE2', 'highway', ring),
+    edge('c-h3', 'c-rE1', 'c-E-n', 'highway', ring),
+    edge('c-East-span','c-E-n','c-E-s','highway',ring),
+    edge('c-East-descent','c-E-s','c-rE2','highway',ring),
+    edge('c-air-e','c-J2','c-east-terminal','residential','דרך שדה התעופה המזרחי'),
     edge('c-h4', 'c-rE2', 'c-rS1', 'highway', ring, { x: Rt, y: B - R + k }, { x: Rt - R + k, y: B }),
     edge('c-h5', 'c-rS1', 'c-rS2', 'highway', ring),
     edge('c-h6', 'c-rS2', 'c-rS3', 'highway', ring),
@@ -106,7 +114,10 @@ export function cityStreets(): StreetNetwork {
     edge('c-h8', 'c-rS4', 'c-rS5', 'highway', ring),
     edge('c-h9', 'c-rS5', 'c-rS6', 'highway', ring),
     edge('c-h10', 'c-rS6', 'c-rW1', 'highway', ring, { x: L + R - k, y: B }, { x: L, y: B - R + k }),
-    edge('c-h11', 'c-rW1', 'c-rW2', 'highway', ring),
+    edge('c-h11', 'c-rW1', 'c-W-s', 'highway', ring),
+    edge('c-West-span','c-W-s','c-W-n','highway',ring),
+    edge('c-West-descent','c-W-n','c-rW2','highway',ring),
+    edge('c-air-w','c-K2','c-west-terminal','residential','דרך שדה התעופה המערבי'),
     edge('c-h12', 'c-rW2', 'c-rN1', 'highway', ring, { x: L, y: T + R - k }, { x: L + R - k, y: T }),
     // diamond interchange ramps
     edge('c-xE', 'c-tE1', 'c-ST', 'ramp', 'מרכז העיר', { x: -165, y: B + 7 }, { x: -70, y: 440 }),
@@ -193,7 +204,8 @@ const ZONES: ZoneSpec[] = [
   { id: 'city-d4', kind: 'apartments', sides: [{ e: 'c-s5', s: 1 }, { e: 'c-a6', s: 1 }, { e: 'c-a7', s: 1 }, { e: 'c-s2', s: -1 }, { pts: [P(-10, O.y1), P(O.x1, O.y1), P(O.x1, 150)] }] },
   // beyond the east avenue
   { id: 'city-e1', kind: 'civic', sides: [{ e: 'c-a3', s: -1 }, { pts: [P(250, -200), P(330, -200), P(390, -170), P(390, -58), P(250, -58)] }] },
-  { id: 'city-e2', kind: 'apartments', sides: [{ e: 'c-a5', s: -1 }, { e: 'c-a4', s: -1 }, { pts: [P(250, -52), P(390, -52), P(390, 150), P(250, 150)] }] },
+  { id: 'city-e2', kind: 'apartments', sides: [{ e: 'c-a4', s: -1 }, { pts: [P(250, -52), P(390, -52), P(390, 38), P(250, 38)] }] },
+  { id: 'city-e2s', kind: 'apartments', sides: [{ e: 'c-a5', s: -1 }, { pts: [P(250, 52), P(390, 52), P(390, 150), P(250, 150)] }] },
   { id: 'city-e3', kind: 'commercial', sides: [{ e: 'c-a6', s: -1 }, { pts: [P(250, 155), P(390, 155), P(390, 260)] }, { e: 'c-d3', s: -1 }] },
   { id: 'city-e4', kind: 'parking', sides: [{ e: 'c-d3', s: 1 }, { pts: [P(380, 240), P(380, 290), P(300, 325), P(272.4, 325), P(272.4, 240)] }] },
   // north of the north avenue: industry and a park
@@ -202,7 +214,8 @@ const ZONES: ZoneSpec[] = [
   { id: 'city-i3', kind: 'parking', sides: [{ e: 'c-d5', s: 1 }, { pts: [P(60, -306), P(120, -306), P(120, -200)] }, { e: 'c-a2', s: -1 }] },
   { id: 'city-i4', kind: 'industrial', sides: [{ pts: [P(130, -200), P(130, -306), P(270, -306)] }, { e: 'c-d2', s: -1 }, { e: 'c-a2', s: -1 }] },
   // west of the west avenue: a long park
-  { id: 'city-p1', kind: 'park', sides: [{ e: 'c-a12', s: -1 }, { e: 'c-a11', s: -1 }, { e: 'c-a10', s: -1 }, { e: 'c-d4', s: 1 }, { pts: [P(-420, 270), P(-420, -195), P(-300, -195)] }] },
+  { id: 'city-p1', kind: 'park', sides: [{ e: 'c-a12', s: -1 }, { e: 'c-a11', s: -1 }, { pts: [P(-300, 38), P(-420, 38), P(-420, -195), P(-300, -195)] }] },
+  { id: 'city-p1s', kind: 'park', sides: [{ e: 'c-a10', s: -1 }, { e: 'c-d4', s: 1 }, { pts: [P(-420, 270), P(-420, 52), P(-300, 52)] }] },
   // south of the south avenue (north of the ramps)
   { id: 'city-s1', kind: 'apartments', sides: [{ e: 'c-a9', s: -1 }, { e: 'c-a8', s: -1 }, { e: 'c-m1', s: 1 }, { pts: [P(10, 298), P(-150, 330), P(-300, 330), P(-300, 230)] }] },
   { id: 'city-s2', kind: 'commercial', sides: [{ e: 'c-m1', s: -1 }, { e: 'c-a7', s: -1 }, { pts: [P(262, 230), P(262, 310), P(180, 330), P(0, 298)] }] },

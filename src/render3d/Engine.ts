@@ -354,6 +354,7 @@ export class Engine {
     };
     this.drive.repairSpots = () => this.repairSpots();
     this.flight = new FlightSystem({
+      strikeProp: (id,vx,vz,mass,y) => this.physics?.strikeProp(id,vx,vz,mass,y) ?? null,
       world: () => this.walk.world,
       water: (x, z) => groundKindAt(useStore.getState().project.site, 0, x, z) === 'water',
       assist: () => useDriveSettings.getState().assist,
@@ -1348,7 +1349,7 @@ export class Engine {
         for (const entry of layer.entries.values()) add(entry.item, b, levelElevation(b, i), lvl.height - 2.7, entry.holder);
       });
     }
-    out.push(...this.roadView.lamps);
+    for (const l of this.roadView.lamps) if (!this.brokenLamps.has(l.id.slice(0,l.id.lastIndexOf(':')))) out.push(l);
     return out;
   }
 
@@ -1375,6 +1376,7 @@ export class Engine {
     for (const b of net.barriers) world.walls.push({ a: b.a, b: b.b, half: b.half, y0: b.y0, y1: b.y1 });
     for (const p of net.piers) world.boxes.push({ x: p.x, y: p.y, hw: p.hw, hd: p.hd, rotation: p.rotation, y0: p.y0, y1: p.y1 });
     world.boxes.push(...this.roadView.boxes);
+    world.items.push(...this.roadView.fixtures);
     world.surfaceAt = (x, y, feetY) => this.surfaceAt(x, y, feetY);
     world.occluders = [this.buildingsGroup];
 
@@ -1425,6 +1427,7 @@ export class Engine {
         const at = tx({ x: b.x, y: b.z });
         world.boxes.push({
           id: f.id,
+          climbable: /^(fence-wood|fence-metal|farm-fence|stone-wall|crowd-barrier)$/.test(def.id),
           foliage: plantDensity(def.id),
           border: def.id==='flower-bed' ? .2*b.h/def.size.h : undefined,
           x: at.x,
@@ -1548,17 +1551,18 @@ export class Engine {
     if (e.kind === 'prop' && e.broke) {
       const id = this.props.entries.get(e.id)?.item.catalogId;
       const at = new THREE.Vector3(e.x, e.y, e.z);
-      if (id && at.distanceToSquared(this.camera.position) < 60 * 60) {
+      if ((id || e.material === 'glass') && at.distanceToSquared(this.camera.position) < 60 * 60) {
         const water = id === 'fire-hydrant';
         if (water) at.y = this.rq.groundAt(e.x, e.z) + 0.12;
-        this.streetDamage.breakAt(id, at, this.interactions.particles);
-        audio.play(water ? 'splash' : getFurniture(id)?.light ? 'glass' : 'crunch', {
+        if (id) this.streetDamage.breakAt(id, at, this.interactions.particles);
+        if (e.material === 'glass') this.interactions.particles.emit('crumb',at,{count:16,jitter:3,vy:1.5,r:.64,g:.85,b:1,gravity:9.81,life:.85});
+        audio.play(water ? 'splash' : e.material==='glass' || getFurniture(id ?? '')?.light ? 'glass' : 'crunch', {
           position: listenerPosition(this.camera, at), volume: 0.58, pitch: e.material === 'wood' ? 1.32 : 0.95,
         });
       }
     }
     // a lamp post knocked over goes dark
-    if (e.broke && e.kind !== 'player' && getFurniture(this.props.entries.get(e.id)?.item.catalogId ?? '')?.light && !this.brokenLamps.has(e.id)) {
+    if (e.broke && e.kind !== 'player' && (e.id.startsWith('road-lamp:') || getFurniture(this.props.entries.get(e.id)?.item.catalogId ?? '')?.light) && !this.brokenLamps.has(e.id)) {
       this.brokenLamps.add(e.id);
       this.lights.setSources(this.collectLamps());
     }

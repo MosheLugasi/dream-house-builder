@@ -1,3 +1,4 @@
+import { CityMap } from './CityMap';
 import { useEffect, useState } from 'react';
 import type { Engine } from '../render3d/Engine';
 import { DAY_MOMENTS, momentOf } from '../render3d/dayMoments';
@@ -166,6 +167,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
 
   return (
     <>
+      {engine && !instrument && <CityMap engine={engine} />}
       <div className="view-controls">
         <WalkExtras />
         <MiniGamesButton />
@@ -209,7 +211,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
               <kbd>{e.key}</kbd>
             </button>
           ))}
-          <button title="קפיצה (רווח)" onClick={() => engine?.jump()}>
+          <button title="קפיצה או טיפוס מול גדר (רווח)" onClick={() => engine?.jump()}>
             <span>🦘</span>
             <kbd>␣</kbd>
           </button>

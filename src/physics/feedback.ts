@@ -31,19 +31,19 @@ export function crashLevel(impulse: number): number {
   return Math.max(0, Math.min(1, (Math.log10(Math.max(1, impulse)) - 1.4) / 3));
 }
 
-const hard = (m: PhysMaterial) => m === 'metal' || m === 'stone' || m === 'glass';
+const hard = (m: PhysMaterial) => m === 'metal' || m === 'stone' || m === 'concrete' || m === 'glass';
 
 export function crashPlan(e: ImpactEvent): CrashPlan {
   const level = Math.max(crashLevel(e.impulse), e.broke ? 0.7 : 0);
   const a = e.material;
   const b = e.otherMaterial;
-  const metal = a === 'metal' && (b === 'metal' || b === 'stone');
+  const metal = (a === 'metal' && hard(b)) || (b === 'metal' && hard(a));
   const plan: CrashPlan = { level, thump: 0, crunch: 0, clack: 0, bounce: 0, sparks: 0, dust: 0, splinters: 0, shake: 0 };
   if (level <= 0.02) return plan;
   plan.thump = hard(a) || hard(b) || level > 0.4 ? level : level * 0.6;
   plan.crunch = metal && level > 0.3 ? (level - 0.2) * 1.2 : 0;
   plan.clack = hard(a) || hard(b) ? Math.min(1, level * 1.2) : level * 0.5;
-  plan.bounce = a === 'plastic' || b === 'plastic' || a === 'soft' ? Math.min(1, 0.3 + level) : 0;
+  plan.bounce = a === 'plastic' || b === 'plastic' || a === 'soft' || a === 'rubber' || b === 'rubber' ? Math.min(1, 0.3 + level) : 0;
   plan.sparks = metal && level > 0.3 ? Math.round(6 + 40 * (level - 0.3)) : 0;
   plan.dust = level > 0.2 ? Math.round(2 + 10 * level) : 0;
   plan.splinters = (a === 'wood' || b === 'wood' || a === 'plastic') && level > 0.15 ? Math.round(4 + 16 * level) : 0;

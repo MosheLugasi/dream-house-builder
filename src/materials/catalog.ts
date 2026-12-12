@@ -509,6 +509,16 @@ export const CATALOG: FinishSpec[] = [
     gen: (n, w, h) => ground.grass(n, w, h, ground.WILD_GRASS),
   },
   {
+    id: 'ice',
+    name: 'קרח',
+    kinds: ['ground'],
+    color2d: '#acd6e7',
+    tile: [4,4],
+    res: 512,
+    swatchMeters: 1,
+    gen: ground.ice,
+  },
+  {
     id: 'asphalt',
     name: 'אספלט',
     kinds: ['ground'],

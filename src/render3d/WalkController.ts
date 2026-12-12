@@ -1,3 +1,4 @@
+import { vaultPlan } from './traversal';
 import { driverCamera } from './drive/CockpitView';
 import { roadRig, type RoadRig } from '../catalog/items/_roadDetails';
 import * as THREE from 'three';
@@ -36,6 +37,7 @@ export interface WalkWall {
 
 /** Oriented box obstacle (furniture, props, parked vehicles). */
 export interface WalkBox {
+  climbable?:boolean;
   foliage?: number;
   border?: number;
   id?: string;
@@ -524,9 +526,16 @@ export class WalkController {
     this.character.setProp('none');
   }
 
+  clearMovement(): void {
+    this.keys.clear();
+    this.velocity.x=this.velocity.y=this.speed=0;
+    this.pendingMount=null;
+  }
+
   teleport(p: Vec2, lookYaw = Math.PI, y = 0): void {
     this.release();
     this.dismount();
+    this.clearMovement();
     this.pos = { ...p };
     this.y = y;
     this.lastLevelY = y;
@@ -851,6 +860,36 @@ export class WalkController {
     if (this.occupation || this.jumpLift > 0.001) return;
     if (this.seat) {
       this.standUp();
+      return;
+    }
+    const start={...this.pos};
+    const plan=vaultPlan(this.world,start,this.y,this.facing,(point,y,obstacle)=>{
+      const check={x:point.x,y:point.y};
+      collideCircle(this.world,check,RADIUS,y,obstacle.id);
+      return Math.hypot(check.x-point.x,check.y-point.y)<.015 && !(this.world.surfaces && surfaceBlocks(this.world.surfaces,point.x,point.y,y,.16));
+    });
+    if(plan && this.groundKind?.(plan.end.x,plan.end.y)!=='water'){
+      let time=0;
+      const action:Occupation={
+        label:plan.climb?'טיפוס מעל הגדר':'דילוג מעל הגדר', activity:'jump',lockMovement:true,
+        exit:start,
+        frame:(dt)=>{
+          time+=dt;
+          if(time>=plan.duration){
+            const check={...plan.end};
+            collideCircle(this.world,check,RADIUS,plan.landing);
+            if(Math.hypot(check.x-plan.end.x,check.y-plan.end.y)<.03){
+              action.exit=plan.end;
+              this.y=plan.landing;
+              audio.footstep(this.world.surfaceAt?.(check.x,check.y,this.y)??'grass',.85);
+            }
+            return null;
+          }
+          return plan.sample(time/plan.duration);
+        },
+      };
+      this.occupy(action);
+      sound.sfx('whoosh',.34);
       return;
     }
     this.vy = 3.4;
@@ -1715,7 +1754,9 @@ export class WalkController {
       if (k.has('KeyA') || k.has('ArrowLeft')) strafe -= 1;
       const wantsMove = fwd !== 0 || strafe !== 0;
       if (wantsMove && this.seat) this.standUp();
-      if (wantsMove && !this.seat) {
+      const surface = !this.seat && this.y<.3 && (wantsMove || this.speed>.08) ? this.groundKind?.(this.pos.x,this.pos.y) : undefined;
+      const sliding=surface==='ice' && !this.airborne;
+      if ((wantsMove || sliding) && !this.seat) {
         const rx = -fy;
         const ry = fx;
         let mx = fx * fwd + rx * strafe;
@@ -1725,11 +1766,20 @@ export class WalkController {
         my /= l;
         const target = k.has('ShiftLeft') || k.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
         const brush = this.world.foliage?.sample(this.pos.x, this.y + this.jumpLift, this.pos.y, 0, RADIUS, RADIUS, 1.7) ?? 0;
-        this.speed += (target * (1 - 0.56 * brush) - this.speed) * Math.min(1, dt * 8);
+        this.speed += (target * (surface==='sand'?.71:surface==='grass'?.93:1) * (1 - 0.56 * brush) - this.speed) * Math.min(1, dt * 8);
         const prev = { ...this.pos };
         const upstairs = this.floorCtx;
-        this.pos.x += mx * this.speed * dt;
-        this.pos.y += my * this.speed * dt;
+        if(sliding){
+          const response=1-Math.exp(-dt*(wantsMove?2.2:1.35));
+          const vx=this.velocity.x+(mx*target-this.velocity.x)*response;
+          const vy=this.velocity.y+(my*target-this.velocity.y)*response;
+          this.pos.x+=vx*dt;this.pos.y+=vy*dt;
+          this.speed=Math.hypot(vx,vy);
+          if(!wantsMove){mx=vx;my=vy}
+        }else{
+          this.pos.x += mx * this.speed * dt;
+          this.pos.y += my * this.speed * dt;
+        }
         this.resolveCollisions(this.pos, RADIUS);
         this.blockBySurfaces(prev, mx, my);
         // never step off the edge of an upper floor

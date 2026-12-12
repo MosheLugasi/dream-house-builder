@@ -3,6 +3,7 @@ import type { GroundKind } from '../../physics/vehicleParams';
 
 /** What a site finish is like under a tyre. */
 export function groundOfFinish(id: string): GroundKind {
+  if (/^ice(?:-|$)/.test(id)) return 'ice';
   if (/water|pool/.test(id)) return 'water';
   if (/sand|beach/.test(id)) return 'sand';
   if (/soil|dirt|mud|earth|gravel/.test(id)) return 'dirt';

@@ -432,3 +432,51 @@ describe('rigid-body world (Rapier)', () => {
     physics.dispose();
   });
 });
+
+describe('street collisions across vehicle types', () => {
+  it('moves a planter without arresting the car', async () => {
+    const { physics, world, place } = await makeWorld();
+    const car = place('car', 'car-compact', 0, 0);
+    const pot = place('pot', 'planter', 0, 6);
+    physics.setWorld(world);
+    physics.ensureVehicle({ id: 'car', def: def('car-compact'), holder: car });
+    physics.setDriven('car');
+    expect(driveFor(physics, 'car', 10, 1)).toBeGreaterThan(2);
+    expect(pot.position.z).toBeGreaterThan(6.2);
+    physics.dispose();
+  });
+
+  it('releases a struck sign once and restores the anchor on reset', async () => {
+    const { physics, world, place } = await makeWorld();
+    place('sign', 'stop-sign', 0, 0);
+    physics.setWorld(world);
+    const loss = physics.strikeProp('sign', 15, 0, 1200, 0.8);
+    expect(loss).toBeGreaterThan(0);
+    expect(loss).toBeLessThan(0.15);
+    expect(physics.isBroken('sign')).toBe(true);
+    expect(physics.strikeProp('sign', 15, 0, 1200, 0.8)).toBe(0);
+    physics.resetAll();
+    expect(physics.isBroken('sign')).toBe(false);
+    physics.dispose();
+  });
+
+  it('lets a person push a small pot', () => {
+    const pot = physicsProfile(def('planter'), { w: 0.38, d: 0.38, h: 0.52 });
+    expect(pot.pushable).toBe(true);
+    expect(pot.mass).toBeLessThan(40);
+  });
+});
+
+it('a hard collision shatters a loose vase and reset restores it', async () => {
+  const { physics, world, place } = await makeWorld();
+  const car = place('car', 'car-compact', 0, 0);
+  const vase = place('fragile', 'floor-vase', 0, 6);
+  physics.setWorld(world);
+  physics.ensureVehicle({ id: 'car', def: def('car-compact'), holder: car });
+  physics.setDriven('car');
+  driveFor(physics, 'car', 15, 1);
+  expect(vase.visible).toBe(false);
+  physics.resetAll();
+  expect(vase.visible).toBe(true);
+  physics.dispose();
+});

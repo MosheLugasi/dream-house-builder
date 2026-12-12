@@ -1,3 +1,4 @@
+import { MATERIALS } from './materials';
 import { releaseMotion } from './propResponse';
 import { brushScale } from './foliage';
 import { Chassis, rampCells } from './chassis';
@@ -232,7 +233,7 @@ export class PhysicsWorld implements WalkPhysics {
       const rec = this.createFromItem(item, w);
       if (rec) {
         keep.add(item.id);
-        fresh.push(rec);
+        if (!item.holder.userData.streetPose) fresh.push(rec);
         this.attachBox(rec, boxesById.get(item.id));
       }
     }
@@ -327,7 +328,7 @@ export class PhysicsWorld implements WalkPhysics {
 
   private attachBox(rec: Rec, boxes: WalkBox[] | undefined): void {
     rec.box = boxes && boxes.length === 1 ? boxes[0] : null;
-    if (rec.box && rec.displaced) this.updateBox(rec);
+    if (rec.box && (rec.displaced || rec.profile.round || rec.standing)) this.updateBox(rec);
   }
 
   private createFromItem(item: WalkItem, w: WalkWorld): Rec | null {
@@ -335,7 +336,7 @@ export class PhysicsWorld implements WalkPhysics {
     const surface = w.surfaceOwners?.has(item.id) ?? false;
     const opts = { surface, multiBox: item.multiBox, noFootprint: item.noFootprint };
     let profile = physicsProfile(def, item.size, opts);
-    if (profile.kind === 'anchored' && item.holder) {
+    if (profile.kind === 'anchored' && item.holder && !item.holder.userData.streetPose) {
       const key = `${def.id}|${item.size.w},${item.size.d},${item.size.h}|${item.holder.userData.body?.scale?.x < 0 ? 1 : 0}`;
       const pole = measurePole(item.holder, key);
       if (pole) profile = physicsProfile(def, item.size, { ...opts, pole });
@@ -347,7 +348,7 @@ export class PhysicsWorld implements WalkPhysics {
       return rec;
     };
     // standing on a ramp, a stage or a platform (standable surfaces have no colliders): it stays there
-    if (w.surfaces?.length && profile.kind !== 'vehicle') {
+    if (!item.holder?.userData.streetPose && w.surfaces?.length && profile.kind !== 'vehicle') {
       item.holder!.getWorldPosition(this.v3);
       const top = surfaceTop(w.surfaces, this.v3.x, this.v3.z, this.v3.y + 0.05);
       if (top && top.h > w.groundAt(this.v3.x, this.v3.z) + 0.05) return null;
@@ -377,7 +378,7 @@ export class PhysicsWorld implements WalkPhysics {
     }
     desc.setTranslation(pos.x, pos.y, pos.z).setRotation({ x: quat.x, y: quat.y, z: quat.z, w: quat.w });
     const body = this.world.createRigidBody(desc);
-    const cd = (planar ? RAPIER.ColliderDesc.roundCuboid(Math.max(0.05, profile.hx - 0.08), Math.max(0.05, profile.hy - 0.08), Math.max(0.05, profile.hz - 0.08), 0.08) : RAPIER.ColliderDesc.cuboid(Math.max(0.02, profile.hx), Math.max(0.02, profile.hy), Math.max(0.02, profile.hz)))
+    const cd = (profile.round ? RAPIER.ColliderDesc.cylinder(profile.hy,profile.hx) : planar ? RAPIER.ColliderDesc.roundCuboid(Math.max(0.05, profile.hx - 0.08), Math.max(0.05, profile.hy - 0.08), Math.max(0.05, profile.hz - 0.08), 0.08) : RAPIER.ColliderDesc.cuboid(Math.max(0.02, profile.hx), Math.max(0.02, profile.hy), Math.max(0.02, profile.hz)))
       .setTranslation(profile.cx, profile.cy, profile.cz)
       .setMass(Math.max(0.3, profile.mass))
       .setFriction(profile.friction)
@@ -901,7 +902,7 @@ export class PhysicsWorld implements WalkPhysics {
   private syncRecords(): void {
     for (const r of this.recs.values()) {
       const h = r.holder;
-      if (!h || r.role === 'traffic') continue;
+      if (!h || r.role === 'traffic' || h.userData.streetPose) continue;
       if (!r.fromItem && !h.parent && !r.driven) {
         // a mini-game vehicle whose round is over
         this.remove(r, false);
@@ -1046,66 +1047,98 @@ export class PhysicsWorld implements WalkPhysics {
   private breakLoose(): void {
     for (const r of this.recs.values()) {
       if (!r.standing || r.load < r.profile.breakImpulse) continue;
-      r.standing = false;
-      r.broken = true;
-      r.displaced = true;
-      r.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
-      r.body.setLinearDamping(r.profile.linearDamping);
-      r.body.setAngularDamping(r.profile.angularDamping);
-      r.body.recomputeMassPropertiesFromColliders();
-      const hitter = r.loadFrom;
-      const p = r.body.translation();
-      let dx = p.x - r.loadX;
-      let dz = p.z - r.loadZ;
-      let speed = 0;
-      if (hitter && (hitter.profile.planar || hitter.driven)) {
-        speed = Math.hypot(hitter.pre.vx, hitter.pre.vz);
-        if (speed > 0.5) {
-          dx = hitter.pre.vx;
-          dz = hitter.pre.vz;
-        }
-        // breaking it costs the hitter some momentum; the rest it keeps (it was stopped dead by the fixed body)
-        const transferred = r.profile.mass * speed * 1.1 + r.profile.breakImpulse * 0.3;
-        const keep = speed > 0 ? Math.max(0, speed - transferred / Math.max(1, hitter.profile.mass)) / speed : 0;
-        this.tv.x = hitter.pre.vx * keep;
-        this.tv.y = 0;
-        this.tv.z = hitter.pre.vz * keep;
-        hitter.body.setLinvel(this.tv, true);
-        speed *= keep;
-        const ev = this.event(hitter, r, r.collider.handle, Math.hypot(hitter.pre.vx, hitter.pre.vz) * (1 - keep), r.load, r.loadX, r.loadY, r.loadZ);
-        ev.broke = true;
-        if (!hitter.hit || hitter.hit.dv <= ev.dv) hitter.hit = ev;
-      } else if (hitter) {
-        const v = hitter.body.linvel();
-        speed = Math.hypot(v.x, v.z);
-      }
-      const len = Math.hypot(dx, dz) || 1;
-      const ux = dx / len;
-      const uz = dz / len;
-
-      if (hitter) {
-        // the hitter rolls on over the foot instead of bulldozing the falling pole along (or squeezing it
-        // through a wall): those two never touch again
-        let set = this.ignore.get(r.collider.handle);
-        if (!set) this.ignore.set(r.collider.handle, (set = new Set()));
-        set.add(hitter.collider.handle);
-        r.collider.setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS);
-      }
-      // knocked over away from the hitter, pivoting about its foot: it turns about ω = up × dir and its
-      // centre of mass (at height cy) moves forward at ω·cy
-      const { spin, forward, up } = releaseMotion(r.profile, r.load, speed, r.loadY - p.y);
-      this.tv.x = uz * spin;
-      this.tv.y = 0;
-      this.tv.z = -ux * spin;
-      r.body.setAngvel(this.tv, true);
-      this.tv.x = ux * forward;
-      this.tv.y = up;
-      this.tv.z = uz * forward;
-      r.body.setLinvel(this.tv, true);
-      const ev = this.event(r, hitter, hitter?.collider.handle ?? -1, speed, r.load, p.x, p.y + Math.min(r.profile.cy, Math.max(0, r.loadY - p.y)), p.z);
-      ev.broke = true;
-      r.hit = ev;
+      this.releasePost(r);
     }
+  }
+
+  // Aircraft run their own flight integrator. Transfer the horizontal impulse
+  // once, using the same break thresholds and falling bodies as ground vehicles.
+  strikeProp(id: string, vx: number, vz: number, mass: number, height: number): number | null {
+    const r = this.recs.get(id);
+    if (!r || !r.enabled || r.role !== 'prop') return null;
+    const speed = Math.hypot(vx,vz);
+    if (r.broken) return 0;
+    if (speed < .1) return null;
+    if (r.standing) {
+      if (mass * speed < r.profile.breakImpulse) return null;
+      r.load = mass * speed;
+      r.loadFrom = null;
+      r.loadY = height;
+      this.releasePost(r, vx, vz);
+      if (r.hit) {
+        for (const fn of this.impacts) fn(r.hit);
+        r.hit = null;
+      }
+    } else {
+      if (r.profile.kind !== 'dynamic') return null;
+      const v = r.body.linvel();
+      if ((v.x * vx + v.z * vz) > speed * Math.min(6,speed*.45)) return 0;
+      const k = Math.min(.75, 9 / speed);
+      r.body.setLinvel({x:vx*k, y:Math.min(1,speed*.1), z:vz*k},true);
+    }
+    return Math.min(.65, (r.profile.mass * .85 + (r.broken ? r.profile.breakImpulse*.25/speed : 0)) / Math.max(1,mass));
+  }
+
+  private releasePost(r:Rec, vx=0, vz=0) {
+    r.standing = false;
+    r.broken = true;
+    r.displaced = true;
+    r.body.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
+    r.body.setLinearDamping(r.profile.linearDamping);
+    r.body.setAngularDamping(r.profile.angularDamping);
+    r.body.recomputeMassPropertiesFromColliders();
+    const hitter = r.loadFrom;
+    const p = r.body.translation();
+    let dx = hitter ? p.x - r.loadX : vx;
+    let dz = hitter ? p.z - r.loadZ : vz;
+    let speed = Math.hypot(vx,vz);
+    if (hitter && (hitter.profile.planar || hitter.driven)) {
+      speed = Math.hypot(hitter.pre.vx, hitter.pre.vz);
+      if (speed > 0.5) {
+        dx = hitter.pre.vx;
+        dz = hitter.pre.vz;
+      }
+      // breaking it costs the hitter some momentum; the rest it keeps (it was stopped dead by the fixed body)
+      const transferred = r.profile.mass * speed * 1.1 + r.profile.breakImpulse * 0.3;
+      const keep = speed > 0 ? Math.max(0, speed - transferred / Math.max(1, hitter.profile.mass)) / speed : 0;
+      this.tv.x = hitter.pre.vx * keep;
+      this.tv.y = 0;
+      this.tv.z = hitter.pre.vz * keep;
+      hitter.body.setLinvel(this.tv, true);
+      speed *= keep;
+      const ev = this.event(hitter, r, r.collider.handle, Math.hypot(hitter.pre.vx, hitter.pre.vz) * (1 - keep), r.load, r.loadX, r.loadY, r.loadZ);
+      ev.broke = true;
+      if (!hitter.hit || hitter.hit.dv <= ev.dv) hitter.hit = ev;
+    } else if (hitter) {
+      const v = hitter.body.linvel();
+      speed = Math.hypot(v.x, v.z);
+    }
+    const len = Math.hypot(dx, dz) || 1;
+    const ux = dx / len;
+    const uz = dz / len;
+
+    if (hitter) {
+      // the hitter rolls on over the foot instead of bulldozing the falling pole along (or squeezing it
+      // through a wall): those two never touch again
+      let set = this.ignore.get(r.collider.handle);
+      if (!set) this.ignore.set(r.collider.handle, (set = new Set()));
+      set.add(hitter.collider.handle);
+      r.collider.setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS);
+    }
+    // knocked over away from the hitter, pivoting about its foot: it turns about ω = up × dir and its
+    // centre of mass (at height cy) moves forward at ω·cy
+    const { spin, forward, up } = releaseMotion(r.profile, r.load, speed, r.loadY - p.y);
+    this.tv.x = uz * spin;
+    this.tv.y = 0;
+    this.tv.z = -ux * spin;
+    r.body.setAngvel(this.tv, true);
+    this.tv.x = ux * forward;
+    this.tv.y = up;
+    this.tv.z = uz * forward;
+    r.body.setLinvel(this.tv, true);
+    const ev = this.event(r, hitter, hitter?.collider.handle ?? -1, speed, r.load, p.x, p.y + Math.min(r.profile.cy, Math.max(0, r.loadY - p.y)), p.z);
+    ev.broke = true;
+    r.hit = ev;
   }
 
   /** vehicles: a velocity change their tyres did not make is a hit */
@@ -1161,16 +1194,17 @@ export class PhysicsWorld implements WalkPhysics {
         pz = p.z;
       }
       const o = other as Rec | null;
-      if (!r.chassis && o && o.profile.pushable && !o.profile.planar && r.profile.mass > o.profile.mass * 4) {
+      if (o && o.profile.kind === 'dynamic' && r.profile.mass > o.profile.mass * 8 && best > 0) {
         // a light thing (a bin pinned against a wall, a cone) never stops a car: it gets shoved aside
-        this.tv.x = r.pre.vx * 0.97;
-        this.tv.y = 0;
-        this.tv.z = r.pre.vz * 0.97;
+        const keep = Math.min(.97,r.profile.mass/(r.profile.mass+o.profile.mass*1.15));
+        this.tv.x = r.pre.vx * keep;
+        this.tv.y = r.chassis ? v.y : 0;
+        this.tv.z = r.pre.vz * keep;
         r.body.setLinvel(this.tv, true);
         this.tv.x = 0;
         this.tv.y = r.pre.w;
         this.tv.z = 0;
-        r.body.setAngvel(this.tv, true);
+        if (!r.chassis) r.body.setAngvel(this.tv, true);
         continue;
       }
       r.hit = this.event(r, other, otherCol, dv, dv * r.profile.mass, px, py, pz);
@@ -1200,10 +1234,16 @@ export class PhysicsWorld implements WalkPhysics {
   }
 
   private emit(): void {
-    if (!this.impacts.size) return;
     for (const r of this.recs.values()) {
       const e = r.hit;
       if (!e) continue;
+      if (!r.broken && r.profile.kind === 'dynamic' && r.profile.material === 'glass' && e.dv > MATERIALS.glass.fractureSpeed && r.holder) {
+        e.broke = r.displaced = r.broken = true;
+        r.holder.visible = false;
+        r.body.setEnabled(false);
+        r.enabled = false;
+        if (r.box) r.box.y0 = r.box.y1 = -100;
+      }
       r.hit = null;
       for (const fn of this.impacts) {
         try {
@@ -1238,6 +1278,7 @@ export class PhysicsWorld implements WalkPhysics {
         h.position.copy(this.v3);
         h.quaternion.copy(this.q3);
       }
+      h.userData.streetPose?.(false);
       r.wx = h.position.x;
       r.wz = h.position.z;
       if (!r.displaced && (h.position.distanceToSquared(r.homePos) > 0.03 * 0.03 || h.quaternion.angleTo(r.homeQuat) > 0.04)) r.displaced = true;
@@ -1262,7 +1303,7 @@ export class PhysicsWorld implements WalkPhysics {
 
   private resetFarAway(walker: WalkerBody): void {
     for (const r of this.recs.values()) {
-      if (!r.displaced || r.driven || r.role === 'traffic') continue;
+      if (r.holder?.userData.streetPose || !r.displaced || r.driven || r.role === 'traffic') continue;
       const p = r.body.translation();
       const far = Math.hypot(p.x - walker.x, p.z - walker.z) > AWAY_DIST && Math.hypot(r.worldPos.x - walker.x, r.worldPos.z - walker.z) > AWAY_DIST;
       r.away = far ? r.away + 1 : 0;
@@ -1275,6 +1316,11 @@ export class PhysicsWorld implements WalkPhysics {
     if (r.profile.kind === 'anchored' && !r.standing) {
       r.body.setBodyType(RAPIER.RigidBodyType.Fixed, false);
       r.standing = true;
+    }
+    if (r.broken && r.profile.material === 'glass' && r.holder) {
+      r.holder.visible = true;
+      r.body.setEnabled(true);
+      r.enabled = true;
     }
     r.broken = false;
     r.body.setTranslation(r.worldPos, false);
@@ -1294,8 +1340,10 @@ export class PhysicsWorld implements WalkPhysics {
     r.displaced = false;
     const h = r.holder;
     if (!h) return;
+    if (r.broken && r.profile.material === 'glass') h.visible = true;
     h.position.copy(r.homePos);
     h.quaternion.copy(r.homeQuat);
+    h.userData.streetPose?.(true);
     r.wx = h.position.x;
     r.wz = h.position.z;
   }

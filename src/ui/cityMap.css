@@ -1,0 +1,176 @@
+.miniAtlas {
+  position: absolute;
+  z-index: 4;
+  left: 14px;
+  top: clamp(154px, 28%, 240px);
+  width: clamp(96px, 12vw, 156px);
+  aspect-ratio: 1;
+  display: block;
+  padding: 0;
+  border: 3px solid #ffffffee;
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow: 0 3px 16px #10243155;
+  background: #204951;
+  cursor: pointer;
+}
+.miniAtlas canvas,
+.atlasFrame canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.miniAtlas span,
+.miniAtlas b {
+  position: absolute;
+  background: #103d48ec;
+  color: white;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 9px;
+  font-size: 12px;
+  border-radius: 10px;
+  white-space: nowrap;
+}
+.miniAtlas span {
+  bottom: 5px;
+}
+.miniAtlas b {
+  top: 3px;
+  padding: 1px 6px;
+}
+.cityAtlas {
+  z-index: 160;
+  background: #10253599;
+  backdrop-filter: blur(4px);
+}
+.cityAtlas section {
+  --side: min(68dvh, calc(96vw - 250px), 780px);
+  background: #f5f9f9;
+  border-radius: 20px;
+  box-shadow: 0 14px 55px #06192352;
+  color: #123c46;
+  max-width: 96vw;
+  padding: 14px;
+}
+.cityAtlas header,
+.cityAtlas footer,
+.atlasBody,
+.atlasNav {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.cityAtlas header {
+  font-size: 21px;
+  margin-bottom: 10px;
+}
+.cityAtlas footer {
+  margin-top: 12px;
+  font-size: 14px;
+}
+.cityAtlas button {
+  background: white;
+  border: 1px solid #d7e4e5;
+  color: #183c48;
+  padding: 8px 11px;
+  border-radius: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cityAtlas button:hover,
+.cityAtlas button[aria-pressed='true'] {
+  background: #daeef0;
+  border-color: #398b94;
+}
+.cityAtlas footer button {
+  background: #076864;
+  color: white;
+  padding: 11px 20px;
+}
+.cityAtlas button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.atlasBody aside {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  height: var(--side);
+  width: 192px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 3px;
+}
+.atlasBody aside button {
+  text-align: right;
+  min-height: 39px;
+  font-size: 14px;
+}
+.atlasFrame {
+  position: relative;
+  width: var(--side);
+  height: var(--side);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.atlasFrame canvas {
+  touch-action: none;
+  cursor: crosshair;
+}
+.atlasNav {
+  position: absolute;
+  left: 7px;
+  bottom: 7px;
+  gap: 4px;
+  direction: ltr;
+}
+.atlasNav button {
+  padding: 7px 9px;
+  box-shadow: 0 2px 6px #18333226;
+}
+@media (max-width: 700px) and (orientation: portrait) {
+  .cityAtlas section {
+    --side: min(90vw, 59dvh);
+    padding: 10px;
+  }
+  .atlasBody {
+    flex-direction: column;
+  }
+  .atlasBody aside {
+    height: 91px;
+    width: var(--side);
+    flex-flow: column wrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .cityAtlas footer {
+    max-width: var(--side);
+  }
+  .miniAtlas {
+    width: 84px;
+    left: 7px;
+    top: 34%;
+  }
+}
+@media (max-height: 530px) {
+  .miniAtlas {
+    width: 76px;
+    left: 6px;
+    top: 38%;
+  }
+  .cityAtlas section {
+    --side: min(94vw - 234px, 100dvh - 117px);
+    padding: 8px;
+  }
+  .cityAtlas header,
+  .cityAtlas footer {
+    margin: 4px 0;
+  }
+  .atlasNav button {
+    padding: 4px;
+  }
+}

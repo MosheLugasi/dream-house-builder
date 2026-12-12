@@ -1,3 +1,5 @@
+import { getFurniture } from '../../catalog';
+import type { WalkItem } from '../../physics/types';
 import { StreetDetails } from './StreetDetails';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -429,10 +431,17 @@ function place(x: number, y: number, z: number, fx: number, fy: number, sx = 1):
   return _m.compose(_p.set(x, z, y), _q, _s.set(sx, 1, 1));
 }
 
+// Link every visual part to the same slim rigid body without adding a
+// scene node or draw call per street fixture. Only fallen fixtures write matrices.
+type Part = { mesh: THREE.InstancedMesh; index: number; base: THREE.Matrix4 };
+const linked = new WeakMap<THREE.Matrix4, Part[]>();
 function instanced(geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], mats: THREE.Matrix4[], shadow = true): THREE.InstancedMesh | null {
   if (!mats.length) return null;
   const m = new THREE.InstancedMesh(geo, mat, mats.length);
-  mats.forEach((x, i) => m.setMatrixAt(i, x));
+  mats.forEach((x, i) => {
+    m.setMatrixAt(i, x);
+    linked.get(x)?.push({mesh:m,index:i,base:x});
+  });
   m.instanceMatrix.needsUpdate = true;
   m.computeBoundingSphere();
   m.castShadow = shadow;
@@ -449,6 +458,36 @@ export class RoadView {
   furniture: RoadFurniture = { lamps: [], signals: [], signs: [], trees: [] };
   query: RoadQuery | null = null;
   private key: unknown[] = [];
+  readonly fixtures: WalkItem[] = [];
+  private anchors = new THREE.Group();
+  private fixture(catalogId: string, matrices: THREE.Matrix4[], glowStart = 0, glowCount = 0) {
+    const box = this.boxes[this.boxes.length-1];
+    const def = getFurniture(catalogId);
+    if (!def) return;
+    const parts: Part[] = [];
+    for (const m of matrices) linked.set(m,parts);
+    const holder = new THREE.Group();
+    holder.position.set(box.x,box.y0,box.y);
+    this.anchors.add(holder);
+    const inverse = new THREE.Matrix4().makeTranslation(-box.x,-box.y0,-box.y);
+    const transform = new THREE.Matrix4(), out = new THREE.Matrix4();
+    const home = { ...box };
+    holder.userData.streetPose = (reset: boolean) => {
+      holder.updateMatrix();
+      transform.multiplyMatrices(holder.matrix,inverse);
+      for (const part of parts) {
+        part.mesh.setMatrixAt(part.index,reset ? part.base : out.multiplyMatrices(transform,part.base));
+        part.mesh.instanceMatrix.needsUpdate = true;
+      }
+      if (reset) Object.assign(box,home);
+      if (glowCount && this.glow) {
+        const positions = this.glow.geometry.attributes.position;
+        for (let i=glowStart;i<glowStart+glowCount;i++) positions.setY(i,reset ? this.lamps[i].pos.y-.05 : -1000);
+        positions.needsUpdate = true;
+      }
+    };
+    this.fixtures.push({ id:box.id!,def,holder,size:{ w:box.hw*2,d:box.hd*2,h:box.y1-box.y0 } });
+  }
   private treeIds: string[] = [];
   private glow: THREE.Points | null = null;
   private owned: THREE.Material[] = [];
@@ -504,7 +543,8 @@ export class RoadView {
     f.lamps.forEach((l, i) => {
       const h = l.double ? DOUBLE_H : SINGLE_H;
       (l.double ? double : single).push(place(l.x, l.y, l.z, l.ax, l.ay).clone());
-      this.boxes.push({ x: l.x, y: l.y, hw: 0.16, hd: 0.16, rotation: 0, y0: l.z, y1: l.z + h });
+      this.boxes.push({ id: `road-lamp:${i}`, x: l.x, y: l.y, hw: 0.16, hd: 0.16, rotation: 0, y0: l.z, y1: l.z + h });
+      this.fixture('street-lamp', [(l.double ? double : single).at(-1)!], glow.length/3, l.double ? 2 : 1);
       for (const dir of l.double ? [1, -1] : [1]) {
         const p = new THREE.Vector3(l.x + l.ax * ARM * dir, l.z + h - 0.12, l.y + l.ay * ARM * dir);
         this.lamps.push({ id: `road-lamp:${i}:${dir}`, pos: p, color: LAMP_COLOR, intensity: 450, distance: 22, glow: false });
@@ -546,7 +586,7 @@ export class RoadView {
       heads.push(m);
       for (let c = 0; c < 3; c++) lenses[group * 3 + c].push(m);
     };
-    for (const s of f.signals) {
+    for (const [index,s] of f.signals.entries()) {
       const rx = -s.fy;
       const ry = s.fx;
       if (s.arm > 0) {
@@ -556,12 +596,13 @@ export class RoadView {
         const t = s.arm - 0.4;
         headAt(place(s.x + rx * t, s.y + ry * t, s.z + MAST_H - 0.95, s.fx, s.fy).clone(), s.group);
         headAt(place(s.x + s.fx * 0.2, s.y + s.fy * 0.2, s.z + 2.45, s.fx, s.fy).clone(), s.group);
-        this.boxes.push({ x: s.x, y: s.y, hw: 0.17, hd: 0.17, rotation: 0, y0: s.z, y1: s.z + MAST_H });
+        this.boxes.push({ id: `road-signal:${index}`, x: s.x, y: s.y, hw: 0.17, hd: 0.17, rotation: 0, y0: s.z, y1: s.z + MAST_H });
       } else {
         poles.push(place(s.x, s.y, s.z, s.fx, s.fy).clone());
         headAt(place(s.x + s.fx * 0.17, s.y + s.fy * 0.17, s.z + SIGNAL_H - 0.55, s.fx, s.fy).clone(), s.group);
-        this.boxes.push({ x: s.x, y: s.y, hw: 0.12, hd: 0.12, rotation: 0, y0: s.z, y1: s.z + SIGNAL_H });
+        this.boxes.push({ id: `road-signal:${index}`, x: s.x, y: s.y, hw: 0.12, hd: 0.12, rotation: 0, y0: s.z, y1: s.z + SIGNAL_H });
       }
+      this.fixture('traffic-light',s.arm>0 ? [masts.at(-1)!,arms.at(-1)!,heads.at(-2)!,heads.at(-1)!] : [poles.at(-1)!,heads.at(-1)!]);
     }
     add(instanced(G.signalPole, metal, poles));
     add(instanced(G.mast, metal, masts));
@@ -582,7 +623,8 @@ export class RoadView {
       let list = byKind.get(s.kind);
       if (!list) byKind.set(s.kind, (list = []));
       list.push(place(s.x, s.y, s.z, s.fx, s.fy).clone());
-      this.boxes.push({ x: s.x, y: s.y, hw: 0.06, hd: 0.06, rotation: 0, y0: s.z, y1: s.z + 2.7 });
+      this.boxes.push({ id: `road-sign:${posts.length}`, x: s.x, y: s.y, hw: 0.06, hd: 0.06, rotation: 0, y0: s.z, y1: s.z + 2.7 });
+      this.fixture('stop-sign',[posts.at(-1)!,list.at(-1)!]);
     }
     add(instanced(G.post, galv(), posts));
     const faceMat = atlas();
@@ -708,6 +750,8 @@ export class RoadView {
     this.details = undefined;
     for (const id of this.treeIds) itemBatches.current?.remove(id);
     this.treeIds = [];
+    this.fixtures.length = 0;
+    this.anchors.clear();
     this.boxes = [];
     this.lamps = [];
     this.furniture = { lamps: [], signals: [], signs: [], trees: [] };
