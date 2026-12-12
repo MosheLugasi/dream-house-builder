@@ -471,6 +471,7 @@ export class WalkController {
   /** the motor vehicle's driving simulation (null: bicycles, scooters, boards keep the simple model) */
   private motor: MotorDriver | null = null;
   /** driving assist from the player's settings ('easy': more grip, traction and stability control) */
+  raining = false;
   wetness = 0;
   driveAssist: DriveAssist = 'realistic';
   /** what the ground is under a point (tyre grip); set by the engine */
@@ -1855,7 +1856,7 @@ export class WalkController {
     if (this.ambienceTimer <= 0) {
       this.ambienceTimer = 0.4;
       const indoors = this.isIndoors();
-      audio.setAmbience({ outdoor: indoors ? 0.12 : 1, night: this.night, wind: 0.3 });
+      audio.setAmbience({ outdoor: indoors ? 0.12 : 1, night: this.night, wind: this.raining ? 0.62 : 0.3, rain: this.raining ? 0.85 : 0 });
       if (!indoors && this.night > 0.6 && this.speed > 0.5) {
         this.nightTimer += 0.4;
         if (this.nightTimer >= 5) {

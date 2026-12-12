@@ -1,3 +1,4 @@
+import { releaseMotion } from './propResponse';
 import { brushScale } from './foliage';
 import { Chassis, rampCells } from './chassis';
 import { VehicleSim } from './vehicleSim';
@@ -1092,17 +1093,16 @@ export class PhysicsWorld implements WalkPhysics {
       }
       // knocked over away from the hitter, pivoting about its foot: it turns about ω = up × dir and its
       // centre of mass (at height cy) moves forward at ω·cy
-      const spin = Math.min(1.8, 0.7 + speed * 0.09);
+      const { spin, forward, up } = releaseMotion(r.profile, r.load, speed, r.loadY - p.y);
       this.tv.x = uz * spin;
       this.tv.y = 0;
       this.tv.z = -ux * spin;
       r.body.setAngvel(this.tv, true);
-      const lift = spin * r.profile.cy;
-      this.tv.x = ux * lift;
-      this.tv.y = 0;
-      this.tv.z = uz * lift;
+      this.tv.x = ux * forward;
+      this.tv.y = up;
+      this.tv.z = uz * forward;
       r.body.setLinvel(this.tv, true);
-      const ev = this.event(r, hitter, hitter?.collider.handle ?? -1, speed, r.load, r.loadX, r.loadY, r.loadZ);
+      const ev = this.event(r, hitter, hitter?.collider.handle ?? -1, speed, r.load, p.x, p.y + Math.min(r.profile.cy, Math.max(0, r.loadY - p.y)), p.z);
       ev.broke = true;
       r.hit = ev;
     }

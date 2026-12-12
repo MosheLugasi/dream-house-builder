@@ -174,7 +174,7 @@ export function createEngine(ac: BaseAudioContext, opts: EngineOptions = {}): En
       const pitch = clamp(o?.pitch ?? 1, 0.25, 4) * (1 + rr(rng, -info.jitter, info.jitter));
       const v = new Voice(g, t, pitch);
       const level = v.gain(info.gain * vol * rr(rng, 0.92, 1.05));
-      chain(level, v.pan(o?.pan ?? 0), bus.sfx);
+      chain(level, o?.position ? v.spatial(t, o.position, o.destination) : v.pan(o?.pan ?? 0), bus.sfx);
       recipe(v, level, t, rng);
     },
 

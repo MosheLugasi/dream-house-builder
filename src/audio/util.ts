@@ -161,6 +161,25 @@ export class Patch {
     return n;
   }
 
+  spatial(t: number, p: { x: number; y: number; z: number }, dest?: typeof p): AudioNode {
+    if (typeof this.ac.createPanner !== 'function') return this.pan(p.x / Math.max(1, Math.hypot(p.x, p.y, p.z)));
+    const n = this.add(this.ac.createPanner());
+    n.panningModel = 'equalpower';
+    n.distanceModel = 'inverse';
+    n.refDistance = 4;
+    n.maxDistance = 60;
+    n.rolloffFactor = 1;
+    if (!n.positionX) n.setPosition(p.x, p.y, p.z);
+    else {
+      for (const axis of ['x', 'y', 'z'] as const) {
+        const param = axis === 'x' ? n.positionX : axis === 'y' ? n.positionY : n.positionZ;
+        param.setValueAtTime(p[axis], t);
+        if (dest) param.linearRampToValueAtTime(dest[axis], t + 0.8);
+      }
+    }
+    return n;
+  }
+
   pan(v = 0): AudioNode & { pan?: AudioParam } {
     if (typeof this.ac.createStereoPanner !== 'function') return this.gain(1);
     const n = this.add(this.ac.createStereoPanner());

@@ -1,3 +1,4 @@
+import {crossingOf,type Crossing} from './priority';
 import { ROAD_CELL, type Site, type Vec2 } from '../types';
 import {
   ROAD_SPECS,
@@ -133,7 +134,13 @@ export interface Lane {
   control?: LaneControl;
 }
 
+export function groupOf(j: JunctionGeom, e: EdgeEnd): number {
+  const axis = j.ends.reduce((best, x) => (x.edge.spec.rank > best.edge.spec.rank ? x : best), j.ends[0]).angle;
+  return Math.abs(Math.cos(e.angle - axis)) > 0.7071 ? 0 : 1;
+}
+
 export interface PedNet {
+  stripes: Map<string, Crossing>;
   /** x, y, z per node */
   pts: number[];
   adj: number[][];
@@ -894,8 +901,7 @@ function buildLanes(edges: EdgeGeom[], junctions: JunctionGeom[], tapers: { j: J
     }
     // plain junctions, grid cells, dead ends
     const signals = j.signals;
-    const axis = ends.reduce((best, e) => (e.edge.spec.rank > best.edge.spec.rank ? e : best), ends[0]).angle;
-    const groupOf = (e: EdgeEnd) => (Math.abs(Math.cos(e.angle - axis)) > 0.7071 ? 0 : 1);
+
     const major = majorEnds(ends);
     for (let a = 0; a < ends.length; a++) {
       const ea = ends[a];
@@ -932,7 +938,7 @@ function buildLanes(edges: EdgeGeom[], junctions: JunctionGeom[], tapers: { j: J
             }
           } else pts = linkCurve(p0, head(li.pts, true), p1, head(lo.pts, false), kind === 0 ? 0.33 : 0.5);
           let control: LaneControl | undefined;
-          if (signals) control = { kind: 'signal', node: j.id, group: groupOf(ea) };
+          if (signals) control = { kind: 'signal', node: j.id, group: groupOf(j, ea) };
           else if (ends.length >= 3 && !major.has(ea)) control = { kind: 'stop', node: j.id };
           else if (ends.length >= 3 && kind === -1) control = { kind: 'yield', node: j.id };
           const l = add({ pts, speed: Math.min(li.speed, lo.speed, kind === 0 ? 99 : 5.5), kind: 'link', node: j.id, turn: kind, control, next: [lo.id] });
@@ -1166,6 +1172,7 @@ function buildPedNet(edges: EdgeGeom[], junctions: JunctionGeom[], roads: Readon
   const pts: number[] = [];
   const adj: number[][] = [];
   const crossings = new Set<string>();
+  const stripes = new Map<string, Crossing>();
   const index = new Map<string, number>();
   const node = (x: number, y: number, z: number): number => {
     const k = `${Math.round(x * 4)},${Math.round(y * 4)},${Math.round(z * 2)}`;
@@ -1178,11 +1185,15 @@ function buildPedNet(edges: EdgeGeom[], junctions: JunctionGeom[], roads: Readon
     }
     return i;
   };
-  const join = (a: number, b: number, cross = false) => {
+  const join = (a: number, b: number, cross = false, group?: number) => {
     if (a === b) return;
     if (!adj[a].includes(b)) adj[a].push(b);
     if (!adj[b].includes(a)) adj[b].push(a);
-    if (cross) crossings.add(a < b ? `${a},${b}` : `${b},${a}`);
+    if (cross) {
+      const key = a < b ? `${a},${b}` : `${b},${a}`;
+      crossings.add(key);
+      stripes.set(key, crossingOf(pts, a, b, group));
+    }
   };
   // sidewalks along the edges (both sides), a node every ~7 m
   const sideEnds = new Map<string, number>();
@@ -1236,7 +1247,7 @@ function buildPedNet(edges: EdgeGeom[], junctions: JunctionGeom[], roads: Readon
         const sR = e.end === 'a' ? 1 : -1;
         const a = sideEnds.get(`${e.edge.id}|${e.end}|${sR}`);
         const b = sideEnds.get(`${e.edge.id}|${e.end}|${-sR}`);
-        if (a !== undefined && b !== undefined) join(a, b, true);
+        if (a !== undefined && b !== undefined) join(a, b, true, j.signals ? groupOf(j, e) : undefined);
       }
     }
   }
@@ -1291,5 +1302,5 @@ function buildPedNet(edges: EdgeGeom[], junctions: JunctionGeom[], roads: Readon
       if (best >= 0) join(c, best);
     }
   }
-  return { pts, adj, crossings };
+  return { pts, adj, crossings, stripes };
 }

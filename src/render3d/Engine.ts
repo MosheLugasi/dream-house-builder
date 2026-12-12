@@ -45,6 +45,8 @@ import { addSurfaces } from './walkSurfaces';
 import { brushAt, updateEffects } from './effects';
 import { ItemLayer, makeItemHolder, type ItemEntry } from './ItemLayer';
 import { itemBatches, StaticBatches } from './StaticBatches';
+import { StreetDamage } from './StreetDamage';
+import { listenerPosition } from './streetAudio';
 import { Particles, Stars } from './Life';
 import { Traffic } from './Traffic';
 import { loadPhysics, preloadPhysics, type ImpactEvent, type PhysicsWorld } from '../physics';
@@ -121,6 +123,7 @@ export class Engine {
   readonly lifts = new Lifts();
   readonly games: MiniGames;
   private photoPending = false;
+  private streetDamage = new StreetDamage();
   private particles = new Particles();
   private stars = new Stars(this.particles);
   private traffic = new Traffic();
@@ -592,6 +595,7 @@ export class Engine {
     this.advanceClock(dt);
     const sheltered = (sky === 'rain' || roadWetness.value > 0) && this.mode === 'walk' && this.walk.indoors;
     this.weather.update(this.scene, sky, dt, sheltered, this.mode === 'walk' ? this.walk.y : 0, this.quality === 'low', this.atmosphere.night);
+    this.walk.raining = sky === 'rain';
     this.walk.wetness = sheltered ? 0 : roadWetness.value;
     if (this.mode === 'walk') {
       const walk = this.walk;
@@ -606,7 +610,7 @@ export class Engine {
         this.games.update(ticks.h);
         this.stars.update(ticks.h, walk);
         this.summoner.update();
-        this.traffic.update(ticks.h, walk, () => audio.play('horn', { volume: 0.45 }), this.summoner.vehicle?.holder.position);
+        this.traffic.update(ticks.h, walk, this.streetSound, this.summoner.vehicle?.holder.position);
         this.drive.update(ticks.h, { night: this.atmosphere.night, listener: this.camera.position });
       }
       tickCpu = performance.now() - t0;
@@ -621,6 +625,7 @@ export class Engine {
     if (vehicle && !vehicle.def.vehicle?.aircraft) brushAt(vehicle.holder, vehicle.def.size.w, vehicle.def.size.d, this.walk.vehicleSpeed);
     else if (this.mode === 'walk' && !vehicle) brushAt(this.walk.character.root, 0.56, 0.52, this.walk.speed);
     else brushAt();
+    this.streetDamage.update(dt, this.interactions.particles);
     this.particles.update(dt);
     this.atmosphere.update(dt, this.camera);
     updateEffects(dt);
@@ -1507,6 +1512,7 @@ export class Engine {
 
   /** Leave walk mode: everything that was knocked about goes back to its place. */
   private stopPhysics(): void {
+    this.streetDamage.clear();
     this.physicsLoad++;
     const p = this.physics;
     if (!p) return;
@@ -1520,10 +1526,37 @@ export class Engine {
     }
   }
 
+  private streetSound = (at: THREE.Vector3, speed?: number, heading = 0): void => {
+    const position = listenerPosition(this.camera, at);
+    if (position.lengthSq() > 45 * 45) return;
+    if (speed === undefined) audio.play('horn', { position, volume: 0.65 });
+    else {
+      const end = at.clone();
+      end.x += Math.sin(heading) * speed * 0.8;
+      end.z += Math.cos(heading) * speed * 0.8;
+      audio.play('pass-by', {
+        position, destination: listenerPosition(this.camera, end),
+        volume: Math.min(0.8, 0.22 + speed * 0.032), pitch: Math.min(1.2, 0.78 + speed * 0.025),
+      });
+    }
+  };
+
   private onImpact = (e: ImpactEvent): void => {
     const plan = playCrash(e, this.interactions.particles, this.camera.position);
     this.drive.onImpact(e, this.camera.position);
     if (plan.shake > 0) this.walk.shakeCamera(plan.shake);
+    if (e.kind === 'prop' && e.broke) {
+      const id = this.props.entries.get(e.id)?.item.catalogId;
+      const at = new THREE.Vector3(e.x, e.y, e.z);
+      if (id && at.distanceToSquared(this.camera.position) < 60 * 60) {
+        const water = id === 'fire-hydrant';
+        if (water) at.y = this.rq.groundAt(e.x, e.z) + 0.12;
+        this.streetDamage.breakAt(id, at, this.interactions.particles);
+        audio.play(water ? 'splash' : getFurniture(id)?.light ? 'glass' : 'crunch', {
+          position: listenerPosition(this.camera, at), volume: 0.58, pitch: e.material === 'wood' ? 1.32 : 0.95,
+        });
+      }
+    }
     // a lamp post knocked over goes dark
     if (e.broke && e.kind !== 'player' && getFurniture(this.props.entries.get(e.id)?.item.catalogId ?? '')?.light && !this.brokenLamps.has(e.id)) {
       this.brokenLamps.add(e.id);

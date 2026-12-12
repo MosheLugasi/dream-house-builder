@@ -1,4 +1,4 @@
-import { lineAt, type EdgeEnd, type EdgeGeom, type JunctionGeom } from './geometry';
+import { groupOf, lineAt, type EdgeEnd, type EdgeGeom, type JunctionGeom } from './geometry';
 import type { RoadQuery } from './query';
 
 /**
@@ -249,10 +249,7 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
 const incoming = (e: EdgeEnd) => e.edge.spec.lanes.some((l) => (e.end === 'a' ? l.dir === -1 : l.dir === 1));
 const outgoing = (e: EdgeEnd) => e.edge.spec.lanes.some((l) => (e.end === 'a' ? l.dir === 1 : l.dir === -1));
 
-function groupOf(j: JunctionGeom, e: EdgeEnd): number {
-  const axis = j.ends.reduce((best, x) => (x.edge.spec.rank > best.edge.spec.rank ? x : best), j.ends[0]).angle;
-  return Math.abs(Math.cos(e.angle - axis)) > 0.7071 ? 0 : 1;
-}
+
 
 function isMajor(j: JunctionGeom, e: EdgeEnd): boolean {
   const top = Math.max(...j.ends.map((x) => x.edge.spec.rank));

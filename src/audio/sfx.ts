@@ -378,6 +378,11 @@ export const SFX: Record<Sfx, Recipe> = {
     swish(v, out, t, [160, 600, 240], 0.38, 0.9, 0.7, 'pink', 0.5);
   },
 
+  'pass-by'(v, out, t) {
+    swish(v, out, t, [190, 410, 155], 0.8, 1.1, 0.85, 'pink', 0.7);
+    swish(v, out, t, [750, 1650, 640], 0.78, 0.8, 0.32, 'white', 0.64);
+  },
+
   horn(v, out, t) {
     // small-car two-tone horn (≈ a major third), reedy but band-limited
     const lp = v.bq('lowpass', 2300, 0.9);
@@ -771,6 +776,7 @@ export const SFX_INFO: Record<Sfx, SfxInfo> = {
   fanfare: info(0.68, 0.6, 3.0, 0),
   camera: info(0.71, 0.15, 0.3, 0.02),
   whoosh: info(0.82, 0.12, 0.6, 0.08),
+  'pass-by': info(0.62, 0.26, 1, 0.04),
   horn: info(0.74, 0.3, 0.8, 0.01),
   'bus-horn': info(0.6, 0.5, 1.3, 0.01),
   'bike-bell': info(0.38, 0.3, 2.6, 0.01),

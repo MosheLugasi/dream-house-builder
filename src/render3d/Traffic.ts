@@ -4,7 +4,7 @@ import type { FurnitureDef, WheelPart } from '../catalog/types';
 import type { Vec2 } from '../model/types';
 import { laneAt, projectLane, type Lane } from '../model/roads/geometry';
 import { roadQuery, type RoadQuery } from '../model/roads/query';
-import { roadClock, signalState, untilGreen } from '../model/roads/signals';
+import { roadClock, signalState } from '../model/roads/signals';
 import { ASPHALT_Y } from '../model/roads/types';
 import { Character } from './Character';
 import type { CharacterLook } from './characterTypes';
@@ -13,6 +13,7 @@ import { riderRig } from './vehicleSpots';
 import { TRAFFIC_TYRES, type DriveIntent } from '../physics/drive';
 import { topSpeedOf } from '../physics/vehicleParams';
 import type { ImpactEvent, VehicleState, WalkPhysics } from '../physics/types';
+import { crossingDistance, followingLimit, stopLimit, threatens, walkPhase, type Crossing } from '../model/roads/priority';
 import { dodge } from './drive/dodge';
 
 const wrap = (a: number) => {
@@ -53,6 +54,7 @@ interface Car {
   handing: number;
   /** the player has the car (drives it, or left it parked somewhere) */
   borrowed: boolean;
+  passing?: boolean;
   /** what the walk controller sees: every car can be borrowed */
   vehicle: WalkVehicle;
 }
@@ -103,6 +105,9 @@ interface Walker {
   speed: number;
   pause: number;
   greeted: number;
+  stripe?: Crossing;
+  waitingFor?: number;
+  animTime?: number;
   /** a driver who lent the player their car (removed again when walk mode ends) */
   lent?: boolean;
 }
@@ -163,6 +168,16 @@ export class Traffic {
   /** a driver says something to the player (shown as a toast) */
   onSay: (text: string) => void = () => {};
   private onImpact = (e: ImpactEvent): void => {
+    if (e.dv >= 3 || e.broke) {
+      for (const w of this.walkers) {
+        if (w.stripe || w.pause > 0 || Math.abs(w.character.root.position.y - e.y) > 2.5) continue;
+        const dx = e.x - w.pos.x,
+          dz = e.z - w.pos.y;
+        if (dx * dx + dz * dz > 100) continue;
+        w.heading = Math.atan2(dx, dz);
+        w.pause = 0.55 + this.random() * 0.45;
+      }
+    }
     if (e.kind !== 'traffic' || e.dv < 1.6) return;
     const car = this.cars.find((c) => c.id === e.id);
     // hit hard: it stops where it ends up, hazards on, for a while
@@ -198,7 +213,12 @@ export class Traffic {
    * Rebuild for a road layout: grid cells (`roads`) and, through `query`, the street network
    * (default: the grid cells alone). `looks` supplies appearances for the neighbors.
    */
-  setRoads(roads: [number, number][], groundAt: (x: number, y: number) => number, looks: (seed: number) => CharacterLook | null, query?: RoadQuery): void {
+  setRoads(
+    roads: [number, number][],
+    groundAt: (x: number, y: number) => number,
+    looks: (seed: number) => CharacterLook | null,
+    query?: RoadQuery,
+  ): void {
     const q = query ?? roadQuery({ roads });
     if (q === this.roadKey) return;
     this.roadKey = q;
@@ -385,6 +405,7 @@ export class Traffic {
     car.pos = { x: tmp.x, y: tmp.y };
     car.z = tmp.z;
     car.heading = Math.atan2(tmp.hx, tmp.hy);
+    car.passing = false;
     car.speed = 0;
     car.stopped = 0;
     car.holder.rotation.set(0, car.heading, 0);
@@ -489,7 +510,8 @@ export class Traffic {
     // the lane it is on (or the nearest one), away from the player
     let spot: { lane: Lane; s: number } | null = null;
     const near = this.q.nearestLane(car.pos.x, car.pos.y, car.holder.position.y, 40, (l) => l.kind === 'road');
-    if (near && (!me || Math.hypot(car.pos.x - me.x, car.pos.y - me.y) > 30)) spot = { lane: near.lane, s: Math.max(2, Math.min(near.lane.len - 4, near.s)) };
+    if (near && (!me || Math.hypot(car.pos.x - me.x, car.pos.y - me.y) > 30))
+      spot = { lane: near.lane, s: Math.max(2, Math.min(near.lane.len - 4, near.s)) };
     spot ??= this.spawnSpot(this.random() * this.roadLength, me);
     car.borrowed = false;
     car.handing = -1;
@@ -556,17 +578,18 @@ export class Traffic {
   }
 
   /** Must the car stop before the next lane (a link with a red light, a stop sign, priority)? */
-  private mustStop(car: Car, rest: number): boolean {
+  private mustStop(car: Car, room: number, wet: number): boolean {
     const n = car.next;
     const c = n?.control;
     if (!n || !c || car.lane.kind === 'link') return false;
     const t = roadClock.t;
+    const rest = car.lane.len - car.s;
     if (c.kind === 'signal') {
       const st = signalState(c.group ?? 0, t);
       if (st === 'green') return false;
       // yellow: go on if too close to stop comfortably
-      if (st === 'yellow' && rest < (car.speed * car.speed) / (2 * BRAKE) + 1) return false;
-      return untilGreen(c.group ?? 0, t) > 0.4;
+      if (st === 'yellow' && room < (car.speed * car.speed) / (2 * (BRAKE - wet * 1.15)) + 1) return false;
+      return true;
     }
     if (c.kind === 'stop') {
       // a full stop at the line, then go when the junction is clear
@@ -590,7 +613,7 @@ export class Traffic {
     const pri = this.priority.get(node) ?? [];
     for (const o of this.cars) {
       if (o === car || o.borrowed) continue;
-      if (o.lane.kind === 'link' && o.lane.node === node && o.speed > 0.2) return true;
+      if (o.lane.kind === 'link' && o.lane.node === node) return true;
       if (o.lane !== car.lane && pri.includes(o.lane) && o.lane.len - o.s < reach && o.speed > 0.5) return true;
     }
     return false;
@@ -607,22 +630,27 @@ export class Traffic {
     return false;
   }
 
-  /** distance to the next car along the route (Infinity: none on this lane or the next two) */
-  private gapAhead(car: Car): number {
-    let gap = Infinity;
+  /** Speed limit from leaders on this lane and the next two */
+  private followingSpeed(car: Car, wet: number): number {
+    let limit = Infinity;
     const rest = car.lane.len - car.s;
     for (const o of this.cars) {
-      if (o === car) continue;
+      if (o === car || o.borrowed) continue;
       let d = Infinity;
       if (o.lane === car.lane && o.s > car.s) d = o.s - car.s;
       else if (car.next && o.lane === car.next) d = rest + o.s;
       else if (car.next && o.lane.id === car.next.next[0]) d = rest + car.next.len + o.s;
-      if (d < gap) gap = d;
+      if (d < 85) limit = Math.min(limit, followingLimit(d - car.box.hd - o.box.hd, Math.max(0, o.speed), wet));
     }
-    return gap;
+    return limit;
   }
 
-  update(dt: number, walker: WalkController, onHonk: () => void, obstacle?: { x: number; z: number }): void {
+  update(
+    dt: number,
+    walker: WalkController,
+    onSound: (at: THREE.Vector3, speed?: number, heading?: number) => void,
+    obstacle?: { x: number; z: number },
+  ): void {
     dt = Math.min(dt, 0.05);
     this.time += dt;
     const me = walker.pos;
@@ -638,6 +666,7 @@ export class Traffic {
       if (hidden) return;
     }
     const myY = walker.y;
+    const wet = walker.wetness ?? 0;
     for (const car of this.cars) {
       const toMe = Math.hypot(me.x - car.pos.x, me.y - car.pos.y);
       if (car.driver) {
@@ -703,7 +732,7 @@ export class Traffic {
       }
       this.track(car);
       // dead end without a way on (a one-way street ending): turn up somewhere else out of sight
-      if (!car.next && car.lane.len - car.s < 3 && toMe > 60) {
+      if (!car.next && car.lane.len - car.s < car.box.hd + 1.5 && toMe > 60) {
         const spot = this.spawnSpot(this.random() * this.roadLength, me) ?? this.spawnSpot(this.random() * this.roadLength, null);
         if (spot) this.putOn(car, spot.lane, spot.s);
         continue;
@@ -713,6 +742,11 @@ export class Traffic {
       const fx = Math.sin(car.heading);
       const fy = Math.cos(car.heading);
       const carY = car.holder.position.y;
+      if (toMe > 17) car.passing = false;
+      if (!car.passing && toMe < 10 && car.speed > 4 && Math.abs(myY - carY) < 3 && (me.x - car.pos.x) * fx + (me.y - car.pos.y) * fy > 0) {
+        car.passing = true;
+        onSound(car.holder.position, car.speed, car.heading);
+      }
       let blocked = false;
       const inFront = (p: Vec2, y: number, margin: number) => {
         if (Math.abs(y - carY) > 2.2) return false;
@@ -723,6 +757,14 @@ export class Traffic {
         return along > 0 && along < 5 + car.speed * 0.9 + margin && across < 1.5 + margin * 0.3;
       };
       if (inFront(me, myY, walker.driving ? 1.5 : 0)) blocked = true;
+      let crossingRoom = Infinity;
+      for (const w of this.walkers) {
+        const stripe = w.stripe;
+        if (!stripe || (w.waitingFor !== undefined && !walkPhase(stripe, roadClock.t, w.speed))) continue;
+        const dist = crossingDistance(stripe, car.pos.x, car.pos.y, carY, fx, fy, car.box.hw);
+        if (dist > 0 && dist < 65 && (w.waitingFor === undefined || dist > car.box.hd + 1))
+          crossingRoom = Math.min(crossingRoom, dist - car.box.hd - 1.55);
+      }
       // stopped for a child who walks up to it: the driver waits a little (they may ask for a ride)
       const askReach = Math.max(car.def.size.w, car.def.size.d) / 2 + 1.6;
       const waiting = !walker.driving && Math.abs(myY - carY) < 1.5 && toMe < askReach && car.speed < 1.5 && car.waited < 10;
@@ -730,14 +772,18 @@ export class Traffic {
       else if (toMe > askReach + 2) car.waited = 0;
       if (obstacle && inFront({ x: obstacle.x, y: obstacle.z }, carY, 2)) blocked = true;
       // (cars crossing in front, inside junctions: a short cone; the ones ahead on the route: the gap)
-      for (const other of this.cars) if (other !== car && inFront(other.pos, other.holder.position.y, 0.6) && Math.abs(wrap(other.heading - car.heading)) > 0.4) blocked = true;
+      for (const other of this.cars) {
+        if (other === car) continue;
+        if (inFront(other.pos, other.holder.position.y, 0.6) && (other.borrowed || Math.abs(wrap(other.heading - car.heading)) > 0.4))
+          blocked = true;
+      }
       car.honked -= dt;
       // (no honking at the child it waits for)
       if (waiting) car.honked = Math.max(car.honked, 2);
       blocked ||= waiting;
       if (blocked && car.speed < 0.3 && car.honked <= 0 && toMe < 7) {
         car.honked = 6;
-        onHonk();
+        onSound(car.holder.position);
       }
 
       // how fast: the lane's speed, the curves, the stop line, the car ahead
@@ -745,12 +791,14 @@ export class Traffic {
       let target = Math.min(car.lane.speed, (car.next?.speed ?? 99) + 3, topSpeedOf(car.def) * 0.85);
       target = Math.min(target, this.curveSpeed(car, 6 + car.speed * 2.2));
       const rest = car.lane.len - car.s;
-      if (!car.next || this.mustStop(car, rest)) target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, rest - 1.2)));
-      const gap = this.gapAhead(car);
-      if (gap < 60) target = Math.min(target, Math.sqrt(2 * BRAKE * Math.max(0, gap - 7.5)));
+      // Use bumper clearance, including the longer overhang of the minibus.
+      const room = rest - car.box.hd - 0.65;
+      if (!car.next || this.mustStop(car, room, wet)) target = Math.min(target, stopLimit(room, wet));
+      target = Math.min(target * (1 - 0.13 * wet), this.followingSpeed(car, wet), stopLimit(crossingRoom, wet));
       if (blocked) target = 0;
-      if (car.speed < 0.15 && rest < 4) car.stopped += dt;
-      car.speed += Math.max(-9 * dt, Math.min(2.5 * dt, target - car.speed));
+      if (Math.abs(car.speed) < 0.15 && room < 0.8) car.stopped += dt;
+      else if (room >= 0.8) car.stopped = 0;
+      car.speed += Math.max(-(9 - 2 * wet) * dt, Math.min(2.5 * dt, target - car.speed));
       if (car.speed < 0.02 && target <= 0) car.speed = 0;
 
       // steering: pure pursuit of a point ahead on the route
@@ -785,11 +833,12 @@ export class Traffic {
     const me = walker.pos;
     const ped = this.q.geom.ped;
     const P = ped.pts;
+    const mover = walker.vehicleMover;
     for (const w of this.walkers) {
       const toMe = Math.hypot(me.x - w.pos.x, me.y - w.pos.y);
       w.greeted -= dt;
       let speed = 0;
-      if (toMe < 2.6 && Math.abs(walker.y - this.walkerY(w)) < 1 && !walker.driving && w.greeted <= 0) {
+      if (!w.stripe && toMe < 2.6 && Math.abs(walker.y - this.walkerY(w)) < 1 && !walker.driving && w.greeted <= 0) {
         // stop, turn to the player and wave
         w.greeted = 14;
         w.pause = 2.4;
@@ -800,6 +849,8 @@ export class Traffic {
       if (toMe > WALK_BUBBLE && !w.lent && ped.adj.length > 200) {
         const at = this.nodeNear(me);
         if (at >= 0) {
+          w.stripe = undefined;
+          w.waitingFor = undefined;
           w.from = -1;
           w.to = at;
           w.pos = { x: P[at * 3], y: P[at * 3 + 1] };
@@ -813,17 +864,22 @@ export class Traffic {
         const dy = ty - w.pos.y;
         const d = Math.hypot(dx, dy);
         if (d < 0.25) {
-          const next = this.nextNode(w.to, w.from);
-          if (next >= 0 && this.crossing(w.to, next) && !this.safeToCross(w.to, next)) {
-            // wait at the kerb for the cars
-            w.pause = 0.5;
+          const next = w.waitingFor ?? this.nextNode(w.to, w.from);
+          const stripe = next < 0 ? undefined : ped.stripes.get(w.to < next ? `${w.to},${next}` : `${next},${w.to}`);
+          w.stripe = stripe;
+          if (stripe && (!walkPhase(stripe, roadClock.t, w.speed) || !this.safeToCross(stripe, walker))) {
+            w.waitingFor = next;
+            w.pause = 0.24;
+            w.heading = Math.atan2(P[next * 3] - w.pos.x, P[next * 3 + 1] - w.pos.y);
           } else {
+            w.waitingFor = undefined;
             w.from = w.to;
             w.to = next;
-            if (this.random() < 0.08) w.pause = 1 + this.random() * 3;
+            if (stripe) w.heading = Math.atan2(P[next * 3] - w.pos.x, P[next * 3 + 1] - w.pos.y);
+            else if (this.random() < 0.08) w.pause = 1 + this.random() * 3;
           }
         } else {
-          speed = w.speed;
+          speed = w.speed * (w.stripe ? 1.16 : 1) * (1 + 0.1 * (walker.wetness ?? 0));
           w.heading += wrap(Math.atan2(dx, dy) - w.heading) * Math.min(1, dt * 6);
           const step = Math.min(d, speed * dt);
           w.pos.x += Math.sin(w.heading) * step;
@@ -831,8 +887,7 @@ export class Traffic {
         }
       }
       // the player's vehicle coming: a quick step aside (kid-friendly: nobody is ever run over)
-      const mover = walker.vehicleMover;
-      if (mover && toMe < 20 && dodge(w.pos, mover, dt, dodgeStep)) {
+      if (mover && toMe < 20 && Math.abs(walker.y - this.walkerY(w)) < 1.7 && dodge(w.pos, mover, dt, dodgeStep)) {
         w.pos.x += dodgeStep.x;
         w.pos.y += dodgeStep.y;
         speed = Math.max(speed, 2.5);
@@ -842,7 +897,11 @@ export class Traffic {
       // far away neighbors are not animated (and not drawn)
       const visible = toMe < 90;
       w.character.root.visible = visible;
-      if (visible) w.character.update(dt, speed);
+      w.animTime = visible ? (w.animTime ?? 0) + dt : 0;
+      if (visible && (toMe < 32 || w.animTime >= 1 / 15)) {
+        w.character.update(w.animTime, speed);
+        w.animTime = 0;
+      }
     }
     // drivers who lent their car stroll around for a while; not too many at once
     if (this.walkers.length > MAX_WALKERS + 3) {
@@ -877,18 +936,12 @@ export class Traffic {
     return list[Math.floor(this.random() * list.length)];
   }
 
-  private crossing(a: number, b: number): boolean {
-    return this.q.geom.ped.crossings.has(a < b ? `${a},${b}` : `${b},${a}`);
-  }
-
-  /** no car moving near the crossing between two nodes */
-  private safeToCross(a: number, b: number): boolean {
-    const P = this.q.geom.ped.pts;
-    const mx = (P[a * 3] + P[b * 3]) / 2;
-    const my = (P[a * 3 + 1] + P[b * 3 + 1]) / 2;
+  private safeToCross(stripe: Crossing, walker: WalkController): boolean {
+    const me = walker.vehicleMover;
+    if (me && threatens(stripe, me.x, me.y, walker.y, me.heading, me.speed, me.hw, me.hd)) return false;
     for (const c of this.cars) {
-      const d = Math.hypot(c.pos.x - mx, c.pos.y - my);
-      if (d < 6 || (d < 16 && Math.abs(c.speed) > 1)) return false;
+      if (c.vehicle === walker.currentVehicle) continue;
+      if (threatens(stripe, c.pos.x, c.pos.y, c.box.y0, c.heading, c.speed, c.box.hw, c.box.hd)) return false;
     }
     return true;
   }

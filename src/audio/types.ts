@@ -23,6 +23,7 @@ export type Sfx =
   | 'fanfare'
   | 'camera'
   | 'whoosh'
+  | 'pass-by'
   | 'horn'
   | 'bus-horn'
   | 'bike-bell'
@@ -52,6 +53,9 @@ export interface SfxOptions {
   pitch?: number;
   /** -1 (left) … 1 (right) */
   pan?: number;
+  /** Listener-local metres at onset and after 0.8 seconds for moving street sounds. */
+  position?: { x: number; y: number; z: number };
+  destination?: { x: number; y: number; z: number };
 }
 
 export interface Ambience {
