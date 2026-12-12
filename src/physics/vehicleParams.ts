@@ -194,6 +194,10 @@ const TUNE: Record<VehicleClass, ClassTune> = {
 export const MODEL_TUNE: Readonly<Record<string, Partial<ClassTune> & { track?: number }>> = {
   'car-mustang-gt-2022': { wheel: 0.35, track: 1.6, front: 0.54, gears: 10, redline: 7500, area: 2.19, cd: 0.35, cg: 0.52 },
   'car-superb-2021': { wheel: 0.331, track: 1.58, gears: 7, redline: 6500, shift: 0.12, area: 2.27, cd: 0.27 },
+  // Fiat 500 1.2 8V 69 hp (2016): 185/55 R15 (r 0.292 m), track 1.413 / 1.407 m, ~62 % on the front axle, tall body
+  // (CG ~0.55 m), 5-speed manual C514 (3.909 … 0.897: spread 4.36), 6250 rpm cut, manual shifts ~0.3 s,
+  // Cd 0.33 (Fiat: 0.325–0.332) on ~2.04 m²; MacPherson / torsion beam: soft, pitches and leans, mild understeer.
+  'car-fiat500-2016': { wheel: 0.292, track: 1.413, front: 0.62, cg: 0.55, gears: 5, spread: 4.36, redline: 6250, shift: 0.3, area: 2.04, cd: 0.33, mu: 0.97, rollFront: 0.63, steerRate: 2.6, pitchGain: 0.011, rollGain: 0.0135 },
 };
 
 /** petrol engine: torque builds to a plateau in the mid range, falls off towards the limiter */
@@ -263,6 +267,7 @@ export const PERF: Readonly<Record<string, VehiclePerf>> = {
   'car-compact': { top: 170, to: [100, 12] },
   'car-mustang-gt-2022': { top: 250, to: [100, 4.6] },
   'car-superb-2021': { top: 242, to: [100, 7.7] },
+  'car-fiat500-2016': { top: 160, to: [100, 12.9] }, // Fiat: 1.2 8V 69 hp manual
   'car-family': { top: 180, to: [100, 10.5] },
   'car-taxi': { top: 180, to: [100, 10.8] },
   'car-police': { top: 200, to: [100, 8.8] },

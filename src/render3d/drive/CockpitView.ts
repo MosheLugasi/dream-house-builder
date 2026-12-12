@@ -93,6 +93,9 @@ function instruments(ctx: CanvasRenderingContext2D, rig: RoadRig, speed: number,
   });
 }
 
+/** Optional per-car extras of a rig: its own instrument drawing and its footprint (length, width) for the contact shade. */
+type RigExtras = { cluster?: (ctx: CanvasRenderingContext2D, speed: number, sim: MotorDriver['sim']) => void; footprint?: [number, number] };
+
 // Only the active driver allocates a display and a single rear panorama.
 export class CockpitView {
   private shade = new THREE.Group();
@@ -148,7 +151,8 @@ export class CockpitView {
       this.display = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
     }
     if (!this.active) {
-      contactShade(this.shade, rig.gt ? 4.78 : 4.86, rig.gt ? 1.92 : 1.86);
+      const [length, width] = (rig as RoadRig & RigExtras).footprint ?? (rig.gt ? [4.78, 1.92] : [4.86, 1.86]);
+      contactShade(this.shade, length, width);
       scene.add(this.shade);
       this.active = rig;
       this.originals = [rig.panel, rig.consoleScreen, ...rig.mirrors].map((m) => m.material);
@@ -157,7 +161,9 @@ export class CockpitView {
       this.nextPanel = this.nextMirror = 0;
     }
     if (now >= this.nextPanel) {
-      instruments(this.ctx, rig, Math.abs(speed) * 3.6, motor.sim);
+      const own = (rig as RoadRig & RigExtras).cluster;
+      if (own) own.call(rig, this.ctx, Math.abs(speed) * 3.6, motor.sim);
+      else instruments(this.ctx, rig, Math.abs(speed) * 3.6, motor.sim);
       this.display!.map!.needsUpdate = true;
       this.nextPanel = now + (cockpit ? 45 : 160);
     }

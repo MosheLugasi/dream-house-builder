@@ -278,6 +278,10 @@ const rigs = new WeakMap<THREE.Object3D, RoadRig>();
 export function roadRig(holder?: THREE.Object3D) {
   return holder ? rigs.get(holder.userData.body ?? holder) : undefined;
 }
+/** Register the cockpit rig of a road car that builds its own cabin (same contract as `installCabin`'s). */
+export function registerRoadRig(root: THREE.Object3D, rig: RoadRig) {
+  rigs.set(root, rig);
+}
 
 // Dish and split spokes are formed in the YZ plane. Mirror the whole assembly
 // once for the passenger side so the machined faces always point outwards.

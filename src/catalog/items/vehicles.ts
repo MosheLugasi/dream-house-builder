@@ -1,4 +1,5 @@
 import { mustangGT, superb } from './_roadCars';
+import { fiat500 } from './road/fiat500';
 import type { FurnitureDef } from '../types';
 import { carCompact, carFamily, minibus } from './_vehicleCars';
 import { bicycle, kickScooter, kidsBike } from './_vehicleCycles';
@@ -19,6 +20,7 @@ export const VEHICLES: FurnitureDef[] = [
   carFamily,
   mustangGT,
   superb,
+  fiat500,
   minibus,
   tractor,
   ...MOTOS,

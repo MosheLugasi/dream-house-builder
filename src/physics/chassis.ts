@@ -62,6 +62,7 @@ export function rampCells(s: WalkSurface): RAPIER.ColliderDesc[] {
 export const SUSPENSION: Readonly<Record<string, { droop: number; bump: number; hz: number; damping: number }>> = {
   'car-mustang-gt-2022': { droop: 0.095, bump: 0.078, hz: 1.85, damping: 0.56 },
   'car-superb-2021': { droop: 0.132, bump: 0.104, hz: 1.38, damping: 0.44 },
+  'car-fiat500-2016': { droop: 0.112, bump: 0.086, hz: 1.62, damping: 0.38 }, // short wheelbase: bouncy, pitches more
 };
 
 export class Chassis {
