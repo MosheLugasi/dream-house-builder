@@ -18,7 +18,7 @@ import { roadGlass, roadPaint } from '../_roadDetails';
 import { loadRoadModel } from '../_roadModel';
 import { buildShell, skinX } from './defenderBody';
 import { defenderBrakes, defenderWheel } from './defenderParts';
-import { exterior, doorTrim, lacquer, cladding, inner } from './defenderTrim';
+import { exterior, doorTrim, lacquer, cladding, inner, privacyGlass } from './defenderTrim';
 import { cabin, doorCard, fitCockpit } from './defenderCabin';
 import { DOOR, HEIGHT, ID, LENGTH, MIRROR_X, SEAT, STUDIO_COLORS, TRACK, WHEEL, WHEELBASE, WIDTH, ZF, ZR } from './defenderSpec';
 
@@ -26,10 +26,11 @@ export const defenderShell = () => memo('defender|shell', buildShell);
 /** Ebony headliner and pillar trims */
 const LINER = '#3f3e3c';
 
-/** what the studio build adds (close-range parts that only live in the GLB) */
+/** what the studio build (`npm run cars`) changes: the recolourable upholstery and close-range parts only in the GLB */
 export interface DefenderStudio {
-  body: (k: Kit, paint: THREE.Material) => void;
-  door: (k: Kit, paint: THREE.Material) => void;
+  seat: THREE.Material;
+  body?: (k: Kit, paint: THREE.Material) => void;
+  door?: (k: Kit, paint: THREE.Material) => void;
 }
 
 function well() {
@@ -56,12 +57,14 @@ function shell(c: Record<string, string>, studio?: DefenderStudio) {
   k.geo(s.clad, cladding());
   k.geo(s.glass, roadGlass());
   k.geo(s.glass, tint());
-  for (const g of [s.paint, s.black, s.clad]) k.geo(g, inner());
+  k.geo(s.privacy, privacyGlass());
+  k.geo(s.privacy, tint());
+  k.geo(s.inner, inner());
   k.geo(s.well, well());
   k.geo(s.liner, VM.liner(LINER));
   exterior(k, paint);
-  if (studio) studio.body(k, paint);
-  else cabin(k, c);
+  cabin(k, c, !!studio, studio?.seat);
+  studio?.body?.(k, paint);
   return k.g;
 }
 
@@ -78,11 +81,11 @@ function driverDoor(root: THREE.Group, color: string, studio?: DefenderStudio) {
     k.geo(skin.black, lacquer());
     k.geo(skin.glass, roadGlass());
     k.geo(skin.glass, tint());
-    k.geo(skin.paint, inner());
+    k.geo(skin.inner, inner());
     k.geo(skin.lining, VM.liner(LINER));
     doorTrim(k, paint);
-    if (studio) studio.door(k, paint);
-    else doorCard(k);
+    doorCard(k);
+    studio?.door?.(k, paint);
     return k.g;
   });
   leaf.position.copy(hinge.position).negate();

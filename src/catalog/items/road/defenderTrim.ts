@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { Kit } from '../../kit';
 import { VM, latheX, memo, plate } from '../_vehicleParts';
 import { ARCH, PLATE, ZF, ZR } from './defenderSpec';
-import { archPoint, beltAt } from './defenderBody';
+import { ALPINE, archPoint, beltAt } from './defenderBody';
 import { above, band, ellipse, fill, front, grow, lift, rear, roundRect, seam, side, type Surface } from './defenderSurface';
 import { lugs, tyreGeo, wheelPaint } from './defenderParts';
 
@@ -27,7 +27,18 @@ function mat<T extends THREE.Material>(key: string, make: () => T): T {
 }
 /** gloss black of the contrast roof, pillars, C-pillar panels and the front band (tagged as body for damage) */
 export const lacquer = () =>
-  mat('lacquer', () => new THREE.MeshPhysicalMaterial({ color: 0x08090a, roughness: 0.3, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.09, envMapIntensity: 0.45 }));
+  mat('lacquer', () => new THREE.MeshPhysicalMaterial({ color: 0x070809, roughness: 0.12, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 0.5 }));
+/** dark privacy glass behind the B-pillar (rear doors, alpine lights, tailgate) */
+export const privacyGlass = () =>
+  mat('privacy', () => {
+    const m = VM.carGlass().clone();
+    m.color.set('#0e1012');
+    m.side = THREE.FrontSide;
+    m.opacity = 0.88;
+    // a neutral dark grey: less of the sky in it than the clear glass
+    m.envMapIntensity = 1.1;
+    return m;
+  });
 /** grained black plastic of the cladding, flares and bumper lowers */
 export const cladding = () => mat('cladding', () => new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.82, metalness: 0 }));
 /** satin silver (skid plates, grille bar, vent slats) */
@@ -56,7 +67,7 @@ export const inner = () => memo('road:inner', () => new THREE.MeshBasicMaterial(
 /** headlamp centre (x for side +1) and the surround */
 export const HEAD = { x: 0.655, y: 0.968, w: 0.25, h: 0.19 };
 /** tail lamp column on the tail (x for side +1) */
-export const TAIL = { x0: 0.778, x1: 0.884, y0: 0.84, y1: 1.2 };
+export const TAIL = { x0: 0.797, x1: 0.884, y0: 0.78, y1: 1.25 };
 /** door mirror head: centre, half width out to the published 2105 mm */
 export const MIRROR = { x: 0.975, y: 1.3, z: 0.93, w: 0.155, h: 0.18, d: 0.12 };
 
@@ -159,49 +170,53 @@ function grille(k: Kit) {
 function frontEnd(k: Kit) {
   for (const s of [-1, 1]) headlamp(k, s);
   grille(k);
-  // bumper: black lower with the intake, fog lamps, silver skid plate
+  // bumper: black lower with the intake, fog lamps, silver skid plate (all within 1 cm of the
+  // bumper face, which is the published 4758 mm body length)
   const lower = roundRect(-0.955, 0.955, 0.452, 0.655, 0.04, 5);
   const top = roundRect(-0.94, 0.94, 0.462, 0.645, 0.034, 5);
   k.geo(
     band(front, [
-      { pts: lower, off: 0.004 },
-      { pts: top, off: 0.012 },
+      { pts: lower, off: 0.0022 },
+      { pts: top, off: 0.0067 },
     ]),
     cladding(),
   );
-  k.geo(fill(front, top, 0.012, 5), cladding());
+  k.geo(fill(front, top, 0.0067, 5), cladding());
   const intake = roundRect(-0.44, 0.44, 0.49, 0.615, 0.03, 4);
   k.geo(
     band(front, [
-      { pts: grow(intake, 0.012), off: 0.012 },
-      { pts: intake, off: 0.018 },
-      { pts: intake, off: 0.008 },
+      { pts: grow(intake, 0.012), off: 0.0067 },
+      { pts: intake, off: 0.01 },
+      { pts: intake, off: 0.0045 },
     ]),
     cladding(),
   );
-  k.geo(fill(front, intake, 0.008, 2), mesh());
+  k.geo(fill(front, intake, 0.0045, 2), mesh());
   for (const y of [0.53, 0.573]) {
-    const a = lift(front, -0.43, y, 0.012),
-      c = lift(front, 0, y, 0.012),
-      b = lift(front, 0.43, y, 0.012);
-    k.rod([a.x, a.y, a.z], [c.x, c.y, c.z], 0.006, cladding(), 0.006, 6);
-    k.rod([c.x, c.y, c.z], [b.x, b.y, b.z], 0.006, cladding(), 0.006, 6);
+    const a = lift(front, -0.43, y, 0.0067),
+      c = lift(front, 0, y, 0.0067),
+      b = lift(front, 0.43, y, 0.0067);
+    k.rod([a.x, a.y, a.z], [c.x, c.y, c.z], 0.0034, cladding(), 0.0034, 6);
+    k.rod([c.x, c.y, c.z], [b.x, b.y, b.z], 0.0034, cladding(), 0.0034, 6);
   }
   for (const s of [-1, 1]) {
     const c: UV = [s * 0.67, 0.56];
     k.geo(
       band(front, [
-        { pts: ellipse(c[0], c[1], 0.052, 0.042, 20), off: 0.012 },
-        { pts: ellipse(c[0], c[1], 0.045, 0.035, 20), off: 0.018 },
-        { pts: ellipse(c[0], c[1], 0.036, 0.027, 20), off: 0.013 },
+        { pts: ellipse(c[0], c[1], 0.052, 0.042, 20), off: 0.0067 },
+        { pts: ellipse(c[0], c[1], 0.045, 0.035, 20), off: 0.01 },
+        { pts: ellipse(c[0], c[1], 0.036, 0.027, 20), off: 0.0073 },
       ]),
       lacquer(),
     );
-    k.geo(fill(front, ellipse(c[0], c[1], 0.036, 0.027, 20), 0.013, 2), VM.headUnit());
+    // fog lamp (off in daylight): chrome reflector, bulb shield, clear lens
+    k.geo(fill(front, ellipse(c[0], c[1], 0.036, 0.027, 20), 0.0073, 2), housing());
+    k.geo(fill(front, ellipse(c[0], c[1], 0.012, 0.011, 10), 0.0082, 1), satin());
+    k.geo(fill(front, ellipse(c[0], c[1], 0.036, 0.027, 20), 0.0093, 2), lensMat());
     // brake-cooling slot at the bumper corner
-    k.geo(fill(front, roundRect(s * 0.87 - 0.028, s * 0.87 + 0.028, 0.5, 0.62, 0.012, 3), 0.014, 3), mesh());
+    k.geo(fill(front, roundRect(s * 0.87 - 0.028, s * 0.87 + 0.028, 0.5, 0.62, 0.012, 3), 0.0079, 3), mesh());
   }
-  k.geo(fill(front, roundRect(-0.38, 0.38, 0.455, 0.508, 0.018, 4), 0.016, 3), satin());
+  k.geo(fill(front, roundRect(-0.38, 0.38, 0.455, 0.508, 0.018, 4), 0.009, 3), satin());
   // tow-eye cover
   k.geo(fill(front, roundRect(0.48, 0.56, 0.66, 0.7, 0.012, 3), 0.0015, 2), VM.trim());
   // bonnet shut line across the lip and the clamshell edges along the shoulders
@@ -217,9 +232,9 @@ function rearEnd(k: Kit) {
     const xm = (s * (TAIL.x0 + TAIL.x1)) / 2,
       hw = (TAIL.x1 - TAIL.x0) / 2 - 0.014;
     // tail / brake on top, reversing lamp at the bottom (the indicator between them is per car, see the rig)
-    k.geo(fill(rear, roundRect(xm - hw, xm + hw, 1.075, 1.185, 0.012, 3), 0.008, 2), VM.tailUnit());
-    k.geo(fill(rear, roundRect(xm - hw, xm + hw, 0.855, 0.945, 0.012, 3), 0.008, 2), VM.reverseUnit());
-    k.geo(fill(rear, roundRect(xm - hw, xm + hw, 0.855, 0.945, 0.012, 3), 0.0105, 2), smoke());
+    k.geo(fill(rear, roundRect(xm - hw, xm + hw, 1.105, 1.232, 0.012, 3), 0.008, 2), VM.tailUnit());
+    k.geo(fill(rear, roundRect(xm - hw, xm + hw, 0.798, 0.9, 0.012, 3), 0.008, 2), VM.reverseUnit());
+    k.geo(fill(rear, roundRect(xm - hw, xm + hw, 0.798, 0.9, 0.012, 3), 0.0105, 2), smoke());
     k.geo(fill(rear, lamp, 0.012, 3), smoke());
     // tailgate edge
     k.geo(seam(rear, [[s * 0.7, 0.665], [s * 0.7, 1.86]], 0.004), VM.trim());
@@ -227,6 +242,12 @@ function rearEnd(k: Kit) {
     k.geo(fill(rear, roundRect(s * 0.8 - 0.06, s * 0.8 + 0.06, 0.6, 0.625, 0.008, 2), 0.011, 2), VM.tailUnit());
   }
   k.geo(seam(rear, [[-0.7, 0.665], [0.7, 0.665]], 0.004), VM.trim());
+  // the tailgate is hung on the right-hand edge (seen from behind): two exposed hinges
+  for (const y of [0.83, 1.5]) {
+    const h = rear.at(-0.7, y);
+    k.rbox(0.07, 0.07, 0.024, 0.008, cladding(), h.x, y - 0.035, h.z - 0.008);
+    k.rod([h.x - 0.03, y + 0.04, h.z - 0.024], [h.x - 0.03, y - 0.04, h.z - 0.024], 0.008, satin(), 0.008, 8);
+  }
   // bumper lower with the step
   k.geo(fill(rear, roundRect(-0.95, 0.95, 0.455, 0.655, 0.04, 5), 0.008, 5), cladding());
   k.geo(fill(rear, roundRect(-0.5, 0.5, 0.632, 0.66, 0.01, 3), 0.014, 2), satin());
@@ -289,10 +310,14 @@ function sideDetails(k: Kit, s: 1 | -1, paint: THREE.Material) {
   if (s < 0) {
     k.geo(seam(surf, line(1.05, 0.505, beltAt(1.05) - 0.004), 0.004), VM.trim());
     k.geo(seam(surf, line(-0.21, 0.505, beltAt(-0.21) - 0.004), 0.004), VM.trim());
-    handle(k, surf, -0.07, paint);
+    handle(k, surf, -0.025, paint);
   }
   k.geo(seam(surf, line(-1.1, 1.04, beltAt(-1.1) - 0.004), 0.004), VM.trim());
-  handle(k, surf, -1.06, paint);
+  handle(k, surf, -0.915, paint);
+  // alpine light: the slim window at the top of the C-pillar panel, running on into the roof rail
+  const alpine = roundRect(ALPINE[0] + 0.03, ALPINE[1] - 0.03, 1.745, 1.872, 0.022, 4);
+  k.geo(fill(surf, grow(alpine, 0.014), 0.0015, 3), lacquer());
+  k.geo(fill(surf, alpine, 0.003, 3), privacyGlass());
   // wing vent behind the front wheel
   const vent = roundRect(1.15, 1.33, 1.03, 1.11, 0.014, 3);
   k.geo(
@@ -390,6 +415,6 @@ export function exterior(k: Kit, paint: THREE.Material) {
 export function doorTrim(k: Kit, paint: THREE.Material) {
   const surf = side(1);
   for (const z of [1.046, -0.196]) k.geo(seam(surf, [[z, 0.505], [z, 0.8], [z, beltAt(z) - 0.004]], 0.004), VM.trim());
-  handle(k, surf, -0.07, paint);
+  handle(k, surf, -0.025, paint);
   mirror(k, 1, paint);
 }

@@ -170,8 +170,8 @@ function wheelModel() {
           const rr = 0.078 + (rim - 0.093) * t;
           return {
             r: rr,
-            off: side * (0.013 + 0.024 * t ** 1.3),
-            w: 0.03 - 0.007 * t,
+            off: side * (0.016 + 0.022 * t ** 1.3),
+            w: 0.038 - 0.01 * t,
             x: hw * (0.86 - 0.1 * Math.sin(Math.PI * t) + 0.05 * t),
             d: 0.03,
           };
@@ -201,6 +201,15 @@ export function defenderWheel(side: 1 | -1) {
   return spin;
 }
 
+/** cast-iron disc face, a little polished by the pads */
+function discMat() {
+  return memo('defender:disc', () => {
+    const m = new THREE.MeshStandardMaterial({ color: 0x6b6e72, metalness: 0.75, roughness: 0.42 });
+    m.name = 'defender|disc';
+    return m;
+  });
+}
+
 function near(model: THREE.Object3D, range = 18) {
   return new THREE.LOD().addLevel(model, 0).addLevel(new THREE.Group(), range, 0.1);
 }
@@ -213,7 +222,7 @@ export function defenderBrakes(root: THREE.Group, wheels: WheelPart[]) {
     const key = side + '/' + !!steer;
     const disc = staticPart('defender-rotor' + key, () => {
       const k = new Kit();
-      k.geo(new THREE.RingGeometry(0.075, r, 60).rotateY((side * Math.PI) / 2), VM.brushed(), side * 0.035, 0, 0);
+      k.geo(new THREE.RingGeometry(0.075, r, 60).rotateY((side * Math.PI) / 2), discMat(), side * 0.035, 0, 0);
       k.geo(new THREE.RingGeometry(0.068, r - 0.004, 60).rotateY((-side * Math.PI) / 2), VM.cabin('#4a4c4f'), side * 0.009, 0, 0);
       // vented edge
       k.geo(new THREE.CylinderGeometry(r, r, 0.026, 60, 1, true).rotateZ(Math.PI / 2), VM.cabin('#5b5e61'), side * 0.022, 0, 0);

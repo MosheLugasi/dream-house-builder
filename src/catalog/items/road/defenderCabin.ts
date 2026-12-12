@@ -163,7 +163,7 @@ export function cabin(k: Kit, c: Record<string, string>, hi = false, seatMat?: T
   for (const s of [-1, 1]) {
     seat(k, s * SEAT.x, SEAT.z, SEAT.y, m);
     // load space trims and the wheel-arch boxes
-    k.rbox(0.05, 0.6, 0.85, 0.02, hard(), s * 0.88, 0.76, -1.75);
+    k.rbox(0.04, 0.42, 0.85, 0.015, hard(), s * 0.84, 0.76, -1.75);
     k.rbox(0.22, 0.24, 0.7, 0.04, hard(), s * 0.76, 0.76, -1.62);
   }
   bench(k, m);
@@ -213,7 +213,7 @@ function signalMeshes(root: THREE.Group, hinge: THREE.Group, signals: THREE.Mate
     // rear: the middle element of the tail lamp column
     const xm = (s * (TAIL.x0 + TAIL.x1)) / 2,
       hw = (TAIL.x1 - TAIL.x0) / 2 - 0.014;
-    k.geo(fill(rear, roundRect(xm - hw, xm + hw, 0.96, 1.06, 0.012, 3), 0.009, 2), m);
+    k.geo(fill(rear, roundRect(xm - hw, xm + hw, 0.93, 1.075, 0.012, 3), 0.009, 2), m);
     root.add(k.g);
     // repeater along the outer edge of the mirror head
     const r = new Kit();

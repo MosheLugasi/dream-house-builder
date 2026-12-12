@@ -55,6 +55,7 @@ try {
     })),
     ...(await import('./road/fiat500.mjs')).recipes(load),
     ...(await (await import('./road/mx5.mjs')).recipes(load)),
+    ...(await (await import('./road/defender.mjs')).recipes(load)),
   ];
   // `npm run cars -- fiat` rebuilds only the cars whose id contains "fiat".
   const only = process.argv[2];

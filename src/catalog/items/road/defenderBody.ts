@@ -94,6 +94,8 @@ export const WINDOWS: Array<[number, number]> = [
 ];
 /** the alpine lights in the roof rail above the C-pillar panels */
 export const ALPINE: [number, number] = [-2.0, -1.32];
+/** the solid C-pillar panel runs from the rear door's shut line to the tail */
+export const C_PANEL = -1.1;
 /** rear window on the tailgate: half width, bottom, top */
 export const REAR_WINDOW = { bottom: 1.3, top: 1.78, half: 0.62 };
 
@@ -286,6 +288,8 @@ function skinFinish(s: number, zm: number, y1: number, clad: number): Finish {
   if (s < P.shoulder) return y1 <= clad + 1e-4 ? 'clad' : 'paint';
   if (s < P.ledge) return 'paint';
   if (zm > SCREEN[1]) return 'paint';
+  // the C-pillar panel: one body-coloured panel from the shoulder up to the black roof rail
+  if (zm < C_PANEL && s < P.glass + 4) return 'paint';
   if (s === P.ledge) return 'black';
   if (s < P.glass + 4) {
     const g = s - P.glass;
@@ -304,9 +308,19 @@ export interface DefenderShell {
   black: THREE.BufferGeometry;
   clad: THREE.BufferGeometry;
   glass: THREE.BufferGeometry;
+  /** rear doors, alpine lights and the tailgate window */
+  privacy: THREE.BufferGeometry;
+  /** inside faces of the panels where the cabin has no lining (drawn back-side, dark) */
+  inner: THREE.BufferGeometry;
   well: THREE.BufferGeometry;
   liner: THREE.BufferGeometry;
-  door: { paint: THREE.BufferGeometry; black: THREE.BufferGeometry; glass: THREE.BufferGeometry; lining: THREE.BufferGeometry };
+  door: {
+    paint: THREE.BufferGeometry;
+    black: THREE.BufferGeometry;
+    glass: THREE.BufferGeometry;
+    inner: THREE.BufferGeometry;
+    lining: THREE.BufferGeometry;
+  };
   /** rings at the stations (for trim that follows the body) */
   rings: Ring[];
 }
@@ -375,11 +389,14 @@ export function buildShell(): DefenderShell {
     );
   }
 
-  const tris: Record<Finish | 'liner' | 'doorPaint' | 'doorBlack' | 'doorGlass' | 'lining', number[]> = {
+  const tris: Record<Finish | 'privacy' | 'inner' | 'doorInner' | 'liner' | 'doorPaint' | 'doorBlack' | 'doorGlass' | 'lining', number[]> = {
     paint: [],
     black: [],
     clad: [],
     glass: [],
+    privacy: [],
+    inner: [],
+    doorInner: [],
     well: [],
     liner: [],
     doorPaint: [],
@@ -406,9 +423,21 @@ export function buildShell(): DefenderShell {
           D = skin[i][s + 1][side];
         if (A === D && B === C) continue;
         const door = side === 0 && zm > DOOR[0] && zm < DOOR[1] && s < P.glass + 4 && f !== 'clad';
-        const list = door ? (f === 'glass' ? tris.doorGlass : f === 'black' ? tris.doorBlack : tris.doorPaint) : tris[f];
+        // behind the B-pillar (rear doors, alpine lights) the glass is the dark privacy glass
+        const list = door
+          ? f === 'glass'
+            ? tris.doorGlass
+            : f === 'black'
+              ? tris.doorBlack
+              : tris.doorPaint
+          : f === 'glass' && zm < DOOR[0]
+            ? tris.privacy
+            : tris[f];
         quad(list, A, B, C, D, side === 1);
-        if (lined && f !== 'glass' && y0 > 0.58) quad(door ? tris.lining : tris.liner, A, B, C, D, side === 1);
+        if (f === 'glass') continue;
+        // the cabin side is either lined (offset inwards) or shows the dark inside face of the panel
+        if (lined && y0 > 0.58) quad(door ? tris.lining : tris.liner, A, B, C, D, side === 1);
+        else quad(door ? tris.doorInner : tris.inner, A, B, C, D, side === 1);
       }
     }
     for (let g = 0; g < 5; g += 2) {
@@ -464,11 +493,13 @@ export function buildShell(): DefenderShell {
           if (a === b && d === cc) continue;
           const flip = (side === 1) === front;
           // (a, b, cc, d) runs outward then up: +z facing for the +X half of the front face
-          if (flip) tris[f].push(a, cc, b, a, d, cc);
-          else tris[f].push(a, b, cc, a, cc, d);
-          if (!front && f !== 'glass' && y0 > 0.62) {
-            if (flip) tris.liner.push(a, cc, b, a, d, cc);
-            else tris.liner.push(a, b, cc, a, cc, d);
+          const list = f === 'glass' ? tris.privacy : tris[f];
+          if (flip) list.push(a, cc, b, a, d, cc);
+          else list.push(a, b, cc, a, cc, d);
+          if (f !== 'glass') {
+            const back = !front && y0 > 0.62 ? tris.liner : tris.inner;
+            if (flip) back.push(a, cc, b, a, d, cc);
+            else back.push(a, b, cc, a, cc, d);
           }
         }
       }
@@ -480,7 +511,7 @@ export function buildShell(): DefenderShell {
   // one smooth normal field for the offsets of the lining, a separate one per finish for shading
   const all = new THREE.BufferGeometry();
   all.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  all.setIndex([...tris.paint, ...tris.black, ...tris.clad, ...tris.glass, ...tris.doorPaint, ...tris.doorBlack, ...tris.doorGlass]);
+  all.setIndex([...tris.paint, ...tris.black, ...tris.clad, ...tris.glass, ...tris.privacy, ...tris.doorPaint, ...tris.doorBlack, ...tris.doorGlass]);
   all.computeVertexNormals();
   const smoothN = all.getAttribute('normal') as THREE.BufferAttribute;
 
@@ -521,9 +552,17 @@ export function buildShell(): DefenderShell {
     black: part(tris.black),
     clad: part(tris.clad),
     glass: part(tris.glass),
+    privacy: part(tris.privacy),
+    inner: part(tris.inner),
     well: part(tris.well),
     liner: part(tris.liner, 0.02, true),
-    door: { paint: part(tris.doorPaint), black: part(tris.doorBlack), glass: part(tris.doorGlass), lining: part(tris.lining, 0.024, true) },
+    door: {
+      paint: part(tris.doorPaint),
+      black: part(tris.doorBlack),
+      glass: part(tris.doorGlass),
+      inner: part(tris.doorInner),
+      lining: part(tris.lining, 0.024, true),
+    },
     rings,
   };
 }
@@ -533,8 +572,11 @@ function endFinish(front: boolean, s: number, x: number, y1: number, clad: numbe
   if (s < P.shoulder) return y1 <= clad + 1e-4 ? 'clad' : 'paint';
   if (s < P.ledge || front) return 'paint';
   const tailgate = x < 0.8 * xr + 1e-4;
-  if (s >= P.glass + 3) return 'black';
-  if (!tailgate) return 'black';
-  if (s === P.glass + 2 && x < REAR_WINDOW.half * xr + 1e-4) return 'glass';
+  // black roof edge; the rounded body corners stay body colour up to it
+  if (s > P.glass + 3) return 'black';
+  if (!tailgate) return 'paint';
+  if (s === P.glass + 3) return 'black';
+  // the rear window with its black ceramic border; the tailgate below it is painted
+  if (s === P.glass + 2) return x < REAR_WINDOW.half * xr + 1e-4 ? 'glass' : 'black';
   return 'paint';
 }

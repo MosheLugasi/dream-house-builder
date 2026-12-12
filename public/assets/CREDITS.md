@@ -3,6 +3,7 @@
 The two road cars in `vehicles/road/` are original approximations generated locally by `npm run cars` from the project geometry. They contain no third-party car meshes and are not manufacturer scans.
 `vehicles/road/car-fiat500-2016.glb` (פיאט 500) is likewise original geometry built by `npm run cars` (recipe `tools/assets/road/fiat500.mjs`): no third-party meshes, logos or wordmarks.
 `vehicles/road/car-mx5-2019.glb` (Mazda MX-5 ND2) is generated the same way from original procedural geometry (`src/catalog/items/road/mx5*.ts`, `tools/assets/road/mx5.mjs`): no third-party meshes, textures, logos or scans.
+`vehicles/road/car-defender110-2020.glb` (Land Rover Defender 110) is made the same way (`npm run cars -- defender`, from published dimensions only): no third-party meshes or textures, no logos or lettering.
 
 Every other file under `public/assets/` was downloaded once, converted for the web and committed; nothing is fetched
 from the network at runtime. All files are **CC0 1.0** (public domain dedication) except the oak and bush
