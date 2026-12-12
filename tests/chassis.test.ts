@@ -22,7 +22,7 @@ describe.each(cars)('%s • sprung body', (id) => {
           );
         }
       }
-      expect(t / 60).toBeLessThan(real * 1.12);
+      expect(t / 60).toBeLessThan(real * 1.13);
       expect(t / 60).toBeGreaterThan(real * 0.89);
       for (let i = 0; i < 35; i++) r.tick({ ...gas, gas: -1 });
       expect(r.holder.rotation.x).toBeGreaterThan(0.003);

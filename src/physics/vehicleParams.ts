@@ -198,6 +198,11 @@ export const MODEL_TUNE: Readonly<Record<string, Partial<ClassTune> & { track?: 
   // (CG ~0.55 m), 5-speed manual C514 (3.909 … 0.897: spread 4.36), 6250 rpm cut, manual shifts ~0.3 s,
   // Cd 0.33 (Fiat: 0.325–0.332) on ~2.04 m²; MacPherson / torsion beam: soft, pitches and leans, mild understeer.
   'car-fiat500-2016': { wheel: 0.292, track: 1.413, front: 0.62, cg: 0.55, gears: 5, spread: 4.36, redline: 6250, shift: 0.3, area: 2.04, cd: 0.33, mu: 0.97, rollFront: 0.63, steerRate: 2.6, pitchGain: 0.011, rollGain: 0.0135 },
+  // Mazda MX-5 ND2 2.0 Skyactiv-G (2019+): 184 PS / 205 Nm, 1060 kg, 52 : 48 empty (Mazda: 50 : 50 with driver),
+  // 205/45 R17 (r 0.308 m), track 1.495 / 1.505 m, CG ~0.44 m (estimate: lower than the NC's ~0.47), 6-speed manual
+  // 3.709 … 0.832 (spread 4.46), 7500 rpm, manual shifts ~0.25 s, Cd 0.33 on ~1.8 m²; double wishbone / multi-link
+  // with soft springs: quick turn-in, noticeable roll, a light tail that steps out on throttle (LSD).
+  'car-mx5-2019': { wheel: 0.308, track: 1.5, front: 0.52, cg: 0.44, gears: 6, spread: 4.46, idle: 750, redline: 7500, shift: 0.25, area: 1.8, cd: 0.33, mu: 1.1, rollFront: 0.56, steerRate: 3.2, pitchGain: 0.0075, rollGain: 0.0095, yaw: 0.88 },
 };
 
 /** petrol engine: torque builds to a plateau in the mid range, falls off towards the limiter */
@@ -268,6 +273,7 @@ export const PERF: Readonly<Record<string, VehiclePerf>> = {
   'car-mustang-gt-2022': { top: 250, to: [100, 4.6] },
   'car-superb-2021': { top: 242, to: [100, 7.7] },
   'car-fiat500-2016': { top: 160, to: [100, 12.9] }, // Fiat: 1.2 8V 69 hp manual
+  'car-mx5-2019': { top: 219, to: [100, 6.5] }, // Mazda: ND2 2.0 184 PS, 6-speed manual
   'car-family': { top: 180, to: [100, 10.5] },
   'car-taxi': { top: 180, to: [100, 10.8] },
   'car-police': { top: 200, to: [100, 8.8] },

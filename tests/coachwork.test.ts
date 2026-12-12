@@ -21,7 +21,9 @@ describe.each(cars)('%s exterior', (id) => {
       return hit.point;
     };
     for (const s of [-1, 1]) {
-      const depth = (x: number) => s * ray(new Vector3(x, 0.634, s * 4), new Vector3(0, 0, -s)).z;
+      // at bumper / lamp height (lower on a low roadster)
+      const y = Math.min(0.634, 0.46 * def.size.h);
+      const depth = (x: number) => s * ray(new Vector3(x, y, s * 4), new Vector3(0, 0, -s)).z;
       expect(depth(0) - depth(0.8)).toBeGreaterThan(0.076);
       const side = ray(new Vector3(2 * s, 0.59, 0.25), new Vector3(-s, 0, 0));
       // the body side stands well outside the tyres (narrow cars included)

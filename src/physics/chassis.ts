@@ -63,6 +63,7 @@ export const SUSPENSION: Readonly<Record<string, { droop: number; bump: number; 
   'car-mustang-gt-2022': { droop: 0.095, bump: 0.078, hz: 1.85, damping: 0.56 },
   'car-superb-2021': { droop: 0.132, bump: 0.104, hz: 1.38, damping: 0.44 },
   'car-fiat500-2016': { droop: 0.112, bump: 0.086, hz: 1.62, damping: 0.38 }, // short wheelbase: bouncy, pitches more
+  'car-mx5-2019': { droop: 0.1, bump: 0.082, hz: 1.55, damping: 0.4 }, // soft springs, short travel: rolls, stays planted
 };
 
 export class Chassis {

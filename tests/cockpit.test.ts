@@ -31,7 +31,7 @@ describe.each(cars)('%s • cockpit', (id) => {
     expect(a.hinge.rotation.y).toBe(0);
     expect(a.signals.map((m) => m.emissiveIntensity)).toEqual([5, 5]);
     expect(voiceOf({ kind: 'car', model: id })).toBe(MODEL_VOICE[id]);
-    expect(MODEL_VOICE[cars[0]]).toBe('v8');
+    if (id === cars[0] || id === cars[1]) expect(MODEL_VOICE[id]).toBe(id === cars[0] ? 'v8' : 'tsi');
   });
   it('tracks suspension without spinning the caliper and looks forward on banked roads', () => {
     const root = build(),

@@ -54,6 +54,7 @@ try {
       plate: gt ? [0.412, 0.562] : [0.461, 0.627],
     })),
     ...(await import('./road/fiat500.mjs')).recipes(load),
+    ...(await (await import('./road/mx5.mjs')).recipes(load)),
   ];
   // `npm run cars -- fiat` rebuilds only the cars whose id contains "fiat".
   const only = process.argv[2];
