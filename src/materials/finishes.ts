@@ -411,12 +411,30 @@ function queueUpgrade(spec: FinishSpec, mat: THREE.MeshStandardMaterial): void {
   scheduleUpgrade();
 }
 
+// Broad mottling and a darker base course without additional texture fetches.
+function facadeTone(mat: THREE.MeshStandardMaterial) {
+  mat.customProgramCacheKey = () => 'facade-tone';
+  mat.onBeforeCompile = (shader) => {
+    applyShaderPatches(shader);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float facadeTone;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec3 facadePoint = (modelMatrix * vec4(position, 1.)).xyz;
+        float shade = sin(dot(facadePoint, vec3(.71,.47,.32))) * .045 + sin(dot(facadePoint,vec3(.27,.18,-.54))) * .034;
+        facadeTone = 1. + shade - .095 * (1. - smoothstep(.0, .65, facadePoint.y));`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float facadeTone;')
+      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= facadeTone;');
+  };
+}
+
 function buildMaterial(spec: FinishSpec): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ metalness: 0 });
   const ns = spec.normalScale ?? 1;
   mat.normalScale.set(ns, ns);
   if (spec.envMapIntensity !== undefined) mat.envMapIntensity = spec.envMapIntensity;
   mat.name = spec.id;
+  if (spec.facade) facadeTone(mat);
   if (spec.macro) addMacroVariation(mat, spec.tile[0], spec.tile[1], spec.macro);
   if (progressive && spec.res > PREVIEW_RES) {
     applyTextures(spec, mat, PREVIEW_RES);

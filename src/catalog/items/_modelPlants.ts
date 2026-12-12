@@ -137,12 +137,12 @@ function tintMat(base: THREE.MeshStandardMaterial, want: string | undefined, def
 
 const windy = new Map<string, THREE.MeshStandardMaterial>();
 /** a swaying copy of a leaf material, cached per material and amount */
-function windMat(base: THREE.MeshStandardMaterial, amount: number | undefined): THREE.MeshStandardMaterial {
+function windMat(base: THREE.MeshStandardMaterial, amount: number | undefined, flexible: boolean): THREE.MeshStandardMaterial {
   if (!amount) return base;
-  const key = `${base.uuid}|${amount}`;
+  const key = `${base.uuid}|${amount}|${flexible}`;
   let m = windy.get(key);
   if (!m) {
-    m = addWind(base.clone(), amount);
+    m = addWind(base.clone(), amount, flexible);
     windy.set(key, m);
   }
   return m;
@@ -150,13 +150,14 @@ function windMat(base: THREE.MeshStandardMaterial, amount: number | undefined): 
 
 function levelGroup(lv: Level[], c: Colors, spec: PlantSpec): THREE.Group {
   const g = new THREE.Group();
+  const flexible = spec.file === 'bush' || spec.file === 'hedge' || spec.file === 'flowers';
   for (const l of lv) {
     const isLeaf = l.mat.name === 'leaves' || l.mat.alphaTest > 0;
     const own = spec.tints?.[l.mat.name];
     const mat = own
-      ? windMat(tintMat(l.mat, c[own[0]], own[1]), l.mat.alphaTest > 0 || spec.file === 'hedge' ? spec.wind : undefined)
+      ? windMat(tintMat(l.mat, c[own[0]], own[1]), l.mat.alphaTest > 0 || spec.file === 'hedge' ? spec.wind : undefined, flexible)
       : isLeaf
-          ? windMat(tintMat(l.mat, c.leaves, spec.leaves), spec.wind)
+          ? windMat(tintMat(l.mat, c.leaves, spec.leaves), spec.wind, flexible)
           : tintMat(l.mat, c.trunk, spec.trunk);
     const m = new THREE.Mesh(l.geo, mat);
     m.matrixAutoUpdate = false;

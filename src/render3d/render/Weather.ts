@@ -75,6 +75,7 @@ export class Weather {
     this.drops?.removeFromParent();
     this.drops?.geometry.dispose();
     this.drops?.material.dispose();
+    this.drops = undefined;
     roadWetness.value = 0;
     windStrength.value = 1;
   }

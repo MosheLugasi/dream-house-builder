@@ -24,7 +24,7 @@ export function brushAt(holder?: THREE.Object3D, width = 0, length = 0, speed = 
  * Makes a foliage material sway in the wind. Geometry is expected in item-local coordinates
  * (origin on the ground), so the displacement grows with the vertex's height above the item's base.
  */
-export function addWind<T extends THREE.Material>(mat: T, amount = 1): T {
+export function addWind<T extends THREE.Material>(mat: T, amount = 1, flexible = false): T {
   mat.onBeforeCompile = (shader) => {
     applyShaderPatches(shader);
     shader.uniforms.uBrush=brush;
@@ -51,6 +51,7 @@ export function addWind<T extends THREE.Material>(mat: T, amount = 1): T {
           float windAmp = ${(0.014 * amount).toFixed(4)} * windH * uWindStrength;
           transformed.x += windA * windAmp;
           transformed.z += windB * windAmp * 0.7;
+          ${flexible ? `
           vec3 gap=windWorld.xyz-uBrush.xyz;
           if(uBrush.w>0. && abs(gap.y-.8)<1.35 && dot(gap.xz,gap.xz)<100.){
             vec2 along=uHeading.xy;
@@ -71,13 +72,13 @@ export function addWind<T extends THREE.Material>(mat: T, amount = 1): T {
               basis=basis*mat3(instanceMatrix);
             #endif
             transformed+=(offset*basis)/max(vec3(.001),vec3(dot(basis[0],basis[0]),dot(basis[1],basis[1]),dot(basis[2],basis[2])));
-          }
+          }` : ''}
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `wind-${amount}`;
+  mat.customProgramCacheKey = () => `wind-${amount}-${flexible}`;
   // (only shared uniforms and the amount: swaying materials that differ in colour may share a batch)
-  mat.userData.shaderKey = `wind-${amount}`;
+  mat.userData.shaderKey = `wind-${amount}-${flexible}`;
   return mat;
 }
 
