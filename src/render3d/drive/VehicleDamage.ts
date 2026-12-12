@@ -544,16 +544,16 @@ export class VehicleDamageView {
 
   // The road models batch the mirror into paint, trim and glass meshes.
   // Partition only the damaged car's private index buffers, once per side.
-  dropMirror(side: number, z: number, width: number, vx: number, vz: number): void {
+  dropMirror(side: number, z: number, width: number, vx: number, vz: number, y = 1): void {
     if (this.missingMirrors.has(side)) return;
     const piece = new THREE.Group();
     const x = side * (width / 2 - 0.08);
-    this.toWorld(x, 1, z, piece.position);
+    this.toWorld(x, y, z, piece.position);
     this.holder.getWorldQuaternion(piece.quaternion);
     for (const p of this.prepare()) {
       const a = p.local;
       const inside = (i: number) => side * a[i*3] > width/2 - 0.187 &&
-        Math.abs(a[i*3+1] - 1) < 0.104 && Math.abs(a[i*3+2] - z) < 0.145;
+        Math.abs(a[i*3+1] - y) < 0.104 && Math.abs(a[i*3+2] - z) < 0.145;
       const index = p.geo.index;
       const n = index?.count ?? a.length/3;
       const at = (i: number) => index ? index.getX(i) : i;
@@ -570,7 +570,7 @@ export class VehicleDamageView {
       for (let j = 0; j < take.length; j++) {
         const i = take[j]*3;
         points[3*j] = a[i]-x;
-        points[3*j+1] = a[i+1]-1;
+        points[3*j+1] = a[i+1]-y;
         points[3*j+2] = a[i+2]-z;
       }
       g.setAttribute('position', new THREE.BufferAttribute(points, 3));
