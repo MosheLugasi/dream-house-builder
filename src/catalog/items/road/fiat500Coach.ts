@@ -5,9 +5,10 @@ import * as T from 'three';
 import { Kit } from '../../kit';
 import type { BodyGeo } from '../_vehicleBody';
 import { VM, memo, plate } from '../_vehicleParts';
-import { FIAT, GLASS, SIDE_GLASS, ZF, ZR, endField, fiatQuarter, fiatSweep, onSurface, type XY, type XYZ } from './fiat500Shape';
+import { DRL, FIAT, GLASS, REPEATER, SHUT, SIDE_GLASS, ZF, ZR, endField, fiatQuarter, fiatSweep, onSurface, type XY, type XYZ } from './fiat500Shape';
 
-const mix = T.MathUtils.lerp;
+const mix = T.MathUtils.lerp,
+  smoothstep = T.MathUtils.smoothstep;
 export function fiatMats() {
   return memo('fiat:mats', () => {
     const named = <M extends T.Material>(name: string, m: M) => {
@@ -49,27 +50,34 @@ function nose(k: Kit, body: BodyGeo, s: number) {
   const field = endField('fiat500', body.paint, 1);
   const { face, line, ellipse, rounded, seat } = onSurface(k, field, s);
   const m = fiatMats();
-  // ---- the LED day lamp (an "O" ring) high on the corner of the nose, under the bonnet's edge
-  const drl: XY = [0.552, 0.762];
-  face(ellipse(...drl, 0.066, 0.054, 36), m.gloss, 0.004, 0.012);
-  line(ellipse(...drl, 0.066, 0.054, 36), m.chrome, 0.0055, 0.006, true);
-  line(ellipse(...drl, 0.041, 0.031, 28), VM.lamp(), 0.0065, 0.011, true);
-  face(ellipse(drl[0], drl[1], 0.022, 0.016, 20), m.reflector, 0.009, 0.01);
-  line(ellipse(...drl, 0.056, 0.045, 32).slice(17, 32), m.amberLens, 0.0035, 0.01);
-  // ---- the chrome whisker from day lamp to day lamp (no emblem in the middle)
+  // ---- the LED day lamp (an "O" ring) high on the corner of the clamshell, above its shut line
+  const drl: XY = [DRL.x, DRL.y];
+  face(ellipse(...drl, DRL.rx + 0.008, DRL.ry + 0.008, 40), m.gloss, 0.004, 0.012);
+  line(ellipse(...drl, DRL.rx + 0.008, DRL.ry + 0.008, 40), m.chrome, 0.0058, 0.006, true);
+  line(ellipse(...drl, DRL.rx - 0.016, DRL.ry - 0.014, 32), VM.lamp(), 0.0068, 0.011, true);
+  face(ellipse(drl[0], drl[1], 0.022, 0.017, 20), m.reflector, 0.009, 0.01);
+  line(ellipse(...drl, DRL.rx - 0.003, DRL.ry - 0.003, 36).slice(19, 36), m.amberLens, 0.0035, 0.01);
+  // ---- the chrome whiskers: a moustache from day lamp to day lamp, dipping in the middle (no emblem)
+  const reach = DRL.x - DRL.rx - 0.004;
+  const mid = (x: number) => 0.781 + 0.012 * (x / reach) ** 1.8;
+  const thick = (x: number) => 0.0105 - 0.0035 * (x / reach);
   const whisker: XY[] = [];
-  for (let i = 0; i <= 12; i++) {
-    const x = (0.488 * i) / 12,
-      t = x / 0.488;
-    whisker.push([x, 0.791 + 0.008 * t * t]);
+  for (let i = 0; i <= 16; i++) {
+    const x = (reach * i) / 16;
+    whisker.push([x, mid(x) + thick(x)]);
   }
-  for (let i = 12; i >= 0; i--) {
-    const x = (0.488 * i) / 12,
-      t = x / 0.488;
-    whisker.push([x, 0.755 + 0.026 * t ** 1.6]);
+  for (let i = 16; i >= 0; i--) {
+    const x = (reach * i) / 16;
+    whisker.push([x, mid(x) - thick(x)]);
   }
-  face(whisker, m.chrome, 0.006, 0.02);
-  line(whisker.slice(0, 13), m.satin, 0.003, 0.008);
+  face(whisker, m.chrome, 0.009, 0.012);
+  // a dark shadow line under it, so the bright bar reads against light paint
+  line(
+    whisker.slice(17).map(([x, y]): XY => [x, y - 0.004]),
+    m.gloss,
+    0.0028,
+    0.004,
+  );
   // ---- the big round headlamp low on the nose: chrome bezel, dark housing, reflector, projector and clear lens
   seat(0.522, 0.605, 0.55, (l) => {
     l.geo(new T.TorusGeometry(0.093, 0.0075, 10, 64), m.chrome, 0, 0, 0.004);
@@ -104,66 +112,73 @@ function nose(k: Kit, body: BodyGeo, s: number) {
     l.rbox(0.13, 0.008, 0.006, 0.003, m.chrome, 0, -0.003, -0.006);
     l.geo(new T.SphereGeometry(0.0905, 40, 12, 0, Math.PI * 2, 0, 0.34).rotateX(Math.PI / 2).translate(0, 0, -0.079), m.lens);
   });
-  // ---- the smiling lower intake with a chrome surround, mesh and fog lamp
-  const smile: XY[] = [
-    [0, 0.392],
-    [0.3, 0.392],
-    [0.372, 0.385],
-    [0.412, 0.36],
-    [0.428, 0.322],
-    [0.42, 0.283],
-    [0.39, 0.255],
-    [0.31, 0.243],
-    [0.16, 0.236],
-    [0, 0.234],
-  ];
-  face(smile, m.mesh, 0.003);
-  line(smile, m.chrome, 0.0065, 0.008);
-  for (let j = 1; j < 6; j++) {
-    const y = 0.238 + j * 0.0255;
-    const end = y > 0.37 ? 0.37 : y > 0.3 ? 0.418 : 0.4 - (0.3 - y) * 0.6;
-    line(
-      [
-        [0, y],
-        [end, y + 0.002],
-      ],
-      m.grain,
-      0.0032,
-      0.006,
-    );
+  // ---- the smiling lower intake: chrome-ringed, its ends sweeping up around the fog lamps
+  const smile: XY[] = [];
+  const W = 0.6;
+  for (let i = 0; i <= 14; i++) {
+    const x = (0.52 * i) / 14;
+    smile.push([x, 0.372 + 0.03 * (x / W) ** 2.2]);
   }
-  seat(0.54, 0.302, 0.6, (l) => {
-    l.geo(new T.TorusGeometry(0.036, 0.0045, 8, 36), m.chrome, 0, 0, 0.002);
-    l.geo(new T.CircleGeometry(0.035, 32), m.gloss, 0, 0, -0.004);
-    l.geo(new T.CircleGeometry(0.024, 28), VM.headUnit(), 0, 0, -0.002);
-    l.geo(new T.SphereGeometry(0.036, 24, 8, 0, Math.PI * 2, 0, 0.42).rotateX(Math.PI / 2).translate(0, 0, -0.032), m.lens);
+  for (let i = 0; i <= 10; i++) {
+    // the round outer end
+    const a = Math.PI / 2 - (i / 10) * Math.PI;
+    smile.push([0.52 + 0.075 * Math.cos(a), 0.334 + 0.058 * Math.sin(a)]);
+  }
+  for (let i = 14; i >= 0; i--) {
+    const x = (0.52 * i) / 14;
+    smile.push([x, 0.242 + 0.034 * (x / W) ** 2.4]);
+  }
+  face(smile, m.mesh, 0.002);
+  line(smile, m.chrome, 0.0082, 0.009);
+  // honeycomb mesh: rows of small cells inside the opening
+  for (let j = 0; j < 5; j++) {
+    const y = 0.262 + j * 0.022;
+    const pts: XY[] = [];
+    for (let i = 0; i <= 10; i++) {
+      const x = (0.43 * i) / 10;
+      pts.push([x, y + 0.03 * (x / W) ** 2.3 * (1 - j * 0.1)]);
+    }
+    line(pts, m.grain, 0.0042, 0.006);
+  }
+  seat(0.525, 0.33, 0.6, (l) => {
+    l.geo(new T.TorusGeometry(0.037, 0.005, 8, 36), m.chrome, 0, 0, 0.002);
+    l.geo(new T.CircleGeometry(0.036, 32), m.gloss, 0, 0, -0.004);
+    l.geo(new T.CircleGeometry(0.025, 28), VM.headUnit(), 0, 0, -0.002);
+    l.geo(new T.SphereGeometry(0.037, 24, 8, 0, Math.PI * 2, 0, 0.42).rotateX(Math.PI / 2).translate(0, 0, -0.033), m.lens);
   });
-  face(rounded(0.49, 0.262, 0.595, 0.342, 0.035), m.grain, 0.002, 0.012);
-  // ---- the bumper's black lower lip and tow-eye cover
+  // ---- the bumper's black lower lip
   line(
     [
-      [0, 0.238],
-      [0.3, 0.24],
+      [0, 0.232],
+      [0.3, 0.236],
       [0.52, 0.248],
-      [0.64, 0.268],
+      [0.64, 0.272],
     ],
     m.grain,
     0.012,
     0.004,
   );
-  // ---- the bonnet's front shut line across the nose and back along the wing tops
+  // ---- the clamshell bonnet's shut line: across the nose under the day lamps, up round the corner, back along the wing
   const top = topProbe(body);
   const shut: XYZ[] = [];
+  for (let i = 0; i <= 16; i++) {
+    const x = (0.66 * i) / 16;
+    shut.push(field.at(x, SHUT.front + 0.006 * (x / 0.66) ** 2, 0.0012, s));
+  }
+  // round the corner on the nose's own surface, then run back along the wing where the sweep has ended
+  for (const [x, y] of [
+    [0.69, 0.721],
+    [0.72, 0.729],
+    [0.745, 0.739],
+    [0.765, 0.749],
+  ])
+    shut.push(field.at(x, y, 0.0012, s));
   for (let i = 0; i <= 14; i++) {
-    const x = (0.585 * i) / 14;
-    shut.push(field.at(x, 0.826 - 0.012 * (x / 0.585) ** 4, 0.0012, s));
+    const z = mix(1.34, GLASS.cowl + 0.03, i / 14);
+    const y = mix(0.755, body.beltAt(z) - 0.022, smoothstep((1.34 - z) / 0.3, 0, 1));
+    shut.push([s * (body.sideX(z, y) + 0.0012), y, z]);
   }
-  for (let i = 1; i <= 16; i++) {
-    const z = mix(1.66, 0.935, i / 16);
-    const x = mix(0.6, 0.655, i / 16);
-    shut.push([s * x, top(x, z) + 0.0012, z]);
-  }
-  k.geo(new T.TubeGeometry(new T.CatmullRomCurve3(shut.map((p) => new T.Vector3(...p))), 64, 0.0028, 5), VM.cabin('#24272b'));
+  k.geo(new T.TubeGeometry(new T.CatmullRomCurve3(shut.map((p) => new T.Vector3(...p))), 120, 0.0034, 5), VM.cabin('#1a1c1f'));
   // washer jets on the bonnet
   const jz = 1.02;
   k.sphere(0.008, m.grain, s * 0.2, top(0.2, jz) + 0.002, jz, 1.4, 0.6, 1.8, 10);
@@ -324,8 +339,8 @@ export function sideTrim(k: Kit, body: BodyGeo, paint: T.Material) {
       tube(k, lip, 0.011, paint);
     }
     // side repeater on the front wing (a dark lens; the live blinker is the rig's)
-    const rz = 0.84,
-      ry = 0.835;
+    const rz = REPEATER.z,
+      ry = REPEATER.y;
     k.sphere(0.02, m.amberLens, s * (body.sideX(rz, ry) - 0.004), ry, rz, 0.35, 0.45, 1.25, 12);
     // fuel filler flap on the passenger's rear wing
     if (s < 0) {

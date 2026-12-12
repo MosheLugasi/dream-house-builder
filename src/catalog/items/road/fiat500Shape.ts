@@ -41,7 +41,7 @@ export type XY = [number, number];
 export type XYZ = [number, number, number];
 
 /** Length of the swept nose and tail (they end just ahead of / behind the wheel arches). */
-const NOSE = 0.355,
+const NOSE = 0.42,
   TAIL = 0.232;
 /**
  * The rounded ends: every vertex in the last few decimetres is pulled back by a corner term (plan view: the nose
@@ -53,9 +53,10 @@ export function fiatSweep(x: number, y: number, z: number): number {
   const t = Math.max(0, (Math.abs(z) - F + (front ? NOSE : TAIL)) / (front ? NOSE : TAIL));
   if (!t) return z;
   const u = Math.min(1, Math.abs(x) / 0.8);
-  const corner = front ? 0.072 * u * u + 0.058 * u ** 6 : 0.024 * u * u + 0.058 * u ** 6;
+  const corner = front ? 0.14 * u * u + 0.05 * u ** 6 : 0.024 * u * u + 0.058 * u ** 6;
+  // front: the face stays full down from the clamshell's round leading edge, then tucks under the bumper
   const depth = front
-    ? 0.122 * smooth(y, 0.47, 0.86) ** 1.3 + 0.07 * (1 - smooth(y, 0.17, 0.37))
+    ? (0.14 * smooth(y, 0.6, 0.9) ** 1.6 + 0.07 * (1 - smooth(y, 0.17, 0.37))) * (1 - 0.45 * u * u)
     : 0.068 * smooth(y, 0.5, 0.98) + 0.052 * (1 - smooth(y, 0.2, 0.4)) - 0.006 * Math.exp(-(((y - 0.47) / 0.07) ** 2));
   return z - Math.sign(z) * (corner + depth) * t ** 1.38;
 }
@@ -89,10 +90,11 @@ export const TOP: Key[] = [
   [0.45, 1.292],
   [0.7, 1.111],
   [0.905, 0.962],
-  [1.15, 0.928],
-  [1.4, 0.89],
-  [1.6, 0.843],
-  [f, 0.76],
+  [1.15, 0.93],
+  [1.4, 0.905],
+  [1.6, 0.875],
+  [1.7, 0.845],
+  [f, 0.8],
 ];
 export const BELT: Key[] = [
   [b, 0.925],
@@ -107,6 +109,11 @@ export const BELT: Key[] = [
   [1.45, 0.792],
   [f, 0.69],
 ];
+/** the LED day lamp ring high on each corner of the clamshell, and the side repeater on the wing */
+export const DRL = { x: 0.556, y: 0.777, rx: 0.058, ry: 0.049 };
+export const REPEATER = { z: 0.84, y: 0.715 };
+/** the clamshell bonnet's front edge across the nose (between the day lamps and the headlamps) and along the wings */
+export const SHUT = { front: 0.712, side: 0.8 };
 /** windscreen base / roof header and rear window top / bottom (stations) */
 export const GLASS = { cowl: 0.905, header: 0.215, rearTop: -1.468, rearLow: -1.672 };
 /** side glass: door window (front, B-pillar) and the rear quarter window */
@@ -122,7 +129,7 @@ export function fiatSpec(): BodySpec {
     quarter: fiatQuarter,
     sweep: fiatSweep,
     bonnet: fiatBonnet,
-    extraStations: [...FIAT.door, -1.745, -1.715, -1.6, 1.47, 1.53, 1.58, 1.66, 1.7, 1.735, 1.755, 0.55, 0.8],
+    extraStations: [...FIAT.door, -1.745, -1.715, -1.6, 1.4, 1.44, 1.47, 1.53, 1.58, 1.66, 1.7, 1.735, 1.755, 0.55, 0.8],
     halfW: HALF,
     zRear: b,
     zFront: f,
@@ -134,7 +141,8 @@ export function fiatSpec(): BodySpec {
       [-0.5, 0.989],
       [0.3, 0.989],
       [ZF, 1],
-      [f, 0.978],
+      [1.5, 0.995],
+      [f, 0.93],
     ],
     under: [
       [b, 0.255],

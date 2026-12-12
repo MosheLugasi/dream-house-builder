@@ -8,7 +8,7 @@ import type { BodyGeo } from '../_vehicleBody';
 import { VM, latheX, memo, roadWheel, staticPart, type WheelSpec } from '../_vehicleParts';
 import { registerRoadRig, roadGlass, roadPaint, type RoadRig } from '../_roadDetails';
 import { doorDetails, fiatMats, sideWindow, wingMirror } from './fiat500Coach';
-import { FIAT, SIDE_GLASS, endField, onSurface } from './fiat500Shape';
+import { DRL, FIAT, REPEATER, SIDE_GLASS, endField, onSurface } from './fiat500Shape';
 
 const TAU = Math.PI * 2;
 export const WHEEL: WheelSpec = { ...FIAT.wheel, style: 'alloy10' };
@@ -345,12 +345,12 @@ function signalGeometry(body: BodyGeo) {
       const k = new Kit();
       const field = endField('fiat500', body.paint, end);
       const { line, face, ellipse, rounded } = onSurface(k, field, 1);
-      if (end > 0) line(ellipse(0.552, 0.762, 0.056, 0.045, 32).slice(17, 32), VM.trim(), 0.0045, 0.0125);
+      if (end > 0) line(ellipse(DRL.x, DRL.y, DRL.rx - 0.003, DRL.ry - 0.003, 36).slice(19, 36), VM.trim(), 0.0045, 0.0125);
       else face(rounded(0.632, 0.632, 0.742, 0.663, 0.012, 4), VM.trim(), 0.0115, 0.008);
       out.push((bake(k.g).children[0] as T.Mesh).geometry);
     }
-    const rz = 0.84,
-      ry = 0.835;
+    const rz = REPEATER.z,
+      ry = REPEATER.y;
     out.push(new T.SphereGeometry(0.0215, 14, 8).scale(0.35, 0.45, 1.25).translate(body.sideX(rz, ry) - 0.003, ry, rz));
     return out;
   });
