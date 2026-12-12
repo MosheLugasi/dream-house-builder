@@ -10,6 +10,7 @@ import { useWalk } from '../../store/walk';
 import { useDriveSettings } from '../../store/driveSettings';
 import type { Particles } from '../fx';
 import type { WalkController, WalkVehicle } from '../WalkController';
+import { tyreRate, markStrength } from './tyreWake';
 import { SkidMarks } from './SkidMarks';
 import { VehicleDamageView } from './VehicleDamage';
 
@@ -47,7 +48,6 @@ interface Lamped {
 }
 
 const tmp = new THREE.Vector3();
-const tmp2 = new THREE.Vector3();
 const shards: THREE.Vector3[] = [];
 
 /** repair spots: catalog items that look like a garage or a petrol station */
@@ -62,6 +62,7 @@ export class DriveSystem {
   private lamped = new Map<THREE.Object3D, Lamped | null>();
   private time = 0;
   private spotT = 0;
+  private wake = [0, 0.5, 0.25, 0.75];
   /** something new was added to the scene (the engine prepares its shaders) */
   added = false;
   /** places where a slow drive-by repairs the vehicle (garages, petrol stations), site coordinates */
@@ -223,20 +224,42 @@ export class DriveSystem {
       for (let i = 0; i < sim.wheels.length; i++) {
         const wh = sim.wheels[i];
         const s = skidOf(wh);
-        if (walk.wetness > 0.1 && wh.load > 0 && Math.abs(walk.vehicleSpeed) > 5 && Math.random() < dt * 9 * walk.wetness) {
-          tmp.set(wh.x, 0.07, wh.z);
-          h.localToWorld(tmp);
-          this.particles.emit('smoke', tmp, { count: 1, size: 0.22, alpha: 0.24, r: 0.67, g: 0.75, b: 0.78, life: 0.34, vy: 0.42, jitter: 0.55 });
-        }
-        if (s < 0.14) continue;
+        if (wh.load <= 0) continue;
+        const ground = motor.groundUnder(i);
+        const speed = walk.vehicleSpeed;
+        const wet = ground === 'water' ? 1 : walk.wetness;
+        const rate = tyreRate(ground, speed, wet, s);
+        this.wake[i] = (this.wake[i] ?? 0) + dt * rate;
+        if (this.wake[i] < 1 && s < 0.14) continue;
         tmp.set(wh.x, 0, wh.z);
         h.localToWorld(tmp);
-        const ground = motor.groundUnder(i);
-        this.skids.mark(i, tmp.x, h.position.y, tmp.z, width, (s - 0.1) * 1.8, ground);
-        // smoke off hot rubber on hard ground, dust elsewhere
-        if (s > 0.45 && walk.wetness < 0.3 && Math.random() < dt * 14 * s) {
-          const dusty = ground === 'grass' || ground === 'dirt' || ground === 'sand';
-          if (ground !== 'water') this.particles.emit('smoke', tmp2.set(tmp.x, h.position.y + 0.12, tmp.z), dusty ? { count: 1, spread: 0.2, size: 0.3, alpha: 0.3, r: 0.6, g: 0.52, b: 0.4, life: 1.4, vy: 0.3 } : { count: 1, spread: 0.15, size: 0.26, alpha: 0.28, r: 0.92, g: 0.92, b: 0.92, life: 1.6, vy: 0.35 });
+        if (s >= 0.14 && ground !== 'water') {
+          this.skids.mark(i, tmp.x, h.position.y, tmp.z, width, markStrength(s, wet, ground), ground);
+        }
+        if (this.wake[i] < 1) continue;
+        this.wake[i] %= 1;
+        const yaw = h.rotation.y;
+        const fx = Math.sin(yaw), fz = Math.cos(yaw);
+        const loose = ground === 'sand' || ground === 'dirt' || ground === 'grass';
+        const spray = wet > 0.28;
+        const back = Math.max(-4, Math.min(4, speed * (spray ? 0.22 : 0.08)));
+        const side = Math.sign(wh.x) * (spray ? 1.3 : 0.25);
+        const vx = -back * fx + side * fz, vz = -back * fz - side * fx;
+        tmp.y = h.position.y + 0.075;
+        if (spray) {
+          const lift = 0.65 + Math.min(1.9, Math.abs(speed) * 0.068) * wet;
+          this.particles.emit('water', tmp, {
+            count: lift > 1.55 ? 3 : 2, size: 0.045, alpha: 0.63, jitter: 1.12,
+            vx, vz, vy: lift, floorY: h.position.y, gravity: 9.81, life: 0.58,
+          });
+        } else if (loose) {
+          const sand = ground === 'sand';
+          this.particles.emit('smoke', tmp, {
+            size: 0.24, spread: 0.12, alpha: 0.14 + 0.14 * Math.min(1, s), life: 1.1,
+            r: sand ? 0.78 : 0.43, g: sand ? 0.63 : 0.34, b: sand ? 0.42 : 0.2, vx, vz, vy: 0.33,
+          });
+        } else {
+          this.particles.emit('smoke', tmp, { size: 0.26, alpha: 0.28, r: 0.92, g: 0.92, b: 0.92, life: 1.6, vx, vz, vy: 0.35 });
         }
       }
       this.spotT -= dt;
@@ -300,6 +323,7 @@ export class DriveSystem {
   reset(): void {
     for (const id of [...this.wrecks.keys()]) this.drop(id);
     this.skids.clear();
+    this.wake.fill(0);
     this.lamped.clear();
     for (const o of [...this.group.children]) if (o !== this.skids.mesh) o.removeFromParent();
   }

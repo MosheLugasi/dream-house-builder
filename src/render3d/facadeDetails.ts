@@ -116,6 +116,30 @@ function dirtTexture(): THREE.DataTexture {
   return dirtTex;
 }
 
+// One 50 cm kerbstone, shared by painted and plain concrete.
+// The bottom third is the dirt-stained face, the rest wraps around the lip.
+let kerbMap: THREE.DataTexture | undefined;
+function kerbTexture() {
+  if (kerbMap) return kerbMap;
+  const pixels = new Uint8Array(128 * 64 * 4);
+  for (let i = 0; i < pixels.length / 4; i++) {
+    const x = i % 128, y = Math.floor(i / 128);
+    const fleck = (Math.imul(i ^ (i >>> 5), 2654435761) >>> 24) / 255;
+    const seam = x === 0 || x === 127 ? 0.48 : 1;
+    const grime = 1 - 0.36 * Math.max(0, 1 - y / 17);
+    const value = Math.round((218 + fleck * 36) * seam * grime);
+    pixels.fill(value, i * 4, i * 4 + 3);
+    pixels[i * 4 + 3] = 255;
+  }
+  kerbMap = new THREE.DataTexture(pixels, 128, 64);
+  kerbMap.wrapS = kerbMap.wrapT = THREE.RepeatWrapping;
+  kerbMap.generateMipmaps = true;
+  kerbMap.minFilter = THREE.LinearMipmapLinearFilter;
+  kerbMap.magFilter = THREE.LinearFilter;
+  kerbMap.needsUpdate = true;
+  return kerbMap;
+}
+
 const materials = new Map<string, THREE.Material>();
 
 /** The material of a detail key, or null for other keys (finishes). */
@@ -137,13 +161,13 @@ export function detailMaterial(key: string): THREE.Material | null {
       m = new THREE.MeshStandardMaterial({ color: '#1d2a3c', roughness: 0.18, metalness: 0.5 });
       break;
     case CURB:
-      m = new THREE.MeshStandardMaterial({ color: '#c9c6be', roughness: 0.85 });
+      m = new THREE.MeshStandardMaterial({ color: '#c9c6be', map: kerbTexture(), roughness: 0.85 });
       break;
     case CURB_RED:
-      m = new THREE.MeshStandardMaterial({ color: '#b8352c', roughness: 0.8 });
+      m = new THREE.MeshStandardMaterial({ color: '#b8352c', map: kerbTexture(), roughness: 0.8 });
       break;
     case CURB_WHITE:
-      m = new THREE.MeshStandardMaterial({ color: '#ecebe6', roughness: 0.8 });
+      m = new THREE.MeshStandardMaterial({ color: '#ecebe6', map: kerbTexture(), roughness: 0.8 });
       break;
     case MANHOLE:
       m = new THREE.MeshStandardMaterial({ color: '#4a4844', roughness: 0.55, metalness: 0.55 });

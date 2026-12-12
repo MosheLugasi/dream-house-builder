@@ -630,7 +630,7 @@ export class Engine {
     this.atmosphere.update(dt, this.camera);
     updateEffects(dt);
     const focus = this.mode === 'walk' ? this.walk.character.root.position : this.controls.target;
-    this.roadView.tick(dt, this.atmosphere.night);
+    this.roadView.tick(dt, this.atmosphere.night, this.camera.position, this.quality === 'low');
     this.lights.update(dt, focus, this.atmosphere.night);
     // a far-away overview needs a farther near plane to keep roads and floors from z-fighting
     let near = this.mode === 'walk' ? 0.1 : Math.max(0.1, Math.min(3, this.camera.position.distanceTo(this.controls.target) / 150));

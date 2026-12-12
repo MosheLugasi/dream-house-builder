@@ -239,6 +239,8 @@ export class Atmosphere {
 
     this.hemi.intensity = L.hemiDay * day + L.hemiDusk * dusk + L.hemiNight * night;
     const cloudy = this.weather === 'overcast';
+    // Broader penumbra in diffuse light, tighter contacts in direct sun.
+    this.sun.shadow.radius = cloudy ? 3.6 : 1.7 + 1.3 * dusk;
     this.sky.material.uniforms.cloudCoverage.value = cloudy ? 0.92 : 0.38;
     if (cloudy) {
       this.sun.intensity *= 0.27;

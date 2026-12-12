@@ -1,3 +1,4 @@
+import { bakeCracks } from './roadWear';
 import * as THREE from 'three';
 import type { FinishDef, FinishKind, FinishLibrary } from './types';
 import {
@@ -121,6 +122,7 @@ function getMacroTexture(): THREE.CanvasTexture {
     data[i * 4 + 2] = v;
     data[i * 4 + 3] = 255;
   }
+  bakeCracks(data, n);
   macroTexture = makeTexture(canvasFromRGBA(data, n), false, 1, 1);
   return macroTexture;
 }
@@ -137,6 +139,7 @@ function addMacroVariation(
   tileH: number,
   macro: NonNullable<FinishSpec['macro']>,
 ): void {
+  const asphalt = mat.name === 'asphalt';
   const paving = ['asphalt', 'pavers', 'cobblestone'].includes(mat.name);
   const uniforms = {
     roadWetness,
@@ -151,6 +154,12 @@ function addMacroVariation(
   mat.onBeforeCompile = (shader) => {
     applyShaderPatches(shader);
     Object.assign(shader.uniforms, uniforms);
+    if (asphalt) {
+      shader.vertexShader = 'attribute vec3 roadSection; varying vec3 roadCoord;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\nroadCoord = roadSection;',
+      );
+      shader.fragmentShader = 'varying vec3 roadCoord;\n' + shader.fragmentShader;
+    }
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <map_pars_fragment>',
@@ -164,15 +173,32 @@ uniform vec3 finishMacroTint;`,
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-float film=0.;
+float film=0., poolMask=0.;
 #ifdef USE_MAP
 {
   vec2 fmUv = vMapUv;
-  float fm1 = texture2D( finishMacroMap, fmUv * finishMacroScale.xy ).r;
+  vec2 wear = texture2D( finishMacroMap, fmUv * finishMacroScale.xy ).rg;
+  float fm1 = wear.r;
   vec2 fmRot = vec2( fmUv.x * 0.8 - fmUv.y * 0.6, fmUv.x * 0.6 + fmUv.y * 0.8 );
   float fm2 = texture2D( finishMacroMap, fmRot * finishMacroScale.zw + 0.37 ).r;
   float fm = ( fm1 * 0.55 + fm2 * 0.45 - 0.5 ) * 2.6;
-  ${paving?'film=roadWetness*(.46+.54*smoothstep(-.5,.54,-fm)); diffuseColor.rgb*=1.-.42*film;':''}
+  ${asphalt ? `
+  // Measured laterally in lane widths and metres to each gutter. Fade the
+  // rubber bands beyond the distance where individual tracks alias.
+  if (roadCoord.y + roadCoord.z > .1) {
+    float edge = min(roadCoord.y,roadCoord.z);
+    float track = abs(abs(fract(roadCoord.x+.5+fm*.045)-.5)-.235);
+    float polish = (1.-smoothstep(.015,.135,track))*(1.-smoothstep(25.,70.,vViewPosition.z));
+    diffuseColor.rgb *= 1.-polish*(.12+.08*fm2)-.38*(1.-smoothstep(.0,.26,edge));
+  }
+  // Fade out whole cracks where the slower, rotated noise indicates fresh asphalt.
+  diffuseColor.rgb *= 1. - .68 * wear.g * smoothstep(.31,.59,fm2);
+  poolMask = smoothstep(.27,.92,roadWetness) * smoothstep(.21,.32,-fm);
+  ` : ''}
+  ${paving ? `
+  film = roadWetness * (.48+.52*smoothstep(-.5,.54,-fm));
+  diffuseColor.rgb *= 1.-.42*film-.12*poolMask;
+  ` : ''}
   diffuseColor.rgb *= 1.0 + clamp( fm, -1.0, 1.0 ) * finishMacroParams.x;
   diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * finishMacroTint, clamp( fm, 0.0, 1.0 ) * finishMacroParams.y );
 }
@@ -180,10 +206,16 @@ float film=0.;
       );
     if (paving) shader.fragmentShader = shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
-      '#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.28,film);',
+      '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(roughnessFactor,.32,film),.105,poolMask);',
+    );
+    // Smooth the aggregate only under standing water. Standard lighting then
+    // reflects the current environment without rendering another camera.
+    if (asphalt) shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <normal_fragment_maps>',
+      '#include <normal_fragment_maps>\nnormal=normalize(mix(normal, nonPerturbedNormal, poolMask*.93));',
     );
   };
-  mat.customProgramCacheKey = () => paving ? 'finish-wet-paving' : 'finish-macro-variation';
+  mat.customProgramCacheKey = () => asphalt ? 'finish-road-pools' : paving ? 'finish-wet-paving' : 'finish-macro-variation';
 }
 
 // --- catalog finishes -------------------------------------------------------------------------

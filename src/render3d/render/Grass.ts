@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { applyShaderPatches } from '../../materials/shaderPatches';
 import { getGraph } from '../../model/graph';
 import { ROAD_CELL, toSite, type Project } from '../../model/types';
-import { windStrength, windTime } from '../effects';
+import { brush, heading, windStrength, windTime } from '../effects';
 import { fillStreetFootprint } from '../../editor2d/streets2d';
 
 /**
@@ -84,6 +84,8 @@ export class Grass {
     uGrassFade: { value: 1 },
     uGrassMask: { value: null as THREE.Texture | null },
     uGrassBox: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uBrush: brush,
+    uHeading: heading,
     uWindTime: windTime,
     uWindStrength: windStrength,
     /** patch wrap size, radius (m) */
@@ -137,6 +139,7 @@ uniform vec2 uGrassCenter;
 uniform float uGrassFade;
 uniform sampler2D uGrassMask;
 uniform vec4 uGrassBox;
+uniform vec4 uBrush, uHeading;
 uniform float uWindTime;
 uniform float uWindStrength;
 uniform vec2 uGrassTile;
@@ -165,6 +168,17 @@ transformed *= vec3( 1.0, grassH, 1.0 ) * step( 0.04, grassS ) * min( 1.0, grass
 float grassBend = transformed.y * transformed.y * 6.0 * uWindStrength;
 transformed.x += ( sin( uWindTime * 1.7 + grassXZ.x * 0.45 + grassXZ.y * 0.2 ) * 0.6 + sin( uWindTime * 3.1 + grassXZ.x * 1.3 ) * 0.25 ) * grassBend * 0.12;
 transformed.z += ( cos( uWindTime * 1.3 + grassXZ.y * 0.4 ) * 0.5 + sin( uWindTime * 2.7 + grassXZ.y * 1.1 ) * 0.25 ) * grassBend * 0.09;
+// Bend the upper part only. A bridge or aircraft must not flatten the lawn.
+vec2 gap=grassXZ-uBrush.xz;
+if(uBrush.w>0. && abs(uBrush.y)<.55 && dot(gap,gap)<100.){
+  vec2 forward=uHeading.xy, right=vec2(forward.y,-forward.x);
+  float lateral=dot(gap,right), along=dot(gap,forward);
+  float flatten=(1.-smoothstep(uBrush.w*.7,uBrush.w+.16,abs(lateral)))*
+    (1.-smoothstep(uHeading.z,uHeading.z+.23,along))*
+    smoothstep(-uHeading.z-.38-2.6*uHeading.w,-uHeading.z,along);
+  transformed.xz+=transformed.y*flatten*(forward*.75+right*clamp(lateral,-.5,.5));
+  transformed.y*=1.-.84*flatten;
+}
 transformed.xz += grassXZ;
 float grassR = fract( aTuft.w * 71.3 + aTuft.z );
 vGrassTint = mix( mix( vec3( 0.075, 0.2, 0.03 ), vec3( 0.17, 0.36, 0.055 ), grassR * grassR ), vec3( 0.36, 0.32, 0.13 ) * ( 0.75 + 0.5 * grassR ), grassM.g );`,

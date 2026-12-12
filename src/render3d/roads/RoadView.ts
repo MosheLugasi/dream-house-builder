@@ -1,3 +1,4 @@
+import { StreetDetails } from './StreetDetails';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { canvasMat, crr, galv, type C2D } from '../../catalog/items/_street_shared';
@@ -454,6 +455,7 @@ export class RoadView {
   private ownGeoms: THREE.BufferGeometry[] = [];
   private instances: THREE.InstancedMesh[] = [];
   private night = -1;
+  private details?: StreetDetails;
 
   constructor() {
     this.group.name = 'street-network';
@@ -479,6 +481,8 @@ export class RoadView {
       if (FLAT_ROAD.has(m.name) || m.name === 'pavers') setDepthLayer(m, DEPTH_LAYER.road);
     });
     this.group.add(roads);
+    this.details = new StreetDetails(q);
+    this.group.add(this.details.group);
     this.furniture = roadFurniture(q);
     this.buildFurniture(this.furniture);
     this.night = -1;
@@ -681,7 +685,8 @@ export class RoadView {
   }
 
   /** Signals follow the shared clock; lamps light up at night. */
-  tick(dt: number, night: number): void {
+  tick(dt: number, night: number, eye?: THREE.Vector3, low = false): void {
+    if (eye) this.details?.update(eye, low);
     roadClock.t += dt;
     if (!this.query) return;
     const t = roadClock.t;
@@ -699,6 +704,8 @@ export class RoadView {
   }
 
   clear(): void {
+    this.details?.dispose();
+    this.details = undefined;
     for (const id of this.treeIds) itemBatches.current?.remove(id);
     this.treeIds = [];
     this.boxes = [];

@@ -82,8 +82,11 @@ function normalOf(a: V3, b: V3, c: V3): V3 {
   return [nx / l, ny / l, nz / l];
 }
 
+const kerbStone = (key: string) => key === CURB || key === CURB_WHITE || key === CURB_RED;
+
 /** a surface strip between lateral offsets o0 < o1 along samples, at height h(p) (world UVs) */
-function strip(mb: MeshBuilder, key: string, pts: Sample[], o0: number, o1: number, h: (p: Sample) => number, down = false): void {
+function strip(mb: MeshBuilder, key: string, pts: Sample[], o0: number, o1: number, h: (p: Sample) => number, down = false, spec?: RoadSpec): void {
+  const lane = spec?.lanes.find(l => l.off > o0 && l.off < o1);
   for (let k = 0; k < pts.length - 1; k++) {
     const p = pts[k];
     const q = pts[k + 1];
@@ -93,12 +96,15 @@ function strip(mb: MeshBuilder, key: string, pts: Sample[], o0: number, o1: numb
     const d = P(q, o0, h(q));
     let n = normalOf(a, b, c);
     if (down) n = [-n[0], -n[1], -n[2]];
-    mb.quad(key, a, b, c, d, n, [
+    mb.quad(key, a, b, c, d, n, kerbStone(key) ? [
+      [p.s * 2, .36], [p.s * 2, .98], [q.s * 2, .98], [q.s * 2, .36],
+    ] : [
       [a[0], a[2]],
       [b[0], b[2]],
       [c[0], c[2]],
       [d[0], d[2]],
     ]);
+    if (lane) mb.laneQuad(key, [(o0-lane.off)/lane.w, 0, o1-o0], [(o1-lane.off)/lane.w, o1-o0, 0]);
   }
 }
 
@@ -114,7 +120,9 @@ function face(mb: MeshBuilder, key: string, pts: Sample[], o: number, lo: (p: Sa
     const b = P(q, o, lo(q));
     const c = P(q, o, hi(q));
     const d = P(p, o, hi(p));
-    mb.quad(key, a, b, c, d, [nx / l, 0, nz / l], [
+    mb.quad(key, a, b, c, d, [nx / l, 0, nz / l], kerbStone(key) ? [
+      [p.s * 2, .01], [q.s * 2, .01], [q.s * 2, .36], [p.s * 2, .36],
+    ] : [
       [p.s, lo(p)],
       [q.s, lo(q)],
       [q.s, hi(q)],
@@ -228,7 +236,7 @@ interface EndInfo {
   signal: boolean;
 }
 
-function endInfo(q: RoadQuery, e: EdgeGeom, end: 'a' | 'b'): EndInfo {
+export function endInfo(q: RoadQuery, e: EdgeGeom, end: 'a' | 'b'): EndInfo {
   const j = q.geom.junctionById.get(end === 'a' ? e.a : e.b);
   const real = !!j && j.kind === 'junction' && j.ends.length >= 3;
   const round = !!j && j.kind === 'roundabout';
@@ -289,8 +297,8 @@ function edgeMeshes(q: RoadQuery, e: EdgeGeom, chunks: Chunks): void {
     const open = zMax >= SOLID_DECK;
     // asphalt
     if (sp.median) {
-      strip(mb, 'asphalt', run, -sp.left, -mh, hA);
-      strip(mb, 'asphalt', run, mh, sp.right, hA);
+      strip(mb, 'asphalt', run, -sp.left, -mh, hA, false, sp);
+      strip(mb, 'asphalt', run, mh, sp.right, hA, false, sp);
       if (sp.median.kind === 'grass') {
         strip(mb, 'grass', run, -mh + 0.15, mh - 0.15, hI);
         strip(mb, CURB, run, -mh, -mh + 0.15, (p) => hI(p) + 0.004);
@@ -298,7 +306,7 @@ function edgeMeshes(q: RoadQuery, e: EdgeGeom, chunks: Chunks): void {
         face(mb, CURB, run, -mh, hA, (p) => hI(p) + 0.004, -1);
         face(mb, CURB, run, mh, hA, (p) => hI(p) + 0.004, 1);
       } else jersey(mb, run, 0, hA);
-    } else strip(mb, 'asphalt', run, -sp.left, sp.right, hA);
+    } else strip(mb, 'asphalt', run, -sp.left, sp.right, hA, false, sp);
 
     // sidewalks with kerbs, or the bare asphalt edge
     for (const side of [-1, 1]) {

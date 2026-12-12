@@ -8,6 +8,7 @@ interface Bucket {
   nrm: number[];
   uv: number[];
   idx: number[];
+  road?: number[];
 }
 
 /** Accumulates quads/triangles per material key and turns them into one mesh per key. */
@@ -50,6 +51,15 @@ export class MeshBuilder {
     this.tri(key, a, c, d, normal, [uvs[0], uvs[2], uvs[3]]);
   }
 
+  /** Optional lane coordinates for the most recent quad. Other faces
+   * (junctions, vertical edges) have zero width and do not receive tracks. */
+  laneQuad(key: string, left: V3, right: V3): void {
+    const b = this.bucket(key);
+    const road = (b.road ??= []);
+    while (road.length < b.pos.length - 18) road.push(0);
+    road.push(...left, ...right, ...right, ...left, ...right, ...left);
+  }
+
   build(materialFor: (key: string) => THREE.Material): THREE.Group {
     const group = new THREE.Group();
     for (const [key, b] of this.buckets) {
@@ -58,6 +68,10 @@ export class MeshBuilder {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(b.nrm, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+      if (b.road) {
+        while (b.road.length < b.pos.length) b.road.push(0);
+        geo.setAttribute('roadSection', new THREE.Float32BufferAttribute(b.road, 3));
+      }
       geo.setIndex(b.idx);
       const mesh = new THREE.Mesh(geo, materialFor(key));
       // (decals blended over a surface cast no shadow of their own)

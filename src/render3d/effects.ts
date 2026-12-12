@@ -4,8 +4,8 @@ import { applyShaderPatches } from '../materials/shaderPatches';
 /** Shared clock for wind and water so that every material animates in sync. */
 export const windTime = { value: 0 };
 export const windStrength = { value: 1 };
-const brush = { value: new THREE.Vector4() };
-const heading = { value: new THREE.Vector4() };
+export const brush = { value: new THREE.Vector4() };
+export const heading = { value: new THREE.Vector4() };
 // One contact field shared by all instanced or batched leaves. The longer trailing
 // edge lets branches spring back once the rear axle clears the plant.
 export function brushAt(holder?: THREE.Object3D, width = 0, length = 0, speed = 0) {
@@ -48,7 +48,10 @@ export function addWind<T extends THREE.Material>(mat: T, amount = 1, flexible =
           float windH = max(position.y - 0.25, 0.0);
           float windA = sin(uWindTime * 1.5 + windWorld.x * 0.31 + windWorld.z * 0.23) * 0.6 + sin(uWindTime * 2.9 + windWorld.x * 0.83 + position.y) * 0.4;
           float windB = cos(uWindTime * 1.2 + windWorld.z * 0.37) * 0.6 + sin(uWindTime * 3.3 + windWorld.z * 0.71 + position.y * 1.3) * 0.4;
-          float windAmp = ${(0.014 * amount).toFixed(4)} * windH * uWindStrength;
+          // A travelling gust reaches neighbouring crowns at slightly different times.
+          float gust = sin(uWindTime*1.15 - dot(windWorld.xz,vec2(.18,.075)));
+          float windAmp = ${(0.014 * amount).toFixed(4)} * windH * uWindStrength * (.86 + .28 * gust);
+          windA += .27 * gust + .14;
           transformed.x += windA * windAmp;
           transformed.z += windB * windAmp * 0.7;
           ${flexible ? `
