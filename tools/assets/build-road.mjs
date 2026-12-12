@@ -33,7 +33,7 @@ try {
     const car = roadCar(
       gt,
       (kit, body, paint) => {
-        interior(kit, gt);
+        interior(kit, gt, body);
         exterior(kit, gt, body, paint, endSweep);
       },
       (k) => doorPad(k, 1, gt ? 0.064 : 0.465, gt ? 1.289 : 1.032, gt),

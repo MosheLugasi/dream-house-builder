@@ -293,19 +293,31 @@ function dash(k, gt, z, y) {
     for (let j = 0; j < 5; j++) k.box(0.062, 0.007, 0.009, grille, x, 0.247 + j * 0.017, z + 0.719 + 0.005 * j);
   }
 }
-export function interior(k, gt) {
+export function interior(k, gt, body) {
   const y = gt ? 0.5 : 0.56,
     z = gt ? -0.19 : 0.09;
   dash(k, gt, z, y);
   // Overhead console, twin reading lamps and folded sun visors.
-  const ceiling = gt ? 1.337 : 1.42,
-    header = gt ? -0.065 : 0.298;
+  const start = k.g.children.length;
+  const ceiling = gt ? 1.303 : 1.373,
+    header = gt ? -0.093 : 0.26;
   k.rbox(0.234, 0.039, 0.198, 0.019, rubber, 0, ceiling - 0.031, header);
   for (const s of [-1, 1]) {
     k.rbox(0.067, 0.009, 0.063, 0.004, thread, s * 0.055, ceiling - 0.034, header);
     k.rbox(0.39, 0.023, 0.156, 0.011, hide, s * 0.376, ceiling - 0.024, header - 0.016).rotation.x = 0.14;
     k.rbox(0.151, 0.009, 0.094, 0.004, rubber, s * 0.376, ceiling - 0.032, header - 0.016).rotation.x = 0.14;
   }
+  // Check the high corners against the actual curved roof, including the rail drop.
+  const roof = new T.Mesh(body.paint, new T.MeshBasicMaterial({ side: T.DoubleSide }));
+  for (const part of k.g.children.slice(start)) {
+    const box = new T.Box3().setFromObject(part, true);
+    for (const x of [box.min.x, box.max.x])
+      for (const z of [box.min.z, box.max.z]) {
+        const hit = new T.Raycaster(V(x, 2, z), V(0, -1, 0)).intersectObject(roof, false)[0];
+        if (!hit || hit.point.y < box.max.y + 0.004) throw new Error('Overhead trim outside roof ' + [gt, x, z, hit?.point.y, box.max.y]);
+      }
+  }
+  roof.material.dispose();
   k.rbox(1.624, 0.038, 0.947, 0.018, rubber, 0, 0.182, z + 0.432);
 
   for (const s of [-1, 1]) {
@@ -314,10 +326,15 @@ export function interior(k, gt) {
     if (s < 0) doorPad(k, s, gt ? 0.064 : 0.465, gt ? 1.289 : 1.032, gt);
     doorPad(k, s, gt ? -0.918 : -0.611, gt ? 0.479 : 0.923, gt);
     const x = 0.686 * s;
+    const pillar = gt ? -0.625 : -0.113;
+    const edge = (body.sideX(pillar, 1.151) - 0.014) * s;
+    k.rod([x, 1.151, pillar], [edge, 1.151, pillar], 0.023, hide, 0.027, 14);
+    k.rbox(0.03, 0.056, 0.064, 0.014, rubber, x, 1.119, pillar);
+    k.rbox(0.034, 0.009, 0.042, 0.004, satin, x, 1.129, pillar);
     curve(
       k,
       [
-        [x, 1.151, gt ? -0.61 : -0.108],
+        [x, 1.151, pillar],
         [x, 0.859, gt ? -0.573 : -0.121],
         [x, 0.347, z - 0.192],
       ],
@@ -534,5 +551,14 @@ export function exterior(k, gt, body, paint, sweep) {
   const h = body.topAt(z);
   oval(k, 0, h - 0.002, z, 0.042, 0.015, 0.094, piano);
   const fin = new T.ConeGeometry(0.038, 0.047, 16).scale(0.6, 1, 1.82);
-  k.geo(fin, paint, 0, h + 0.013, z).rotation.x = -0.55;
+  // Shear the tip rearward while keeping the base on the roof slope.
+  const slope = (body.topAt(z + 0.06) - body.topAt(z - 0.06)) / 0.12;
+  const pos = fin.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const height = pos.getY(i) + 0.0235;
+    const dz = pos.getZ(i) - height * 0.92;
+    pos.setXYZ(i, pos.getX(i), height * 0.72 + slope * dz, dz);
+  }
+  fin.computeVertexNormals();
+  k.geo(fin, paint, 0, h + 0.003, z);
 }
