@@ -433,7 +433,8 @@ export function generateHunt(project: Project, start: Vec2, opts: HuntOptions = 
   const random = opts.random ?? Math.random;
   const map = new SiteMap(project);
   map.flood(start);
-  const all = findLandmarks(project, map).filter((l) => map.walkDistance(l.spot) >= 0 && dist(l.spot, start) > 12);
+  // The clue points to the landmark centre. A free edge of a large building or lake can still be too far away.
+  const all = findLandmarks(project, map).filter((l) => dist(l.pos, l.spot) < 16 && map.walkDistance(l.spot) >= 0 && dist(l.spot, start) > 12);
   const tiers: Array<{ min: number; max: number; apart: number }> = [
     { min: 22, max: opts.maxLeg ?? 80, apart: 20 },
     { min: 18, max: 120, apart: 16 },
