@@ -66,6 +66,7 @@ export interface Ambience {
 }
 
 export interface VehicleSound {
+  model?: string;
   kind: 'car' | 'bus' | 'bicycle' | 'scooter' | 'other' | 'motorcycle' | 'quad' | 'truck';
   /** optional engine character (catalog `VehicleSpec.engine`); default from `kind` */
   engine?: 'petrol' | 'diesel' | 'electric' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad' | 'truck';

@@ -52,10 +52,13 @@ export interface BodySpec {
   glassHeight?: number;
   /** z range that gets an inner lining (cabin) */
   liner: [number, number];
+  /** Optional movable driver side panel, rear and front stations (local +X). */
+  door?: [number, number];
   extraStations?: number[];
 }
 
 export interface BodyGeo {
+  door?: { paint: THREE.BufferGeometry; glass: THREE.BufferGeometry; lining: THREE.BufferGeometry };
   paint: THREE.BufferGeometry;
   glass: THREE.BufferGeometry;
   dark: THREE.BufferGeometry;
@@ -229,7 +232,7 @@ export function loftBody(spec: BodySpec): BodyGeo {
   zs.push(spec.zFront - spec.front.rz, spec.zRear + spec.rear.rz);
   const archZ: number[] = [];
   for (const w of spec.wells) {
-    const n = 8;
+    const n = spec.door ? 22 : 8;
     for (let i = 0; i <= n; i++) archZ.push(w.z + w.r * Math.cos((i / n) * Math.PI));
     archZ.push(w.z - w.r - 0.003, w.z + w.r + 0.003);
   }
@@ -300,6 +303,7 @@ export function loftBody(spec: BodySpec): BodyGeo {
 
   const idx: Record<Mat, number[]> = { paint: [], glass: [], dark: [], stripe: [], lampF: [], lampR: [], amber: [] };
   const linerTris: number[] = [];
+  const doorPaint: number[] = [], doorGlass: number[] = [];
   for (let i = 0; i < nS - 1; i++) {
     const zm = (st[i] + st[i + 1]) / 2;
     const lined = zm > spec.liner[0] && zm < spec.liner[1];
@@ -310,10 +314,14 @@ export function loftBody(spec: BodySpec): BodyGeo {
         const B = vid[i + 1][g][j];
         const C = vid[i + 1][g][j + 1];
         const Dv = vid[i][g][j + 1];
-        idx[m].push(A, Dv, C, A, C, B);
+        const moving = spec.door && zm >= spec.door[0] && zm <= spec.door[1] &&
+          ((g === G_SIDE && m === 'paint') || (g === G_UPPER && j < 2 && m === 'glass'));
+        const bucket = moving ? (m === 'paint' ? doorPaint : doorGlass) : idx[m];
+        bucket.push(A, Dv, C, A, C, B);
         idx[m].push(A + 1, C + 1, Dv + 1, A + 1, B + 1, C + 1);
         if (lined && m !== 'glass') {
-          linerTris.push(A, Dv, C, A, C, B, A + 1, C + 1, Dv + 1, A + 1, B + 1, C + 1);
+          if (!moving) linerTris.push(A, Dv, C, A, C, B);
+          linerTris.push(A + 1, C + 1, Dv + 1, A + 1, B + 1, C + 1);
         }
       }
     }
@@ -339,7 +347,7 @@ export function loftBody(spec: BodySpec): BodyGeo {
   const position = new THREE.Float32BufferAttribute(pos, 3);
   const all = new THREE.BufferGeometry();
   all.setAttribute('position', position);
-  all.setIndex(Object.values(idx).flat());
+  all.setIndex([...Object.values(idx).flat(), ...doorPaint, ...doorGlass]);
   all.computeVertexNormals();
   const normal = all.getAttribute('normal') as THREE.BufferAttribute;
   for (const id of centre) {
@@ -421,6 +429,7 @@ export function loftBody(spec: BodySpec): BodyGeo {
   };
 
   return {
+    door: spec.door ? { paint: sub(doorPaint), glass: sub(doorGlass), lining: sub(doorPaint, 0.023, true) } : undefined,
     paint: sub(idx.paint),
     glass: sub(idx.glass),
     dark: sub(idx.dark),

@@ -1,11 +1,12 @@
+import { roadPaint, roadGlass, installCabin, dashboard, brakes, driverDoor } from './_roadDetails';
 import * as THREE from 'three';
 import { Kit, M, sym } from '../kit';
 import type { FurnitureDef, WheelPart } from '../types';
 import { slot } from './_parts';
 import { carPlan, wingMirror } from './_vehicleCars';
 import { loftBody, type BodySpec } from './_vehicleBody';
-import { driveLamps, frontCabin, ownLamps, rearBench, seatFabric, vehicleLamps } from './_vehicleModels';
-import { VM, memo, mountWheel, plate, roadWheel, staticPart, type WheelSpec } from './_vehicleParts';
+import { driveLamps, ownLamps, rearBench, seatFabric, vehicleLamps } from './_vehicleModels';
+import { carSeat, VM, memo, mountWheel, plate, roadWheel, staticPart, type WheelSpec } from './_vehicleParts';
 
 // Original lofts in metres. Dimensions from Ford 2022 Mustang technical specifications
 // and Škoda 2021 Superb Limousine 2.0 TSI 140 kW. Trim and section curves are approximations.
@@ -20,21 +21,22 @@ function roadCar(gt: boolean): FurnitureDef {
   const zf = gt ? 1.47 : 1.53,
     zr = zf - wheelbase;
   const track = gt ? 1.6 : 1.58;
-  const wheel: WheelSpec = gt
-    ? { r: 0.35, w: 0.255, rimR: 0.241, style: 'alloy5' }
-    : { r: 0.331, w: 0.235, rimR: 0.229, style: 'alloy10' };
+  const wheel: WheelSpec = gt ? { r: 0.35, w: 0.255, rimR: 0.241, style: 'alloy5' } : { r: 0.331, w: 0.235, rimR: 0.229, style: 'alloy10' };
   const seatY = gt ? 0.5 : 0.56,
     hipZ = gt ? -0.19 : 0.09;
+  const door: [number, number] = gt ? [-0.627, 0.764] : [-0.11, 1.04];
   const spec: BodySpec = {
+    door,
+    extraStations: [...door, 1.92, 2.075, -2.13, -2.24],
     halfW: w / 2,
     zRear: b,
     zFront: f,
-    front: { rz: 0.31, rx: 0.16 },
-    rear: { rz: 0.23, rx: 0.12 },
+    front: { rz: gt ? 0.39 : 0.37, rx: 0.186 },
+    rear: { rz: 0.295, rx: 0.145 },
     width: [
       [b, 0.96],
       [zr, 1],
-      [0, gt ? 0.969 : 0.994],
+      [0, gt ? 0.944 : 0.984],
       [zf, 1],
       [f, 0.975],
     ],
@@ -88,10 +90,11 @@ function roadCar(gt: boolean): FurnitureDef {
           [1.8, 0.95],
           [f, 0.825],
         ],
-    tumble: gt ? 0.43 : 0.32,
+    tumble: gt ? 0.53 : 0.38,
     railR: 0.047,
     crown: 0.034,
-    shoulder: 0.067,
+    shoulder: gt ? 0.078 : 0.052,
+    tuck: gt ? 0.093 : 0.065,
     wells: [zf, zr].map((z) => ({ z, r: wheel.r + 0.046, yc: wheel.r })),
     wellDepth: 0.335,
     liner: [-1.94, 1.19],
@@ -115,44 +118,48 @@ function roadCar(gt: boolean): FurnitureDef {
           [1.114, 0.5],
           [-1.37, -2.054],
         ],
-    lamps: [
-      { mat: 'lampF', rows: [4, 5], z: [f - 0.182, f] },
-      { mat: 'lampR', rows: [4, 5], z: [b, b + (gt ? 0.1 : 0.394)] },
-    ],
+    lamps: [{ mat: 'lampR', rows: [4, 5], z: [b, b + (gt ? 0.1 : 0.394)] }],
   };
 
+  const loft = () => memo('loft|' + id, () => loftBody(spec));
   function shell(c: Record<string, string>) {
-    const body = memo('loft|' + id, () => loftBody(spec));
+    const body = loft();
     const k = new Kit(),
-      paint = VM.paint(c.body),
+      paint = roadPaint(c.body),
       dark = VM.trim(),
       bright = M.chrome();
     k.geo(body.paint, paint);
-    k.geo(body.glass, VM.carGlass());
+    k.geo(body.glass, roadGlass());
+    const inner = memo('road:inner', () => new THREE.MeshBasicMaterial({ color: 0x20252a, side: THREE.BackSide }));
+    k.geo(body.paint, inner);
+    const tint = memo(
+      'road:tint',
+      () => new THREE.MeshBasicMaterial({ color: 0xabc9d6, opacity: 0.065, transparent: true, depthWrite: false, side: THREE.BackSide }),
+    );
+    k.geo(body.glass, tint);
     k.geo(body.dark, dark);
     k.geo(body.liner, VM.liner());
     if (body.lampF) k.geo(body.lampF, VM.lamp());
     if (body.lampR) k.geo(body.lampR, VM.tail());
     const fabric = seatFabric(c);
-    frontCabin(k, fabric, { hipX: 0.39, hipZ, seatY, floor: 0.21, floorZ: [-1.28, 1], width: 1.47 });
+    for (const side of [-1, 1]) carSeat(k, side * 0.39, hipZ, seatY, fabric, 0.48, 0.21);
     rearBench(k, fabric, 1.31, gt ? -0.93 : -0.87, seatY - 0.035, 0.21);
-    const dash = hipZ + 0.76;
-    k.rbox(1.51, 0.21, 0.34, 0.055, VM.cabin(), 0, 0.67, dash);
-    k.rbox(0.29, 0.155, 0.04, 0.015, dark, 0, 0.704, dash - 0.17);
-    k.box(0.254, 0.116, 0.01, VM.cabin('#34516c'), 0, 0.723, dash - 0.193);
-    k.rbox(0.41, 0.12, 0.26, 0.055, dark, 0.39, 0.8, dash - 0.095);
+    dashboard(k, gt, hipZ, seatY);
+    // Twin raised bonnet edges follow the curved skin.
+    for (const side of [-1, 1])
+      for (let n = 0; n < 16; n++) {
+        const at = (i: number): [number, number, number] => {
+          const z = (gt ? 0.91 : 1.21) + ((gt ? 1.3 : 1.01) * i) / 16;
+          return [side * (0.49 - (0.17 * i) / 16), body.topAt(z) - 0.013, z];
+        };
+        k.rod(at(n), at(n + 1), 0.011, paint, 0.011, 8);
+      }
     for (const z of gt ? [0.764, -0.627] : [1.04, -0.11, -1.14]) k.geo(body.seam(z, [1, -1], 0.22, z < 0 && z > -0.8), dark);
 
     // Faceted grille with a recessed centre. The liftback has vertical slats, the GT a mesh.
     function panel(points: number[][], mat: THREE.Material, z: number) {
       const shape = new THREE.Shape(points.map(([x, y]) => new THREE.Vector2(x, y)));
-      k.geo(
-        new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelSize: 0.003, bevelThickness: 0.002, bevelSegments: 2 }),
-        mat,
-        0,
-        0,
-        z,
-      );
+      k.geo(new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelSize: 0.003, bevelThickness: 0.002, bevelSegments: 2 }), mat, 0, 0, z);
     }
     const grille = gt
       ? [
@@ -186,8 +193,7 @@ function roadCar(gt: boolean): FurnitureDef {
           for (const s of [-1, 1]) k.rod([x, y, f + 0.012], [x + 0.0225 * s, y + 0.037, f + 0.012], 0.0035, dark, 0.0035, 4);
         }
     } else
-      for (let i = -10; i <= 10; i++)
-        k.box(0.012, 0.174, 0.009, VM.cabin('#53585e'), i * 0.036, 0.566 + Math.abs(i) * 0.002, f + 0.015);
+      for (let i = -10; i <= 10; i++) k.box(0.012, 0.174, 0.009, VM.cabin('#53585e'), i * 0.036, 0.566 + Math.abs(i) * 0.002, f + 0.015);
     k.rbox(1.43, 0.137, 0.04, 0.026, dark, 0, 0.239, f - 0.018);
     k.rbox(1.52, 0.115, 0.055, 0.02, dark, 0, 0.253, b + 0.019);
     // Split lower intakes, painted bumper and diffuser. Keep the body ends inside the catalog footprint.
@@ -215,13 +221,22 @@ function roadCar(gt: boolean): FurnitureDef {
           const y = body.beltAt(z) - 0.085;
           return [s * body.sideX(z, y), y, z];
         };
+        if (s > 0 && point(i)[2] < door[1] && point(i + 1)[2] > door[0]) continue;
         k.rod(point(i), point(i + 1), 0.006, paint, 0.006, 6);
       }
       const mirrorZ = gt ? 0.565 : 0.884;
-      wingMirror(k, s, w / 2 - 0.067, 0.963, mirrorZ, paint, 0.95);
-      for (const z of gt ? [-0.47] : [0.045, -0.981]) k.rbox(0.026, 0.033, 0.155, 0.012, paint, s * body.sideX(z, 0.86), 0.85, z);
+      if (s < 0) wingMirror(k, s, w / 2 - 0.067, 0.963, mirrorZ, paint, 0.95);
+      for (const z of gt ? [-0.47] : [0.045, -0.981])
+        if (s < 0 || z < door[0]) k.rbox(0.026, 0.033, 0.155, 0.012, paint, s * body.sideX(z, 0.86), 0.85, z);
       k.rbox(0.059, 0.063, 1.9, 0.012, gt ? dark : bright, s * (w / 2 - 0.092), 0.17, 0.1);
-      k.rbox(0.345, 0.117, 0.047, 0.02, dark, s * 0.612, 0.619, f - 0.022).rotation.z = s * 0.112;
+      const housing = k.rbox(0.355, 0.125, 0.063, 0.026, VM.cabin('#0b111b'), s * 0.613, 0.609, f - 0.029);
+      housing.rotation.z = s * 0.12;
+      for (const dx of [0.686, 0.744]) {
+        k.rod([s * dx, 0.661, f - 0.006], [s * dx, 0.661, f + 0.011], 0.027, bright, 0.027, 20);
+        k.rod([s * dx, 0.661, f + 0.011], [s * dx, 0.661, f + 0.014], 0.021, VM.lamp(), 0.021, 20);
+      }
+      k.rbox(0.155, 0.07, 0.044, 0.018, dark, s * 0.792, 0.651, f - 0.055).rotation.y = s * 0.74;
+      k.rbox(0.126, 0.019, 0.035, 0.009, VM.lamp(), s * 0.79, 0.705, f - 0.042).rotation.y = s * 0.74;
       k.rbox(0.294, 0.026, 0.024, 0.01, VM.lamp(), s * 0.612, 0.697, f + 0.002).rotation.z = s * 0.112;
       if (gt) {
         for (let i = 0; i < 3; i++) {
@@ -239,6 +254,17 @@ function roadCar(gt: boolean): FurnitureDef {
         k.rbox(0.221, 0.014, 0.02, 0.005, VM.lamp(), s * 0.591, 0.634, f + 0.01);
       }
       k.box(0.092, 0.032, 0.02, VM.reverseUnit(), s * 0.374, gt ? 0.334 : 0.803, b - 0.006);
+    }
+    // Brake cooling inlets and a dark lower lip wrap around the bumper corners.
+    for (const s of [-1, 1]) {
+      k.rbox(0.248, 0.136, 0.028, 0.014, dark, s * 0.589, 0.236, f + 0.001);
+      for (let j = 0; j < 3; j++)
+        k.rbox(0.217, 0.009, 0.014, 0.004, gt ? VM.cabin('#393d41') : bright, s * 0.588, 0.26 + j * 0.037, f + 0.016);
+      if (gt) {
+        k.rbox(0.174, 0.019, 0.315, 0.008, paint, s * 0.414, 0.94, 1.56).rotation.x = 0.077;
+        for (let j = 0; j < 5; j++)
+          k.box(0.132, 0.012, 0.015, VM.cabin('#383940'), s * 0.414, 0.969 - 0.004 * j, 1.47 + 0.046 * j).rotation.x = 0.22;
+      }
     }
     const number = gt ? '22-500-22' : '21-190-21';
     plate(k, number, 0.411, f + 0.013, 'front');
@@ -266,7 +292,7 @@ function roadCar(gt: boolean): FurnitureDef {
       radius: 1.2,
       cameraDistance: 7.6,
       prompt: gt ? 'לנהוג במוסטנג' : 'לנהוג בסופרב',
-      rider: { x: 0.39, y: seatY, z: hipZ, pose: 'sit', hands: { x: 0.15, y: seatY + 0.42, z: hipZ + 0.5 } },
+      rider: { x: 0.39, y: seatY, z: hipZ, pose: 'sit', hands: { x: 0.15, y: seatY + 0.345, z: hipZ + 0.469 } },
     },
     build: ({ colors }) => {
       const root = new THREE.Group();
@@ -278,6 +304,9 @@ function roadCar(gt: boolean): FurnitureDef {
         for (const s of [-1, 1] as const)
           wheels.push(mountWheel(root, roadWheel(wheel, s, gt ? VM.wheelAlloy() : VM.alloy()), wheel.r, (s * track) / 2, z, z === zf));
       root.userData.wheels = wheels;
+      const hinge = driverDoor(root, loft(), id, gt, door, w, colors.body);
+      brakes(root, wheels, gt);
+      installCabin(root, hinge, gt, hipZ, seatY, w, d);
       const lamps = vehicleLamps();
       driveLamps(root, ownLamps(body, lamps) ?? body.children[0], lamps, wheels[2].spin, wheel.r);
       return root;

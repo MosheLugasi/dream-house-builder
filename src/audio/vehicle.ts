@@ -31,7 +31,7 @@ function wobble(p: Patch, target: GainNode, cutoff: number, depth: number): void
 }
 
 /** Combustion engine voices (`VehicleSound.engine`, or the default of a kind). */
-type Voice = 'car' | 'bus' | 'truck' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad';
+type Voice = 'v8' | 'tsi' | 'car' | 'bus' | 'truck' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad';
 
 interface EngineCfg {
   /** firing frequency at idle / at the redline, Hz */
@@ -65,6 +65,11 @@ interface EngineCfg {
 }
 
 const ENGINES: Record<Voice, EngineCfg> = {
+  // Four-stroke combustion frequency = rpm × cylinders / 120.
+  v8: { idle: 63, top: 500, lp0: 380, lpT: 1350, lpR: 880, sub: 0.63, hp: 38, gears: [8, 16, 25, 37, 49], tyre: 680, body: 320, level: 0.21, clatter: 0.14, detune: 11, tame: 3450, clatterF: 1330, saw: 0.72,
+    pulse: { gain: 0.42, hp: 90, res: [[135, 3, 0.68], [350, 4, 0.44], [870, 3, 0.24]] } },
+  tsi: { idle: 27, top: 217, lp0: 410, lpT: 690, lpR: 490, sub: 0.17, hp: 68, gears: [8, 16, 25, 37, 49], tyre: 580, body: 520, level: 0.17, clatter: 0.1, detune: 5, tame: 2130, clatterF: 1800,
+    pulse: { gain: 0.24, hp: 155, res: [[320, 3, 0.52], [770, 3, 0.34]] } },
   car: { idle: 27, top: 98, lp0: 520, lpT: 720, lpR: 420, sub: 0.25, hp: 80, gears: [6.5, 13.5, 21, 29], tyre: 640, body: 430, level: 0.24, clatter: 0.22, detune: 9, tame: 2200, clatterF: 1600 },
   bus: { idle: 19, top: 66, lp0: 420, lpT: 620, lpR: 260, sub: 0.4, hp: 60, gears: [5, 10.5, 16], tyre: 420, body: 300, level: 0.22, clatter: 0.6, detune: 14, tame: 1500, clatterF: 1100 },
   truck: { idle: 15, top: 52, lp0: 360, lpT: 560, lpR: 240, sub: 0.55, hp: 45, gears: [3.5, 7, 11, 16], tyre: 380, body: 260, level: 0.24, clatter: 0.75, detune: 18, tame: 1300, clatterF: 950 },
@@ -199,7 +204,7 @@ function engine(g: Graph, voice: Voice, out: AudioNode): Model {
         rpm = Math.max(rpm, throttle * 0.38) + throttle * 0.06;
         rpm = clamp(rpm, 0, 1.1);
       }
-      const f = C.idle + (C.top - C.idle) * rpm;
+      const f = simRpm !== undefined && (voice === 'v8' || voice === 'tsi') ? Math.max(16, C.top * simRpm) : C.idle + (C.top - C.idle) * rpm;
       sF[0].set(f, now);
       sF[1].set(f, now);
       sF[2].set(f / 2, now);
@@ -394,8 +399,10 @@ function scooter(g: Graph, out: AudioNode): Model {
 }
 
 /** Which synthesized voice plays a vehicle sound. */
-export function voiceOf(v: Pick<VehicleSound, 'kind' | 'engine' | 'aircraft'>): string {
+export function voiceOf(v: Pick<VehicleSound, 'kind' | 'engine' | 'aircraft' | 'model'>): string {
   if (v.aircraft) return v.aircraft;
+  if (v.model === 'car-mustang-gt-2022') return 'v8';
+  if (v.model === 'car-superb-2021') return 'tsi';
   switch (v.engine) {
     case 'petrol':
       return v.kind === 'bus' ? 'bus' : 'car';

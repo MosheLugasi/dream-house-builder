@@ -1,3 +1,5 @@
+import { driverCamera } from './drive/CockpitView';
+import { roadRig, type RoadRig } from '../catalog/items/_roadDetails';
 import * as THREE from 'three';
 import { audio } from '../audio';
 import type { Surface } from '../audio/types';
@@ -395,6 +397,36 @@ export class WalkController {
   /** take-offs and landings of the walker and of the vehicle being driven (mini-games listen) */
   readonly airListeners = new Set<(e: AirEvent) => void>();
   firstPerson = false;
+  private passage?: { rig: RoadRig; elapsed: number; exit: boolean };
+  private leaveCar(): void {
+    const rig = roadRig(this.vehicle?.holder);
+    if (!rig || Math.abs(this.vSpeed) > 0.15) return this.dismount();
+    if (!this.passage?.exit) this.passage = { rig, elapsed: 0, exit: true };
+  }
+  private animateCabin(dt: number): void {
+    const v = this.vehicle;
+    const rig = roadRig(v?.holder);
+    if (!v || !rig) return;
+    const p = this.passage;
+    if (p && p.rig === rig) {
+      p.elapsed += dt;
+      if (Math.abs(this.vSpeed) > 0.15) this.passage = undefined;
+      else {
+        rig.open = p.elapsed < 0.77;
+        const t = THREE.MathUtils.smoothstep(p.elapsed, 0.24, 0.76);
+        const out = p.exit ? t : 1 - t;
+        const step = new THREE.Vector3(1.08 * out, 0.12 * Math.sin(Math.PI * t), -0.13 * out);
+        this.character.root.position.add(step.applyQuaternion(v.holder.quaternion));
+        this.character.root.rotateY(out * 1.32);
+        if (p.elapsed >= 1.09) {
+          this.passage = undefined;
+          if (p.exit) return this.dismount();
+          audio.play('door-close', { volume: 0.7 });
+        }
+      }
+    }
+    rig.update(dt, this.vSpeed, this.motor?.steer ?? 0);
+  }
   private _world: WalkWorld = emptyWorld();
   /** the walk world; assigning one runs the registered decorators (they add standable surfaces) */
   get world(): WalkWorld {
@@ -676,7 +708,7 @@ export class WalkController {
     if (this.vehicle) {
       // flying: E lands first (the pilot gets out once the aircraft stands)
       if (this.flight?.active && !this.flight.canExit()) this.flight.autoLand();
-      else this.dismount();
+      else this.leaveCar();
       return;
     }
     if (this.seat) {
@@ -714,7 +746,7 @@ export class WalkController {
   /** what E does with vehicles right now (for the action buttons) */
   vehicleAction(): { label: string; icon: string; run: () => void } | null {
     if (this.vehicle && this.flight?.active && !this.flight.canExit()) return this.flight.action();
-    if (this.vehicle) return { label: 'לרדת מהרכב', icon: vehicleIcon(this.vehicle.def), run: () => this.dismount() };
+    if (this.vehicle) return { label: 'לרדת מהרכב', icon: vehicleIcon(this.vehicle.def), run: () => this.leaveCar() };
     if (this.seat || this.occupation) return null;
     const v = this.nearestVehicle();
     return v ? { label: v.prompt ?? v.def.vehicle!.prompt, icon: vehicleIcon(v.def), run: () => this.getIn(v) } : null;
@@ -921,12 +953,16 @@ export class WalkController {
     this.motor = MotorDriver.for(v.def);
     this.motor?.reset(0, heading);
     if (this.physics?.ensureVehicle(v)) this.physics.setDriven(v.id);
-    audio.play(spec.kind === 'car' || spec.kind === 'bus' || spec.kind === 'truck' ? 'door-close' : 'sit', { volume: 0.7 });
+    const rig = roadRig(v.holder);
+    if (rig) this.passage = { rig, elapsed: 0, exit: false };
+    else audio.play(spec.kind === 'car' || spec.kind === 'bus' || spec.kind === 'truck' ? 'door-close' : 'sit', { volume: 0.7 });
   }
 
   private dismount(): void {
     const v = this.vehicle;
     if (!v) return;
+    this.passage = undefined;
+    roadRig(v.holder)?.reset();
     this.toggleSpecial(false);
     if (this.flight?.active) this.flight.dismount();
     this.vehicle = null;
@@ -1299,7 +1335,7 @@ export class WalkController {
     }
     if (motor) {
       const sim = motor.sim;
-      audio.setVehicle({ kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: sim.controls.throttle, rpm: sim.rev, gear: sim.gear, skid: this.vAir ? 0 : sim.skid });
+      audio.setVehicle({ model: v.def.id, kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: sim.controls.throttle, rpm: sim.rev, gear: sim.gear, skid: this.vAir ? 0 : sim.skid });
       motor.drawWheels(holder, dt, this.vAir, rigid && !!st.chassis);
     } else {
       audio.setVehicle({ kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: Math.max(0, gas * Math.sign(this.vSpeed || 1)) });
@@ -1429,6 +1465,10 @@ export class WalkController {
     sound.unlock();
     audio.unlock();
     if (!e.repeat && this.onGameKey(e.code, true)) {
+      e.preventDefault();
+      return;
+    }
+    if (!e.repeat && roadRig(this.vehicle?.holder)?.key(e.code, this.vSpeed)) {
       e.preventDefault();
       return;
     }
@@ -1786,6 +1826,7 @@ export class WalkController {
     ch.lift = occ ? (occ.lift ?? 0) : this.jumpLift;
     const animSpeed = occ ? (occ.speed ?? 0) : this.jumpLift > 0 ? 0 : this.vehicle && this.vehicle.def.vehicle!.rider.pose === 'stand' ? 0 : this.speed;
     ch.update(dt, animSpeed);
+    this.animateCabin(dt);
     ch.root.visible = !this.firstPerson;
 
     // doors
@@ -1835,7 +1876,8 @@ export class WalkController {
     // at speed the camera falls back a little and the view widens (from ~30 km/h, full at ~170)
     const fast = this.vehicle && !this.firstPerson ? Math.min(1, Math.max(0, (Math.abs(this.vSpeed) - 8) / 40)) : 0;
     this.speedCam += (fast - this.speedCam) * Math.min(1, dt * 1.5);
-    const boost = Math.round(this.speedCam * 12 * 10) / 10;
+    const cabin = this.firstPerson && this.vehicle ? roadRig(this.vehicle.holder) : undefined;
+    const boost = cabin ? 68 - (this.camera.fov - this.fovBoost) : Math.round(this.speedCam * 12 * 10) / 10;
     if (boost !== this.fovBoost) {
       this.camera.fov += boost - this.fovBoost;
       this.fovBoost = boost;
@@ -1852,6 +1894,8 @@ export class WalkController {
       this.camera.position.copy(fixedCam.eye);
       this.camera.lookAt(fixedCam.target);
       this.camDist = Math.min(this.camDist, fixedCam.eye.distanceTo(fixedCam.target));
+    } else if (cabin && this.vehicle) {
+      driverCamera(this.camera, this.vehicle.holder, cabin, this.yaw - this.vehicle.holder.rotation.y, this.pitch - 0.155);
     } else if (this.firstPerson) {
       const look = new THREE.Vector3(fx * Math.cos(this.pitch), -Math.sin(this.pitch), fy * Math.cos(this.pitch));
       if (this.vehicle && this.pState.chassis) {

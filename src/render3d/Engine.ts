@@ -1,3 +1,5 @@
+import { CockpitView } from './drive/CockpitView';
+import { roadRig } from '../catalog/items/_roadDetails';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Realism, snapToShadowTexels } from './render/Realism';
@@ -153,6 +155,7 @@ export class Engine {
   private selectionBox = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#ff8a3d'));
   private ghost: { catalogId: string; holder: THREE.Group } | null = null;
   private ghostRotation = 0;
+  private cockpitView = new CockpitView();
   readonly walk: WalkController;
   /** vehicle damage, tyre marks, repairs */
   readonly drive: DriveSystem;
@@ -448,6 +451,7 @@ export class Engine {
   }
 
   dispose(): void {
+    this.cockpitView.dispose();
     for (const t of this.assetTimers) clearTimeout(t);
     this.unsubTier();
     setTextureUploader(null);
@@ -674,6 +678,7 @@ export class Engine {
       return;
     }
     if (this.warm.busy) this.frameBusy = true;
+    this.cockpitView.render(this.renderer, this.scene, this.walk.currentVehicle?.holder, this.walk.motorDriver, this.walk.vehicleSpeed, this.walk.firstPerson, now);
     this.realism.render();
     this.lastCpuMs = performance.now() - frameStart;
     if (this.photoPending) {
@@ -986,10 +991,15 @@ export class Engine {
     // (smashed headlamps: the beam goes dark)
     lamp.intensity += ((on ? 260 * (1 - 0.9 * this.drive.headlampsOut(v.id)) : 0) - lamp.intensity) * 0.15;
     if (!v) return;
+    const front = v.def.size.d / 2;
+    if (roadRig(v.holder)) {
+      lamp.position.set(0, 0.66, front).applyQuaternion(v.holder.quaternion).add(v.holder.position);
+      lamp.target.position.set(0, -0.65, 16).applyQuaternion(v.holder.quaternion).add(lamp.position);
+      return;
+    }
     const phi = v.holder.rotation.y;
     const fx = Math.sin(phi);
     const fz = Math.cos(phi);
-    const front = v.def.size.d / 2;
     lamp.position.set(v.holder.position.x + fx * front, v.holder.position.y + Math.min(0.9, v.def.size.h * 0.45), v.holder.position.z + fz * front);
     lamp.target.position.set(lamp.position.x + fx * 16, 0, lamp.position.z + fz * 16);
   }
