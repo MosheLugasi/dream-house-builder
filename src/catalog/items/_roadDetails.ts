@@ -27,11 +27,20 @@ export function roadPaint(color: string) {
 function near(model: THREE.Object3D, range = 18) {
   return new THREE.LOD().addLevel(model, 0).addLevel(new THREE.Group(), range, 0.1);
 }
-export function driverDoor(root: THREE.Group, body: BodyGeo, id: string, gt: boolean, door: [number, number], w: number, color: string) {
+export function driverDoor(
+  root: THREE.Group,
+  body: BodyGeo,
+  id: string,
+  gt: boolean,
+  door: [number, number],
+  w: number,
+  color: string,
+  trim?: (k: Kit) => void,
+) {
   const hinge = new THREE.Group();
   hinge.name = 'driver-hinge';
   hinge.position.set(body.sideX(door[1], 0.8), 0, door[1]);
-  const leaf = staticPart('door|' + id + color, () => {
+  const leaf = staticPart((trim ? 'studio|' : '') + 'door|' + id + color, () => {
     const k = new Kit(),
       paint = roadPaint(color),
       skin = body.door!;
@@ -44,10 +53,13 @@ export function driverDoor(root: THREE.Group, body: BodyGeo, id: string, gt: boo
     sideWindow(k, body, gt, 1, gt ? -0.59 : -0.066, gt ? 0.705 : 1.03);
     const mid = (door[0] + door[1]) / 2,
       span = door[1] - door[0];
-    k.rbox(0.065, 0.58, span - 0.085, 0.03, VM.cabin(), 0.812, 0.293, mid);
-    k.rbox(0.032, 0.146, span - 0.16, 0.016, VM.cabin('#353943'), 0.78, 0.64, mid);
-    k.rbox(0.082, 0.06, 0.53, 0.025, VM.trim(), 0.75, 0.594, mid);
-    k.rbox(0.022, 0.025, 0.14, 0.009, M.chrome(), 0.757, 0.736, mid + 0.22);
+    if (trim) trim(k);
+    else {
+      k.rbox(0.065, 0.58, span - 0.085, 0.03, VM.cabin(), 0.812, 0.293, mid);
+      k.rbox(0.032, 0.146, span - 0.16, 0.016, VM.cabin('#353943'), 0.78, 0.64, mid);
+      k.rbox(0.082, 0.06, 0.53, 0.025, VM.trim(), 0.75, 0.594, mid);
+      k.rbox(0.022, 0.025, 0.14, 0.009, M.chrome(), 0.757, 0.736, mid + 0.22);
+    }
     doorMirror(k, 1, w, gt, paint);
     return k.g;
   });
@@ -192,7 +204,8 @@ export function installCabin(root: THREE.Group, hinge: THREE.Group, gt: boolean,
       m.position.set(0.066, y + 0.708, z + 0.465);
       const k = new Kit();
       k.rbox(0.258, 0.08, 0.028, 0.012, VM.trim(), 0.066, y + 0.668, z + 0.482);
-      k.rod([0.066, y + 0.744, z + 0.48], [0.066, y + 0.772, z + 0.44], 0.011, VM.trim(), 0.012, 8);
+      k.rod([0.066, y + 0.744, z + 0.48], [0.066, y + 0.802, z + (gt ? 0.31 : 0.395)], 0.011, VM.trim(), 0.016, 12);
+      k.rbox(0.089, 0.046, 0.078, 0.015, VM.trim(), 0.066, y + 0.784, z + (gt ? 0.298 : 0.385)).rotation.x = 0.41;
       root.add(k.g);
     }
     if (side === 1) {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { roadRig, type RoadRig } from '../../catalog/items/_roadDetails';
+import { contactShade } from '../../catalog/items/_roadModel';
 import type { MotorDriver } from './MotorDriver';
 
 export function driverCamera(camera: THREE.PerspectiveCamera, holder: THREE.Object3D, rig: RoadRig, yaw = Math.PI, pitch = 0.165) {
@@ -94,6 +95,7 @@ function instruments(ctx: CanvasRenderingContext2D, rig: RoadRig, speed: number,
 
 // Only the active driver allocates a display and a single rear panorama.
 export class CockpitView {
+  private shade = new THREE.Group();
   private active?: RoadRig;
   private target?: THREE.WebGLRenderTarget;
   private rear = new THREE.PerspectiveCamera(32, 4, 0.08, 450);
@@ -109,6 +111,9 @@ export class CockpitView {
       [rig.panel, rig.consoleScreen, ...rig.mirrors].forEach((mesh, i) => {
         (mesh as THREE.Mesh).material = this.originals[i];
       });
+    this.shade.removeFromParent();
+    this.shade.children.forEach((mesh) => (mesh as THREE.Mesh).geometry.dispose());
+    this.shade.clear();
     this.active = undefined;
   }
   dispose() {
@@ -130,6 +135,9 @@ export class CockpitView {
     const rig = roadRig(holder);
     if (this.active !== rig) this.detach();
     if (!rig || !holder || !motor) return;
+    this.shade.position.copy(holder.position);
+    this.shade.quaternion.copy(holder.quaternion);
+    this.shade.visible = motor.sim.wheels.every((w) => w.load > 0);
     if (!this.ctx) {
       const c = document.createElement('canvas');
       c.width = 1072;
@@ -140,6 +148,8 @@ export class CockpitView {
       this.display = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
     }
     if (!this.active) {
+      contactShade(this.shade, rig.gt ? 4.78 : 4.86, rig.gt ? 1.92 : 1.86);
+      scene.add(this.shade);
       this.active = rig;
       this.originals = [rig.panel, rig.consoleScreen, ...rig.mirrors].map((m) => m.material);
       (rig.consoleScreen as THREE.Mesh).material = this.display!;

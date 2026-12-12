@@ -2,7 +2,8 @@ import { audio } from '../audio';
 import { roadRig } from '../catalog/items/_roadDetails';
 import { driverCamera, CockpitView } from '../render3d/drive/CockpitView';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import { assetUrl, loadTexture } from '../assets/loader';
 import { cars, driveCourse, lanes } from './driveCourse';
 import { localTop } from '../render3d/walkSurfaces';
 
@@ -35,7 +36,7 @@ export async function openLab(root: HTMLElement) {
     <aside><strong>טוען…</strong><output></output><div>מהלך מתלים במ״מ</div><section><span></span><span></span><span></span><span></span></section></aside>
     <footer><button data-key="KeyW">גז</button><button data-key="KeyS">בלם / אחורה</button><button data-key="KeyD">→</button><button data-key="KeyA">←</button><button data-key="Space">בלם יד</button>
     <small>W/S גז ובלם · A/D היגוי · רווח לבלם יד · איתות בפסיק ובנקודה · גרירה לסיבוב בתצוגת הרכב</small></footer></div>`;
-  const lab = root.querySelector('#lab')!;
+  const lab = root.querySelector<HTMLElement>('#lab')!;
   const [model, lane, assist] = Array.from(lab.querySelectorAll('select'));
   const speed = lab.querySelector('strong')!,
     out = lab.querySelector('output')!;
@@ -68,14 +69,14 @@ export async function openLab(root: HTMLElement) {
   const scene = r.scene;
   const view = new CockpitView();
   const rig = roadRig(r.holder)!;
-  const modes = ['chase', 'cockpit', 'front', 'side', 'rear'];
+  const modes = ['chase', 'cockpit', 'front', 'side', 'rear', 'cabin', 'seats'];
   let azimuth = 0;
   let mode = Math.max(0, modes.indexOf(params.get('view') ?? 'chase'));
   function changeView(next: number) {
     mode = next % modes.length;
     params.set('view', modes[mode]);
-    azimuth = [0, 0, 0.372, Math.PI / 2, Math.PI - 0.516][mode];
-    camera.fov = mode === 1 ? 68 : mode >= 2 ? 22 : 52;
+    azimuth = [0, 0, 0.372, Math.PI / 2, Math.PI - 0.516, 0, 0][mode];
+    camera.fov = mode === 6 ? 78 : mode === 1 || mode === 5 ? 68 : mode >= 2 ? 22 : 52;
     history.replaceState(null, '', '?' + params.toString());
     camera.updateProjectionMatrix();
     lab.querySelector('aside')!.style.display = mode !== 0 ? 'none' : '';
@@ -85,12 +86,12 @@ export async function openLab(root: HTMLElement) {
   canvas.style.touchAction = 'none';
   let dragX = 0;
   canvas.onpointerdown = (e) => {
-    if (mode < 2) return;
+    if (mode === 0) return;
     canvas.setPointerCapture(e.pointerId);
     dragX = e.clientX;
   };
   canvas.onpointermove = (e) => {
-    if (mode < 2 || !canvas.hasPointerCapture(e.pointerId)) return;
+    if (mode === 0 || !canvas.hasPointerCapture(e.pointerId)) return;
     azimuth -= ((e.clientX - dragX) * Math.PI * 2) / Math.max(1, canvas.clientWidth);
     dragX = e.clientX;
   };
@@ -104,16 +105,17 @@ export async function openLab(root: HTMLElement) {
   });
   scene.background = new THREE.Color(0xc6dfea);
   scene.fog = new THREE.FogExp2(0xc6dfea, 0.0065);
-  const pm = new THREE.PMREMGenerator(renderer),
-    room = new RoomEnvironment();
-  scene.environment = pm.fromScene(room).texture;
-  scene.environmentIntensity = 0.52;
-  pm.dispose();
-  room.dispose();
+  new HDRLoader().load(assetUrl('hdri/highway_bridge_sunset_1k.hdr'), (sky) => {
+    sky.mapping = THREE.EquirectangularReflectionMapping;
+    scene.background = scene.environment = sky;
+    scene.backgroundIntensity = 0.88;
+    scene.backgroundBlurriness = 0.065;
+    scene.environmentIntensity = 0.75;
+  });
   const sun = new THREE.DirectionalLight(0xffedd2, 2.65);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
-  Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 13, bottom: -13, far: 65 });
+  Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, far: 65 });
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.normalBias = 0.016;
   scene.add(sun, sun.target, new THREE.HemisphereLight(0xe2f4ff, 0x8a8171, 1.3));
@@ -133,6 +135,24 @@ export async function openLab(root: HTMLElement) {
     box(0, -0.061, 250 + side * 600, 49, 0.12, 600, 0x738260);
   }
   box(0, -0.05, 250, 49, 0.1, 600, 0x41474c);
+  Promise.all(
+    ['color', 'normal', 'rough'].map(async (name) => {
+      const tex = (await loadTexture('textures/asphalt/' + name + '.webp', { srgb: name === 'color' })).clone();
+      tex.repeat.set(9.8, 120);
+      tex.anisotropy = 4;
+      return tex;
+    }),
+  )
+    .then(([map, normalMap, roughnessMap]) => {
+      const road = mats.get(0x41474c)!;
+      Object.assign(road, { map, normalMap, roughnessMap });
+      road.normalScale.setScalar(0.45);
+      road.color.set(0xbbc0c4);
+      road.needsUpdate = true;
+    })
+    .catch(() => {
+      /* Keep the plain proving ground when offline. */
+    });
   for (const x of [-20, -12, -4, 4, 12, 20]) box(x, 0.003, 250, 0.1, 0.005, 600, 0xd3d6cb);
   for (const l of lanes) {
     box(l.x, 0.006, 3, 5, 0.006, 0.22, 0xffffff);
@@ -220,8 +240,24 @@ export async function openLab(root: HTMLElement) {
       g.textContent = ['FL', 'FR', 'RL', 'RR'][i] + ' ' + Math.round(w.travel * 1000);
       g.style.background = w.load > 0 ? '#245967' : '#ae5036';
     });
-    if (mode === 1) driverCamera(camera, r.holder, rig);
-    if (mode >= 2) {
+    if (mode === 1) driverCamera(camera, r.holder, rig, Math.PI + azimuth);
+    if (mode === 5) {
+      camera.position
+        .set(0, rig.eye.y + 0.014, rig.eye.z - 0.32)
+        .applyQuaternion(r.holder.quaternion)
+        .add(point);
+      camera.rotation.set(-0.24, Math.PI + azimuth, 0, 'YXZ');
+      camera.quaternion.premultiply(r.holder.quaternion);
+    }
+    if (mode === 6) {
+      camera.position
+        .set(0, rig.eye.y - 0.065, rig.eye.z + 0.674)
+        .applyQuaternion(r.holder.quaternion)
+        .add(point);
+      camera.rotation.set(-0.25, azimuth, 0, 'YXZ');
+      camera.quaternion.premultiply(r.holder.quaternion);
+    }
+    if (mode >= 2 && mode <= 4) {
       const span = 2.18 * Math.abs(Math.cos(azimuth)) + 4.87 * Math.abs(Math.sin(azimuth));
       const distance = Math.max(8.1, span / (0.314 * camera.aspect) + 1.38);
       camera.position
@@ -247,7 +283,8 @@ export async function openLab(root: HTMLElement) {
       gear: sim.gear,
       skid: sim.skid,
     });
-    view.render(renderer, scene, r.holder, r.driver, velocity, mode === 1, now);
+    view.render(renderer, scene, r.holder, r.driver, velocity, mode === 1 || mode === 5, now);
+    if (lab.dataset.model !== r.holder.userData.roadModel) lab.dataset.model = r.holder.userData.roadModel;
     renderer.render(scene, camera);
     requestAnimationFrame(frame);
   }

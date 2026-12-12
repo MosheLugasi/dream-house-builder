@@ -1,3 +1,4 @@
+import { loadRoadModel } from './_roadModel';
 import { quarterGlass, endSweep, hoodRelief, fascias, sideTrim } from './_coachwork';
 import { forgedWheel, doorMirror, roadPaint, roadGlass, installCabin, dashboard, brakes, driverDoor } from './_roadDetails';
 import * as THREE from 'three';
@@ -11,7 +12,11 @@ import { carSeat, VM, memo, mountWheel, plate, staticPart, type WheelSpec } from
 
 // Original lofts in metres. Dimensions from Ford 2022 Mustang technical specifications
 // and Škoda 2021 Superb Limousine 2.0 TSI 140 kW. Trim and section curves are approximations.
-function roadCar(gt: boolean): FurnitureDef {
+export function roadCar(
+  gt: boolean,
+  studio?: (k: Kit, body: ReturnType<typeof loftBody>, paint: THREE.Material) => void,
+  trim?: (k: Kit) => void,
+): FurnitureDef {
   const id = gt ? 'car-mustang-gt-2022' : 'car-superb-2021';
   const d = gt ? 4.788 : 4.869,
     w = gt ? 1.916 : 1.864,
@@ -143,10 +148,13 @@ function roadCar(gt: boolean): FurnitureDef {
     k.geo(body.liner, VM.liner());
     if (body.lampF) k.geo(body.lampF, VM.lamp());
     if (body.lampR) k.geo(body.lampR, VM.tail());
-    const fabric = seatFabric(c);
-    for (const side of [-1, 1]) carSeat(k, side * 0.39, hipZ, seatY, fabric, 0.48, 0.21);
-    rearBench(k, fabric, 1.31, gt ? -0.93 : -0.87, seatY - 0.035, 0.21);
-    dashboard(k, gt, hipZ, seatY);
+    if (studio) studio(k, body, paint);
+    else {
+      const fabric = seatFabric(c);
+      for (const side of [-1, 1]) carSeat(k, side * 0.39, hipZ, seatY, fabric, 0.48, 0.21);
+      rearBench(k, fabric, 1.31, gt ? -0.93 : -0.87, seatY - 0.035, 0.21);
+      dashboard(k, gt, hipZ, seatY);
+    }
     k.box(1.35, 0.036, 0.69, VM.cabin(), 0, 0.93, -1.58);
     k.rbox(0.304, 0.021, 0.057, 0.01, VM.tail(), 0, 0.976, -1.812);
     fascias(k, gt, f, paint, body);
@@ -183,17 +191,18 @@ function roadCar(gt: boolean): FurnitureDef {
     build: ({ colors }) => {
       const root = new THREE.Group();
       root.name = id;
-      const body = staticPart(id + '|' + colors.body + '|' + colors.seats, () => shell(colors));
+      const body = staticPart((studio ? 'studio|' : '') + id + '|' + colors.body + '|' + colors.seats, () => shell(colors));
       root.add(body);
       const wheels: WheelPart[] = [];
       for (const z of [zf, zr])
         for (const s of [-1, 1] as const) wheels.push(mountWheel(root, forgedWheel(gt, s, wheel), wheel.r, (s * track) / 2, z, z === zf));
       root.userData.wheels = wheels;
-      const hinge = driverDoor(root, loft(), id, gt, door, w, colors.body);
+      const hinge = driverDoor(root, loft(), id, gt, door, w, colors.body, trim);
       brakes(root, wheels, gt);
       installCabin(root, hinge, gt, hipZ, seatY, w, d);
       const lamps = vehicleLamps();
       driveLamps(root, ownLamps(body, lamps) ?? body.children[0], lamps, wheels[2].spin, wheel.r);
+      if (!studio) loadRoadModel(root, colors.seats);
       return root;
     },
     draw2d: (ctx, c) =>

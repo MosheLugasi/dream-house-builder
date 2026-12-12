@@ -1,6 +1,8 @@
 # Asset credits and licences
 
-Every file under `public/assets/` was downloaded once, converted for the web and committed; nothing is fetched
+The two road cars in `vehicles/road/` are original approximations generated locally by `npm run cars` from the project geometry. They contain no third-party car meshes and are not manufacturer scans.
+
+Every other file under `public/assets/` was downloaded once, converted for the web and committed; nothing is fetched
 from the network at runtime. All files are **CC0 1.0** (public domain dedication) except the oak and bush
 models (`plants/oak*.glb`, `plants/bush*.glb`), which are **CC BY 4.0** and need the attribution below wherever
 the game is published.

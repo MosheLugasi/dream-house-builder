@@ -4,3 +4,4 @@ dist/
 .env
 tools/*/shots/
 tools/audio-preview/samples/
+/public/assets/vehicles/road/
