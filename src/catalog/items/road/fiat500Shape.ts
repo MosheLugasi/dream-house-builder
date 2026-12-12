@@ -42,7 +42,7 @@ export type XYZ = [number, number, number];
 
 /** Length of the swept nose and tail (they end just ahead of / behind the wheel arches). */
 const NOSE = 0.42,
-  TAIL = 0.232;
+  TAIL = 0.3;
 /**
  * The rounded ends: every vertex in the last few decimetres is pulled back by a corner term (plan view: the nose
  * is a round arc, the tail broad with round corners) and a depth term by height (the face rolls into the bonnet
@@ -53,7 +53,7 @@ export function fiatSweep(x: number, y: number, z: number): number {
   const t = Math.max(0, (Math.abs(z) - F + (front ? NOSE : TAIL)) / (front ? NOSE : TAIL));
   if (!t) return z;
   const u = Math.min(1, Math.abs(x) / 0.8);
-  const corner = front ? 0.14 * u * u + 0.05 * u ** 6 : 0.024 * u * u + 0.058 * u ** 6;
+  const corner = front ? 0.14 * u * u + 0.05 * u ** 6 : 0.05 * u * u + 0.07 * u ** 6;
   // front: the face stays full down from the clamshell's round leading edge, then tucks under the bumper
   const depth = front
     ? (0.14 * smooth(y, 0.6, 0.9) ** 1.6 + 0.07 * (1 - smooth(y, 0.17, 0.37))) * (1 - 0.45 * u * u)

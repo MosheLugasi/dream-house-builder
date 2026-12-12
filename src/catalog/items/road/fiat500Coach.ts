@@ -238,6 +238,13 @@ function tail(k: Kit, body: BodyGeo, s: number, paint: T.Material) {
     0.0026,
     0.0012,
   );
+  // ---- the rear bumper's top edge under the lamps, round the corner to the arch
+  const seam: XY[] = [];
+  for (let i = 0; i <= 18; i++) {
+    const x = (0.8 * i) / 18;
+    seam.push([x, 0.6 - 0.012 * (x / 0.8) ** 3]);
+  }
+  line(seam, VM.cabin('#1a1c1f'), 0.0028, 0.0012);
   // ---- rear bumper: dark insert with reflectors, a fog lamp (driver's side) and a reversing lamp (the other)
   const insert: XY[] = [
     [0, 0.33],
