@@ -33,7 +33,7 @@ export async function openLab(root: HTMLElement) {
     @media(max-width:660px){#lab header,#lab aside,#lab footer{font-size:12px;padding:7px;gap:4px}#lab aside{min-width:38%}#lab small{display:none}}
   </style>
   <div id="lab"><header><b>מסלול ניסוי</b>
-    <select aria-label="רכב"><option>Ford Mustang GT</option><option>Škoda Superb</option></select>
+    <select aria-label="רכב">${cars.map((id) => '<option>' + (getFurniture(id)?.name ?? id) + '</option>').join('')}</select>
     <select aria-label="מסלול">${lanes.map((l) => '<option>' + l.label + '</option>').join('')}</select>
     <select aria-label="נהיגה"><option>מציאותית</option><option>קלה</option></select>
     <select aria-label="מזג אוויר"><option value="clear">בהיר</option><option value="overcast">מעונן</option><option value="rain">גשם</option></select>
@@ -62,13 +62,13 @@ export async function openLab(root: HTMLElement) {
   size();
   window.addEventListener('resize', size);
   const params = new URLSearchParams(location.search);
-  model.selectedIndex = params.get('driveLab') === 'superb' ? 1 : 0;
+  model.selectedIndex = Math.max(0, cars.findIndex((id) => id.includes(params.get('driveLab') || '~')));
   lane.selectedIndex = lanes.findIndex((l) => l.x === Number(params.get('lane')));
   if (lane.selectedIndex < 0) lane.selectedIndex = 0;
   const paint = params.get('paint') ?? '';
   const r = await driveCourse(cars[model.selectedIndex], undefined, /^[0-9a-f]{6}$/i.test(paint) ? '#' + paint : undefined);
   model.onchange = () => {
-    params.set('driveLab', model.selectedIndex ? 'superb' : 'mustang');
+    params.set('driveLab', cars[model.selectedIndex]);
     params.set('lane', String(lanes[lane.selectedIndex].x));
     location.search = params.toString();
   };

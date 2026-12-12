@@ -1,11 +1,12 @@
 import { plantDensity, separatePlants } from '../physics/foliage';
 import * as THREE from 'three';
 import { getFurniture, resolveColors } from '../catalog';
+import { ROAD_CARS } from '../catalog/items/roadCarIds';
 import { loadPhysics, type VehicleState } from '../physics';
 import { MotorDriver, type DriverInput, type DriveAssist } from '../render3d/drive/MotorDriver';
 import { emptyWorld } from '../render3d/WalkController';
 
-export const cars = ['car-mustang-gt-2022', 'car-superb-2021'] as const;
+export const cars = ROAD_CARS;
 export const lanes = [
   { x: 0, label: 'האצה ובלימה' },
   { x: 8, label: 'מדרכה' },

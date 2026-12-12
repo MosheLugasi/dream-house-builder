@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FURNITURE, getFurniture } from '../catalog';
+import { isRoadCar } from '../catalog/items/roadCarIds';
 import type { FurnitureDef } from '../catalog/types';
 import { vehicleMenu } from '../game/vehicleMenu';
 import { useMiniGame } from '../game/minigames/store';
@@ -124,7 +125,7 @@ export function VehiclePicker() {
                       <Thumb def={def} paint={chosen[def.id]} />
                       <span className="vp-name">{def.name}</span>
                     </button>
-                    {(def.id === 'car-mustang-gt-2022' || def.id === 'car-superb-2021') && (
+                    {isRoadCar(def.id) && (
                       <div className="vp-paints" role="group" aria-label={'צבע הרכב ' + def.name}>
                         {paints.map(([color, name]) => (
                           <button

@@ -55,6 +55,15 @@ export function rampCells(s: WalkSurface): RAPIER.ColliderDesc[] {
 /** A sprung rigid body with four massless, independently damped wheel probes.
  * All impulses act on the same Rapier body that resolves impacts. The existing
  * drivetrain computes tyre impulses, never prescribing the chassis pose. */
+/**
+ * Hand-tuned suspension of the detailed road cars (one row per car; others derive it from their class):
+ * travel below / above the static ride height (m), body bounce frequency (Hz) and damping ratio.
+ */
+export const SUSPENSION: Readonly<Record<string, { droop: number; bump: number; hz: number; damping: number }>> = {
+  'car-mustang-gt-2022': { droop: 0.095, bump: 0.078, hz: 1.85, damping: 0.56 },
+  'car-superb-2021': { droop: 0.132, bump: 0.104, hz: 1.38, damping: 0.44 },
+};
+
 export class Chassis {
   readonly loads = [0, 0, 0, 0];
   readonly travel = [0, 0, 0, 0];
@@ -83,13 +92,12 @@ export class Chassis {
     p: VehicleParams,
     frontZ: number,
   ) {
-    const gt = id === 'car-mustang-gt-2022',
-      family = id === 'car-superb-2021';
+    const s = SUSPENSION[id];
     this.zOffset = frontZ - p.a;
-    this.droop = gt ? 0.095 : family ? 0.132 : clamp(p.wheelRadius * 0.38, 0.07, 0.19);
-    this.bump = gt ? 0.078 : family ? 0.104 : this.droop * 0.82;
-    this.frequency = 2 * Math.PI * (gt ? 1.85 : family ? 1.38 : p.springHz);
-    this.damping = gt ? 0.56 : family ? 0.44 : p.damping;
+    this.droop = s?.droop ?? clamp(p.wheelRadius * 0.38, 0.07, 0.19);
+    this.bump = s?.bump ?? this.droop * 0.82;
+    this.frequency = 2 * Math.PI * (s?.hz ?? p.springHz);
+    this.damping = s?.damping ?? p.damping;
     this.angularDamping = body.angularDamping();
     this.originalGroups = collider.collisionGroups();
     body.setEnabledTranslations(true, true, true, true);

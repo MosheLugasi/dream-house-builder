@@ -398,11 +398,16 @@ function scooter(g: Graph, out: AudioNode): Model {
   };
 }
 
+/** The engine voice of a particular car model (one row per detailed road car). */
+export const MODEL_VOICE: Readonly<Record<string, string>> = {
+  'car-mustang-gt-2022': 'v8',
+  'car-superb-2021': 'tsi',
+};
+
 /** Which synthesized voice plays a vehicle sound. */
 export function voiceOf(v: Pick<VehicleSound, 'kind' | 'engine' | 'aircraft' | 'model'>): string {
   if (v.aircraft) return v.aircraft;
-  if (v.model === 'car-mustang-gt-2022') return 'v8';
-  if (v.model === 'car-superb-2021') return 'tsi';
+  if (v.model && MODEL_VOICE[v.model]) return MODEL_VOICE[v.model];
   switch (v.engine) {
     case 'petrol':
       return v.kind === 'bus' ? 'bus' : 'car';

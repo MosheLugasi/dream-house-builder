@@ -29,16 +29,37 @@ try {
   const { roadRig } = await vite.ssrLoadModule('/src/catalog/items/_roadDetails.ts');
   const { Kit, bake } = await vite.ssrLoadModule('/src/catalog/kit.ts');
   const { endSweep } = await vite.ssrLoadModule('/src/catalog/items/_coachwork.ts');
-  for (const gt of [true, false]) {
-    const car = roadCar(
-      gt,
-      (kit, body, paint) => {
-        interior(kit, gt, body);
-        exterior(kit, gt, body, paint, endSweep);
-      },
-      (k) => doorPad(k, 1, gt ? 0.064 : 0.465, gt ? 1.289 : 1.032, gt),
-    );
-    const obj = car.build({ colors: { body: gt ? '#b51e34' : '#244664', seats: '#373839' } });
+  const load = (path) => vite.ssrLoadModule(path);
+  // One recipe per detailed road car (src/catalog/items/roadCarIds.ts):
+  //   car(studio)  the catalog def; studio = true adds the close-range parts that only live in the GLB
+  //   colors       paint / seats the GLB is authored with (both are recoloured at runtime)
+  //   handwheel(k) the steering wheel, authored at the rig's wheel pivot
+  //   plate        optional [front, rear] heights splitting the number plates' UVs (checked after the round trip)
+  // A new car adds one line: ...(await import('./road/<car>.mjs')).recipes(load)
+  const recipes = [
+    ...[true, false].map((gt) => ({
+      car: (studio) =>
+        studio
+          ? roadCar(
+              gt,
+              (kit, body, paint) => {
+                interior(kit, gt, body);
+                exterior(kit, gt, body, paint, endSweep);
+              },
+              (k) => doorPad(k, 1, gt ? 0.064 : 0.465, gt ? 1.289 : 1.032, gt),
+            )
+          : roadCar(gt),
+      colors: { body: gt ? '#b51e34' : '#244664', seats: '#373839' },
+      handwheel: (k) => handwheel(k, gt),
+      plate: gt ? [0.412, 0.562] : [0.461, 0.627],
+    })),
+  ];
+  // `npm run cars -- fiat` rebuilds only the cars whose id contains "fiat".
+  const only = process.argv[2];
+  for (const recipe of recipes) {
+    const car = recipe.car(true);
+    if (only && !car.id.includes(only)) continue;
+    const obj = car.build({ colors: recipe.colors });
     const rig = roadRig(obj);
     const doc = new Document(),
       scene = doc.createScene(car.id),
@@ -102,7 +123,7 @@ try {
     pivot.addChild(door.setTranslation(rig.hinge.children[0].position.toArray()));
     scene.addChild(pivot);
     const steering = new Kit();
-    handwheel(steering, gt);
+    recipe.handwheel(steering);
     scene.addChild(
       group('steering', bake(steering.g)).setTranslation(rig.wheel.position.toArray()).setRotation(rig.wheel.quaternion.toArray()),
     );
@@ -116,7 +137,7 @@ try {
     const data = await io.writeBinary(doc);
     // Round-trip with the browser decoder and test the animated attachment contract.
     const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parseAsync(data.slice().buffer, '');
-    const root = roadCar(gt).build({ colors: { body: '#ab4037', seats: '#464443' } });
+    const root = recipe.car(false).build({ colors: { body: '#ab4037', seats: '#464443' } });
     const controls = roadRig(root);
     const before = root.userData.lampDrivers[0].lamps;
     controls.update(0.08, 2, 0.123);
@@ -125,10 +146,12 @@ try {
     assert.equal(root.getObjectByName('paint').material.color.getHexString(), 'ab4037');
     assert.equal(root.getObjectByName('upholstery').material.color.getHexString(), '464443');
     assert.equal(root.getObjectByName('vehicle|headUnit').material, before.head);
-    const plate = root.children[0].children.find((m) => m.name.startsWith('vehicle|plate|'));
-    const { position, uv } = plate.geometry.attributes;
-    for (let i = 0; i < position.count; i++)
-      assert.equal(uv.getY(i), Number(position.getY(i) > (position.getZ(i) > 0 ? (gt ? 0.412 : 0.461) : gt ? 0.562 : 0.627)));
+    if (recipe.plate) {
+      const plate = root.children[0].children.find((m) => m.name.startsWith('vehicle|plate|'));
+      const { position, uv } = plate.geometry.attributes;
+      for (let i = 0; i < position.count; i++)
+        assert.equal(uv.getY(i), Number(position.getY(i) > (position.getZ(i) > 0 ? recipe.plate[0] : recipe.plate[1])));
+    }
     assert.equal(controls.wheel.rotation.z, angle);
     assert.equal(root.userData.roadModel, 'glb');
     controls.reset();

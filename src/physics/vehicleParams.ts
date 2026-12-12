@@ -132,7 +132,7 @@ export function vehicleClass(def: PerfDef): VehicleClass | null {
   return 'car';
 }
 
-interface ClassTune {
+export interface ClassTune {
   mass: number;
   drive: Drivetrain;
   /** static weight on the front axle */
@@ -184,6 +184,15 @@ const TUNE: Record<VehicleClass, ClassTune> = {
   quad: { mass: 330, drive: 'awd', front: 0.45, cg: 0.55, wheel: 0.28, area: 1.2, cd: 0.9, rolling: 0.016, mu: 0.95, slide: 0.8, peakSlip: 0.13, loadSens: 0.08, offroad: 0.7, rollFront: 0.5, gears: 5, spread: 3.4, idle: 1300, redline: 8000, shift: 0.18, launch: 1.5, brake: 0.95, steerRate: 3.4, springHz: 1.7, damping: 0.45, pitchGain: 0.009, rollGain: 0.01, yaw: 0.9, trackShare: 0.82 },
   moto: { mass: 260, drive: 'rwd', front: 0.48, cg: 0.62, wheel: 0.31, area: 0.75, cd: 0.6, rolling: 0.014, mu: 1.05, slide: 0.78, peakSlip: 0.1, loadSens: 0.06, offroad: 0, rollFront: 0.5, gears: 6, spread: 2.9, idle: 1200, redline: 9500, shift: 0.12, launch: 1.5, brake: 1.0, steerRate: 2.6, springHz: 1.8, damping: 0.45, pitchGain: 0.009, rollGain: 0, yaw: 0.9, trackShare: 0 },
   cart: { mass: 520, drive: 'rwd', front: 0.45, cg: 0.6, wheel: 0.23, area: 1.9, cd: 0.6, rolling: 0.016, mu: 0.9, slide: 0.82, peakSlip: 0.14, loadSens: 0.08, offroad: 0.2, rollFront: 0.55, gears: 0, spread: 1, idle: 0, redline: 4500, shift: 0, launch: 1.3, brake: 0.9, steerRate: 2.4, springHz: 1.6, damping: 0.45, pitchGain: 0.008, rollGain: 0.01, yaw: 1, trackShare: 0.84 },
+};
+
+/**
+ * Per-model physics of the detailed road cars, layered over their class's `TUNE` (one row per car).
+ * `track` = the real track width in metres (becomes the class's `trackShare` of the body width).
+ */
+export const MODEL_TUNE: Readonly<Record<string, Partial<ClassTune> & { track?: number }>> = {
+  'car-mustang-gt-2022': { wheel: 0.35, track: 1.6, front: 0.54, gears: 10, redline: 7500, area: 2.19, cd: 0.35, cg: 0.52 },
+  'car-superb-2021': { wheel: 0.331, track: 1.58, gears: 7, redline: 6500, shift: 0.12, area: 2.27, cd: 0.27 },
 };
 
 /** petrol engine: torque builds to a plateau in the mid range, falls off towards the limiter */
@@ -391,12 +400,8 @@ export function vehicleParams(def: PerfDef, mass?: number): VehicleParams | null
   if (!cls || !spec) return null;
   // Keep tyre and track geometry aligned with the visible wheels. The torque curve
   // is still calibrated by the simulator, not a manufacturer engine map.
-  const base = TUNE[cls];
-  const t = def.id === 'car-mustang-gt-2022'
-    ? { ...base, wheel: 0.35, trackShare: 1.6 / def.size.w, front: 0.54, gears: 10, redline: 7500, area: 2.19, cd: 0.35, cg: 0.52 }
-    : def.id === 'car-superb-2021'
-      ? { ...base, wheel: 0.331, trackShare: 1.58 / def.size.w, gears: 7, redline: 6500, shift: 0.12, area: 2.27, cd: 0.27 }
-      : base;
+  const { track: realTrack, ...own } = MODEL_TUNE[def.id] ?? {};
+  const t: ClassTune = { ...TUNE[cls], ...own, ...(realTrack ? { trackShare: realTrack / def.size.w } : {}) };
   const perf = perfOf(def);
   const m = mass ?? def.physics?.mass ?? t.mass;
   const L = Math.max(0.6, spec.wheelbase);
