@@ -38,6 +38,8 @@ export interface DamageState {
   scuff: number;
   /** number of hits that left a dent */
   dents: number;
+  /** Tyre and hub damage in VehicleSim order: FL, FR, RL, RR. */
+  wheels: [number, number, number, number];
 }
 
 /** size of the vehicle (its footprint and height), meters */
@@ -123,6 +125,7 @@ export function newDamage(): DamageState {
     bend: 0,
     scuff: 0,
     dents: 0,
+    wheels: [0, 0, 0, 0],
   };
 }
 
@@ -203,6 +206,14 @@ export function applyImpact(s: DamageState, dims: DamageDims, hit: DamageImpact,
   const fx = hit.x / Math.max(0.1, hw);
   const fz = hit.z / Math.max(0.1, hd);
 
+  // A low, off-centre impact can buckle a rim. A door or roof hit misses the hubs.
+  const low = 1 - smooth(0.45, 0.78, hit.y / Math.max(0.1, dims.h));
+  const lateral = smooth(0.38, 0.86, Math.abs(fx));
+  const axle = 1 - smooth(0.12, 0.52, Math.abs(Math.abs(fz) - 0.59));
+  const index = (fz >= 0 ? 0 : 2) + (fx >= 0 ? 0 : 1);
+  const hub = smooth(0.12, 0.92, amount) * low * lateral * axle;
+  s.wheels[index] = Math.min(1, s.wheels[index] + hub * 0.85);
+
   // lamps: the ones at the struck corner, both on a hard square hit
   if (opts.lamps !== false) {
     const smash = (slot: LampSlot) => {
@@ -238,7 +249,7 @@ export function applyImpact(s: DamageState, dims: DamageDims, hit: DamageImpact,
         if (b.sag === 0) b.side = fx >= 0 ? 1 : -1;
         b.sag = clamp(b.sag + amount * 1.6, 0, 1);
       }
-      if (crushed > 0.85 && amount > 0.25) b.off = true;
+      if ((crushed > 0.85 && amount > 0.25) || (amount > 0.93 && Math.abs(fx) > 0.28 && low > 0.5)) b.off = true;
       if (b.sag !== before || b.off) {
         out.bumper = end;
         out.bumperOff = b.off;
@@ -248,7 +259,7 @@ export function applyImpact(s: DamageState, dims: DamageDims, hit: DamageImpact,
 
   // a knock at a front wheel bends the steering: the car pulls to that side
   const nearFrontWheel = zone === 'front' ? Math.abs(fx) > 0.45 : (zone === 'left' || zone === 'right') && fz > 0.2;
-  if (nearFrontWheel && amount > 0.15) {
+  if (nearFrontWheel && low > 0.25 && amount > 0.15) {
     const side = hit.x >= 0 ? 1 : -1; // +X = left: pulls left = negative steer
     s.bend = clamp(s.bend - side * amount * 0.022, -MAX_BEND, MAX_BEND);
   }

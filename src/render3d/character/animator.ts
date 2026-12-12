@@ -349,7 +349,61 @@ export class Animator {
       add(wMoto);
     }
     this.applyOverlays(P, dt, wStand);
+    if (motion.action) this.bodyAction(P, motion.action);
     this.apply(P, dt, v, wStand, motion);
+  }
+
+  // Solve at the same phase as the world-space traversal. Wrist targets are
+  // relative to the moving root, so planted hands stay on the stationary rail.
+  private bodyAction(p: Float32Array, a: NonNullable<CharacterMotion['action']>): void {
+    const t = a.t, k = this.k, s = this.bb.spec;
+    const window = (a: number, b: number, c: number, d: number) => smooth(a, b, t) * (1 - smooth(c, d, t));
+    const crossing = a.kind === 'cross';
+    const weight = window(0, 0.2, 0.69, 1);
+    const down = crossing ? window(0.1, 0.45, 0.57, 0.94) : a.fall ? window(0.08, 0.32, 0.53, 0.98) : 0;
+    const lean = crossing ? (a.climb ? 0.74 : 0.92) * weight : 0.32 * weight + 1.03 * down;
+    const sway = Math.sin(t * Math.PI * 3) * weight;
+    p[I.hip + 1] -= k * (crossing ? 0.43 * down + 0.09 * weight : 0.12 * weight + 0.51 * down);
+    p[I.hip + 2] += k * (crossing ? -0.09 * weight : 0.15 * down);
+    p[I.hipR] += lean * 0.52;
+    p[I.spine] += lean * 0.29;
+    p[I.chest] += lean * 0.19;
+    p[I.head] -= lean * 0.49;
+    p[I.hipR + 2] += sway * (crossing ? 0.09 : 0.19);
+    p[I.kneeOut] += 0.24 * down;
+    for (const side of [1, -1]) {
+      const left = side > 0;
+      const foot = left ? I.footL : I.footR;
+      const arm = left ? I.shL : I.shR;
+      const ik = left ? I.ikL : I.ikR;
+      const pole = left ? I.poleL : I.poleR;
+      const palm = left ? I.palmL : I.palmR;
+      const reach = crossing ? window(0.02, left ? 0.19 : 0.24, 0.4, left ? 0.56 : 0.62) : down;
+      const handX = side * 0.245 * k;
+      p[arm] -= weight * (0.72 + side * 0.34 * sway);
+      p[arm + 2] += side * weight * (crossing ? 0.46 : 1.04);
+      p[left ? I.elL : I.elR] -= weight * 0.48;
+      p[ik] = handX * reach;
+      p[ik + 1] = (crossing ? a.railY + 0.048 * k : 0.078 * k) * reach;
+      p[ik + 2] = (crossing ? a.railZ + handX * a.slope : 0.82 * k) * reach;
+      p[ik + 3] = reach;
+      p[palm + 1] = -reach;
+      p[pole] = side * 0.78 * reach;
+      p[pole + 1] = -0.18 * reach;
+      p[pole + 2] = -0.55 * reach;
+      if (crossing) {
+        const step = left ? window(0.12, 0.36, 0.48, 0.74) : window(0.32, 0.53, 0.65, 0.9);
+        p[foot] += side * k * 0.14 * step;
+        p[foot + 1] += k * 0.26 * step;
+        p[foot + 2] += k * (left ? 0.34 * step : -0.34 * weight + 0.41 * step);
+        p[left ? I.footLr : I.footRr] += (left ? -0.24 : 0.62) * step;
+      } else {
+        const rise = a.fall && left ? window(0.54, 0.7, 0.81, 1) : 0;
+        p[foot + 2] += k * (0.15 * side * weight - 0.27 * down + 0.43 * rise);
+        p[foot + 1] += k * (0.09 * rise + 0.045 * down);
+        p[left ? I.footLr : I.footRr] += 0.55 * down * (1 - rise);
+      }
+    }
   }
 
   private idleFeet(): void {

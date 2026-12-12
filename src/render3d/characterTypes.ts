@@ -129,7 +129,12 @@ export interface LegacyLook {
 export type Gesture = 'wave' | 'cheer' | 'pet' | 'kick';
 
 /** Extra motion state passed to `Character.update` every frame. */
+export type BodyAction =
+  | { kind: 'cross'; t: number; railY: number; railZ: number; slope: number; climb: boolean }
+  | { kind: 'balance'; t: number; fall: boolean };
+
 export interface CharacterMotion {
+  action?: BodyAction;
   /** turning rate, rad/s (positive = turning left); used to lean into turns */
   turn?: number;
   /** true while jumping / falling */

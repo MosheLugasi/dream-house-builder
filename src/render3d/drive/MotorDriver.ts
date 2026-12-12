@@ -31,6 +31,7 @@ export interface DriverEnv {
   /** slope along the heading, rad */
   slope: number;
   /** engine power left and steering pull (damage) */
+  wheels?: readonly number[];
   power: number;
   pull: number;
   /** what the ground under a point is (null: asphalt) */
@@ -164,8 +165,9 @@ export class MotorDriver {
             : surface === 'stone' || surface === 'metal' || surface === 'tile'
               ? 0.31
               : 0.21;
-      sim.env.grip[i] = t.grip * (1 - loss * (env.wetness ?? 0));
-      sim.env.rolling[i] = t.rolling;
+      const hub = sim.wheels.length === 4 ? (env.wheels?.[i] ?? 0) : 0;
+      sim.env.grip[i] = t.grip * (1 - loss * (env.wetness ?? 0)) * (1 - 0.48 * hub);
+      sim.env.rolling[i] = t.rolling + 0.085 * hub;
     }
   }
 

@@ -278,6 +278,10 @@ export class Character {
     }
     const sc = this.scale;
     this.anim.lift = this.lift / sc;
+    const action = motion?.action;
+    if (action?.kind === 'cross' && sc !== 1) {
+      motion = { ...motion, action: { ...action, railY: action.railY / sc, railZ: action.railZ / sc } };
+    }
     this.anim.update(dt, speed / sc, motion);
     if (this.leaving) this.followLeaving();
     // lift + flip (about the middle of the body)

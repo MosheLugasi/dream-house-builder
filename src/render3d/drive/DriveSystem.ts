@@ -87,6 +87,16 @@ export class DriveSystem {
     view.toVehicle(tmp.set(e.x, e.y, e.z), tmp);
     const opts = optionsOf(w.cls);
     const hit = applyImpact(w.state, view.dims, { x: tmp.x, y: tmp.y - view.bottom, z: tmp.z, dv: e.dv, otherMaterial: e.otherMaterial }, opts);
+    if (hit.amount > 0.3 && (hit.zone === 'left' || hit.zone === 'right')) {
+      const id = w.v.def.id;
+      if (id === 'car-mustang-gt-2022' || id === 'car-superb-2021') {
+        const z = id === 'car-mustang-gt-2022' ? 0.565 : 0.884;
+        if (Math.abs(tmp.z - z) < 0.28 + hit.amount * 0.5 && Math.abs(tmp.y - 1) < 0.55) {
+          const velocity = this.walk.currentVehicle === w.v ? this.walk.motorDriver?.vel : null;
+          view.dropMirror(tmp.x > 0 ? 1 : -1, z, w.v.def.size.w, velocity?.vx ?? 0, velocity?.vz ?? 0);
+        }
+      }
+    }
     if (hit.dent) {
       const d = hit.dent;
       view.dent({ ...d, y: d.y + view.bottom }, Math.max(0.35, hit.scuff));
@@ -139,12 +149,13 @@ export class DriveSystem {
   // ---- what the driving code asks --------------------------------------------------------------
 
   /** state of a vehicle for the driving simulation (null: as new) */
-  condition(id: string): DamageCondition | null {
+  condition(id: string): (DamageCondition & { wheels?: readonly number[] }) | null {
     const w = this.wrecks.get(id);
     if (!w || w.view.repairing) return null;
     // a mini-game or the easy setting: damage shows but barely slows the car
     const gentle = !!useMiniGame.getState().active || useDriveSettings.getState().assist === 'easy';
-    return damageCondition(w.state, { engineAt: w.cls === 'bus' ? 'rear' : 'front', gentle });
+    const c = damageCondition(w.state, { engineAt: w.cls === 'bus' ? 'rear' : 'front', gentle });
+    return gentle ? c : { ...c, wheels: w.state.wheels };
   }
 
   /** Repair a vehicle (default: the one being driven); false = nothing to repair. */

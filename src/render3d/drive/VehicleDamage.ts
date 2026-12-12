@@ -144,6 +144,7 @@ export class VehicleDamageView {
   private meshes: Array<{ mesh: THREE.Mesh; part: VehiclePart }> = [];
   private pressing: Pressing[] = [];
   private debris: Debris[] = [];
+  private missingMirrors = new Set<number>();
   /** lamp materials of this vehicle only (dimmed when smashed) with their colours as built */
   private lampMats: Array<{ mat: THREE.MeshStandardMaterial; front: boolean; color: THREE.Color; emissive: THREE.Color }> = [];
   /** where the lamps are (vehicle space): FL, FR, RL, RR */
@@ -410,7 +411,10 @@ export class VehicleDamageView {
         const r = Math.sqrt(rr);
         const { w, dw } = dentFalloff(r, d.radius);
         // creases: a little noise in how far each spot goes in
-        const noise = hash3(loc[k], loc[k + 1], loc[k + 2], seed);
+        // Coherent folds across adjacent triangles and panel seams, strongest on sheet metal.
+        const along = x * d.nz - z * d.nx;
+        const ridge = Math.sin(32 * along + 8 * y + 1.4 * Math.sin(13 * y) + seed);
+        const noise = p.part === 'glass' ? 0.5 : 0.5 + 0.4 * ridge + 0.1 * Math.sin(55 * y + 11 * along);
         let depth = d.depth * w * (1 - d.crumple * 0.35 + d.crumple * 0.7 * noise);
         // never through the cabin: the push is capped
         const already = dsp[k] * d.nx + dsp[k + 2] * d.nz;
@@ -510,6 +514,54 @@ export class VehicleDamageView {
       if (idx.length) job.parts.push({ panel: p, idx: Uint32Array.from(idx), push: Float32Array.from(push), tilt: Float32Array.from(tilt) });
     }
     if (job.parts.length) this.pressing.push(job);
+  }
+
+  // The road models batch the mirror into paint, trim and glass meshes.
+  // Partition only the damaged car's private index buffers, once per side.
+  dropMirror(side: number, z: number, width: number, vx: number, vz: number): void {
+    if (this.missingMirrors.has(side)) return;
+    const piece = new THREE.Group();
+    const x = side * (width / 2 - 0.08);
+    this.toWorld(x, 1, z, piece.position);
+    this.holder.getWorldQuaternion(piece.quaternion);
+    for (const p of this.prepare()) {
+      const a = p.local;
+      const inside = (i: number) => side * a[i*3] > width/2 - 0.187 &&
+        Math.abs(a[i*3+1] - 1) < 0.104 && Math.abs(a[i*3+2] - z) < 0.145;
+      const index = p.geo.index;
+      const n = index?.count ?? a.length/3;
+      const at = (i: number) => index ? index.getX(i) : i;
+      const keep: number[] = [], take: number[] = [];
+      for (let i = 0; i < n; i += 3) {
+        const u = at(i), v = at(i+1), w = at(i+2);
+        (inside(u) && inside(v) && inside(w) ? take : keep).push(u,v,w);
+      }
+      if (!take.length) continue;
+      p.geo.setIndex(keep);
+      p.scuff?.geometry.setIndex(p.geo.index);
+      const g = new THREE.BufferGeometry();
+      const points = new Float32Array(take.length * 3);
+      for (let j = 0; j < take.length; j++) {
+        const i = take[j]*3;
+        points[3*j] = a[i]-x;
+        points[3*j+1] = a[i+1]-1;
+        points[3*j+2] = a[i+2]-z;
+      }
+      g.setAttribute('position', new THREE.BufferAttribute(points, 3));
+      g.computeVertexNormals();
+      const uv = p.geo.getAttribute('uv');
+      if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(take.flatMap(i => [uv.getX(i), uv.getY(i)]), 2));
+      piece.add(new THREE.Mesh(g, p.mesh.material));
+    }
+    if (!piece.children.length) return;
+    this.missingMirrors.add(side);
+    piece.userData.damageOf = this.holder;
+    this.scene.add(piece);
+    const vel = new THREE.Vector3(side * 1.7, 1.25, -0.4).applyQuaternion(piece.quaternion);
+    vel.x += vx * 0.55;
+    vel.z += vz * 0.55;
+    this.debris.push({ obj: piece, vel, spin: new THREE.Vector3(6, side * 4, -7), rest: false,
+      ground: this.groundAt(piece.position.x, piece.position.z) });
   }
 
   private dropBumper(end: 'front' | 'rear', vel: { x: number; z: number }): void {
@@ -649,8 +701,16 @@ export class VehicleDamageView {
       d.obj.rotation.x += d.spin.x * dt;
       d.obj.rotation.y += d.spin.y * dt;
       d.obj.rotation.z += d.spin.z * dt;
+      d.ground = this.groundAt(d.obj.position.x, d.obj.position.z);
       if (d.obj.position.y <= d.ground + 0.05) {
         d.obj.position.y = d.ground + 0.05;
+        if (d.vel.y < -1.35) {
+          d.vel.y *= -0.28;
+          d.vel.x *= 0.54;
+          d.vel.z *= 0.54;
+          d.spin.multiplyScalar(0.45);
+          continue;
+        }
         // lies flat on the road
         const yaw = d.obj.rotation.y;
         d.obj.rotation.set(0, yaw, 0);
@@ -744,8 +804,10 @@ export class VehicleDamageView {
       d.obj.removeFromParent();
       const g = (d.obj as THREE.Mesh).geometry;
       if (g?.userData.damageCopy) g.dispose();
+      for (const child of d.obj.children) (child as THREE.Mesh).geometry.dispose();
     }
     this.debris.length = 0;
+    this.missingMirrors.clear();
     this.sagShown = { front: 0, rear: 0 };
     this.bumperGone = { front: false, rear: false };
     for (const l of this.lampMats) {

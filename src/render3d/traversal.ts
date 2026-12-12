@@ -36,13 +36,18 @@ export function vaultPlan(
     };
     const sample = (t: number) => {
       const f = smooth((t - 0.17) / 0.66);
-      const lift = (height + 0.15) * (t < 0.5 ? smooth(t / 0.43) : smooth((1 - t) / 0.43));
+      const lift = (height + 0.15) * (t < 0.5 ? smooth((t - 0.06) / 0.43) : smooth((1 - t) / 0.43));
       return {
         x: start.x + fx * reach * f,
         y: start.y + fy * reach * f,
         floor: floor + (landing - floor) * f,
         lift,
-        tilt: Math.sin(Math.PI * t) * (climb ? 0.45 : 0.26),
+        action: {
+          kind: 'cross' as const, t, climb,
+          railY: height - lift - (landing - floor) * f,
+          railZ: Math.abs(side) / dot - reach * f,
+          slope: -(-ay * fy - ax * fx) / (-ay * fx + ax * fy),
+        },
         facing,
         pose: 'stand' as const,
       };

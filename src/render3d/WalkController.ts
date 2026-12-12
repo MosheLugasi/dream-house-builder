@@ -177,6 +177,7 @@ const ACTION_KEYS = ['KeyE', 'KeyF', 'KeyG', 'KeyT'];
 
 /** Where the character is while it is "using" something (riding a swing, playing piano…). */
 export interface OccupationFrame {
+  action?: import('./characterTypes').BodyAction;
   x: number;
   /** plan y */
   y: number;
@@ -479,7 +480,7 @@ export class WalkController {
   /** what the ground is under a point (tyre grip); set by the engine */
   groundKind: ((x: number, z: number) => GroundKind) | null = null;
   /** the state of the vehicle being driven: engine power left, steering pull, damage 0..1 (set by the damage system) */
-  vehicleCondition: ((id: string) => { power: number; pull: number; damage: number } | null) | null = null;
+  vehicleCondition: ((id: string) => { power: number; pull: number; damage: number; wheels?: readonly number[] } | null) | null = null;
   /** X while driving: repair the vehicle */
   onRepair: (() => void) | null = null;
   /** aeroplanes and helicopters are flown by the flight system (render3d/flight/), not driven */
@@ -593,11 +594,39 @@ export class WalkController {
     this.mount(v);
   }
 
+  private balanceDelay = 0;
+
+  private recoverBalance(fall: boolean): void {
+    if (this.balanceDelay > 0 || this.occupation || this.vehicle || this.seat || this.pendingMount) return;
+    const { x, y } = this.pos;
+    const floor = this.y, facing = this.facing;
+    // A narrow landing has room to crouch but not to fall forward.
+    if (fall) {
+      const p = { x: x + 0.82 * Math.sin(facing), y: y + 0.82 * Math.cos(facing) };
+      const q = { ...p };
+      collideCircle(this.world, q, RADIUS, floor);
+      if (Math.hypot(q.x - p.x, q.y - p.y) > 0.01 || Math.abs(this.floorHeight(p, floor) - floor) > 0.35) fall = false;
+    }
+    const duration = fall ? 1.72 : 0.57;
+    this.balanceDelay = duration + 0.8;
+    let elapsed = 0;
+    this.occupy({
+      label: fall ? 'קימה אחרי נפילה' : 'שמירה על שיווי משקל',
+      activity: 'none', lockMovement: true,
+      frame: (dt) => {
+        elapsed += dt;
+        if (elapsed >= duration) return null;
+        return { x, y, floor, facing, pose: 'stand', action: { kind: 'balance', t: elapsed / duration, fall } };
+      },
+    });
+  }
+
   private landWalker(): void {
     const impact = -this.vy;
     this.jumpLift = 0;
     this.vy = 0;
     audio.footstep(this.world.surfaceAt?.(this.pos.x, this.pos.y, this.y) ?? 'tile', 1);
+    if (impact > 4.6) this.recoverBalance(impact > 6.2);
     this.emitAir({ phase: 'land', vehicle: false, airTime: this.airT, spin: 0, align: 1, impact, speed: this.speed, surface: this.surfaceUnder, y: this.y });
     this.airT = 0;
   }
@@ -871,7 +900,7 @@ export class WalkController {
     if(plan && this.groundKind?.(plan.end.x,plan.end.y)!=='water'){
       let time=0;
       const action:Occupation={
-        label:plan.climb?'טיפוס מעל הגדר':'דילוג מעל הגדר', activity:'jump',lockMovement:true,
+        label:plan.climb?'טיפוס מעל הגדר':'דילוג מעל הגדר', activity:'none',lockMovement:true,
         exit:start,
         frame:(dt)=>{
           time+=dt;
@@ -1178,7 +1207,7 @@ export class WalkController {
       if (motor) {
         // engine, gearbox, brakes, handbrake and tyres (physics/vehicleSim.ts); the solver handles the crashes
         const cond = this.vehicleCondition?.(v.id);
-        motor.input({ gas, turn, hand: k.has('Space') }, { assist: this.driveAssist, slope: theta, power: cond?.power ?? 1, pull: cond?.pull ?? 0, ground: this.groundKind, wetness: this.wetness, fence: this.fence(holder.position.x, holder.position.z, phi) }, holder, dt);
+        motor.input({ gas, turn, hand: k.has('Space') }, { assist: this.driveAssist, slope: theta, wheels: cond?.wheels, power: cond?.power ?? 1, pull: cond?.pull ?? 0, ground: this.groundKind, wetness: this.wetness, fence: this.fence(holder.position.x, holder.position.z, phi) }, holder, dt);
         this.steer = motor.steer;
         if (phys) {
           phys.simulate(v.id, motor.sim, y0);
@@ -1707,6 +1736,7 @@ export class WalkController {
   update(dt: number): void {
     dt = Math.min(dt, 0.05);
     this.stepped = false;
+    this.balanceDelay = Math.max(0, this.balanceDelay - dt);
     const k = this.keys;
     // camera forward on the ground plane
     const fx = -Math.sin(this.yaw);
@@ -1767,6 +1797,8 @@ export class WalkController {
         const target = k.has('ShiftLeft') || k.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
         const brush = this.world.foliage?.sample(this.pos.x, this.y + this.jumpLift, this.pos.y, 0, RADIUS, RADIUS, 1.7) ?? 0;
         this.speed += (target * (surface==='sand'?.71:surface==='grass'?.93:1) * (1 - 0.56 * brush) - this.speed) * Math.min(1, dt * 8);
+        // Reversing at speed on ice, as opposed to simply coasting.
+        const braking = sliding && wantsMove ? -(mx * this.velocity.x + my * this.velocity.y) : 0;
         const prev = { ...this.pos };
         const upstairs = this.floorCtx;
         if(sliding){
@@ -1800,6 +1832,7 @@ export class WalkController {
           }
         }
         this.travelled += moved;
+        if (braking > 1.65) this.recoverBalance(braking > 2.8);
         if (this.travelled > 5) {
           report('walked', this.travelled);
           this.travelled = 0;
@@ -1881,7 +1914,7 @@ export class WalkController {
     else if (this.vehicle && this.pState.chassis) ch.root.quaternion.copy(this.vehicle.holder.quaternion);
     ch.lift = occ ? (occ.lift ?? 0) : this.jumpLift;
     const animSpeed = occ ? (occ.speed ?? 0) : this.jumpLift > 0 ? 0 : this.vehicle && this.vehicle.def.vehicle!.rider.pose === 'stand' ? 0 : this.speed;
-    ch.update(dt, animSpeed);
+    ch.update(dt, animSpeed, occ?.action ? { action: occ.action } : undefined);
     this.animateCabin(dt);
     ch.root.visible = !this.firstPerson;
 
