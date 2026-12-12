@@ -11,6 +11,11 @@ import { PlotEdges, plotEdgeItems } from '../src/render3d/plotEdges';
 
 describe('garden walls along the sidewalks', () => {
   const p = sampleProject();
+  // Non-stone homes get a hedge or wall based on their generated ID. Pin one
+  // neighbour to the hedge variant so this fixture always exercises both.
+  const neighbour = p.buildings.find((b) => b.name === 'בית קטן')!;
+  neighbour.id = 'hedge-home';
+  neighbour.exterior = 'plaster-white';
   const items = plotEdgeItems(p.site, p.buildings);
   const roads = new Set(p.site.roads.map(([i, j]) => `${i},${j}`));
 
@@ -44,6 +49,7 @@ describe('garden walls along the sidewalks', () => {
     expect(edges.update(p.site, p.buildings)).toBe(false);
     expect(edges.boxes.length).toBe(items.length);
     const stone = items.filter((i) => i.catalogId === 'stone-wall').length;
+    expect(items.some((i) => i.id.startsWith('plot:hedge-home:') && i.catalogId === 'hedge')).toBe(true);
     const world = emptyWorld();
     world.boxes = edges.boxes.slice();
     separatePlants(world);
