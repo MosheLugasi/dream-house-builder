@@ -33,6 +33,7 @@ function signalSlot(s: number) {
   m.name = 'mx5|signal|' + (s > 0 ? 'L' : 'R');
   return m;
 }
+const wellLiner = () => memo('mx5:liner', () => Object.assign(new THREE.MeshStandardMaterial({ color: 0x0b0c0d, roughness: 0.95 }), { name: 'mx5|liner' }));
 const darkInner = () => memo('mx5:inner', () => Object.assign(new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.9 }), { name: 'mx5|innerSkin' }));
 const tint = () =>
   memo('road:tint', () => new THREE.MeshBasicMaterial({ color: 0xabc9d6, opacity: 0.065, transparent: true, depthWrite: false, side: THREE.BackSide }));
@@ -56,7 +57,7 @@ export function mx5(studio?: (k: Kit, paint: THREE.Material) => void, doorTrim?:
     k.geo(body.paint, paint);
     k.geo(body.inner, darkInner());
     k.geo(body.under, VM.trim());
-    k.geo(body.wells, VM.liner());
+    k.geo(body.wells, wellLiner());
     // the rolled lip round the cockpit: the passenger side whole, the driver's side outside the door
     k.geo(cockpitLip(body.stations, OPEN_R, OPEN_F, -1), paint);
     k.geo(cockpitLip(body.stations, OPEN_R, DOOR[0], 1), paint);
@@ -71,11 +72,12 @@ export function mx5(studio?: (k: Kit, paint: THREE.Material) => void, doorTrim?:
     hoopsAndTop(k);
     cabin(k, c.seats, paint, !!studio);
     // number plates: on a black plinth in the grille, in the recess of the bumper at the back
-    const zf = frontZ(0, PLATE.front) + 0.004;
-    k.rbox(0.54, 0.125, Math.max(0.02, zf - frontZ(0.27, PLATE.front) + 0.01), 0.008, VM.trim(), 0, PLATE.front - 0.0625, zf - 0.01);
-    plate(k, PLATE.text, PLATE.front, zf + 0.006, 'front', 0.52, 0.11);
-    const zr = rearZ(0, PLATE.rear) - 0.004;
-    plate(k, PLATE.text, PLATE.rear, zr - 0.004, 'rear', 0.52, 0.11);
+    // (both stay within the body's length: the plinth's face sits just ahead of the grille at the plate's top)
+    const zf = Math.max(frontZ(0, PLATE.front - 0.055), frontZ(0, PLATE.front + 0.055)) + 0.003;
+    const deep = Math.max(0.02, zf - frontZ(0.27, PLATE.front) + 0.01);
+    k.rbox(0.54, 0.125, deep, 0.008, VM.trim(), 0, PLATE.front - 0.0625, zf - deep / 2);
+    plate(k, PLATE.text, PLATE.front, zf, 'front', 0.52, 0.11);
+    plate(k, PLATE.text, PLATE.rear, rearZ(0, PLATE.rear) + 0.0025, 'rear', 0.52, 0.11);
     if (studio) studio(k, paint);
     return k.g;
   }
@@ -104,7 +106,7 @@ export function mx5(studio?: (k: Kit, paint: THREE.Material) => void, doorTrim?:
     noBake: true,
     resize: false,
     size: { ...MX5_SIZE },
-    colors: [slot('body', 'צבע הרכב', '#9e0f1f'), slot('seats', 'ריפוד', '#1e1e21')],
+    colors: [slot('body', 'צבע הרכב', '#8e0c19'), slot('seats', 'ריפוד', '#1e1e21')],
     // ND2 2.0 manual: 1060 kg kerb (EU, without driver)
     physics: { mass: 1060 },
     vehicle: {

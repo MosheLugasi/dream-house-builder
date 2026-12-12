@@ -26,12 +26,12 @@ export const CAB = {
   seatY: 0.29,
   floor: 0.17,
   bulkhead: -0.7,
-  wheel: new THREE.Vector3(0.335, 0.648, 0.045),
+  wheel: new THREE.Vector3(0.335, 0.635, 0.045),
   wheelR: 0.183,
-  tilt: 0.4,
+  tilt: 0.42,
   /** binnacle: dial face plane z, dial centre height */
   dialZ: 0.262,
-  dialY: 0.682,
+  dialY: 0.712,
 };
 
 /* ------------------------------------------------------------------ materials */
@@ -203,22 +203,25 @@ const DASH: XY[] = [
   [0.6, 0.4],
 ];
 const dashShift = (x: number) => -0.1 * (x / 0.7) ** 2;
+/** the driver's half of the fascia steps forward round the instrument binnacle */
+const pocketShift = (x: number) => dashShift(x) + 0.058 * 0.5 * (1 + Math.cos(Math.PI * Math.min(1, Math.abs(x - CAB.x) / 0.23)));
 
 function dashboard(k: Kit, f: ReturnType<typeof cabinFinish>, paint: Mat, studio: boolean) {
-  const nx = studio ? 56 : 28;
+  const nx = studio ? 80 : 44;
   const X = 0.715;
-  k.geo(loftX(DASH, -X, X, nx, dashShift), f.grain);
+  k.geo(loftX(DASH, -X, X, nx, pocketShift), f.grain);
   for (const s of [-1, 1]) k.geo(capX(DASH, s * X, dashShift(X), s), f.soft);
   // a decoration strip across the passenger side and round the centre stack
   k.geo(
     loftX(
       [
-        [0.236, 0.735],
-        [0.244, 0.69],
+        [0.235, 0.745],
+        [0.237, 0.705],
+        [0.249, 0.66],
       ],
-      -0.66,
-      -0.12,
-      12,
+      -0.68,
+      -0.13,
+      16,
       (x) => dashShift(x) - 0.006,
     ),
     f.deco,
@@ -446,18 +449,29 @@ export function steeringWheel(k: Kit, studio = false) {
     const g = new THREE.TorusGeometry(r, 0.019, studio ? 14 : 8, 12, 0.5).rotateZ(-0.25 + (s < 0 ? Math.PI : 0));
     k.geo(g, f.grain);
   }
-  // hub with a plain badge, three spokes with satin inserts (the bottom one bright)
-  k.rbox(0.13, 0.095, 0.05, 0.03, f.soft, 0, -0.06, -0.035, studio ? 4 : 2);
-  k.geo(new THREE.CylinderGeometry(0.018, 0.018, 0.004, 24).rotateX(Math.PI / 2), f.silver, 0, -0.012, -0.061);
+  // airbag hub (a plain blank oval badge), two side spokes drooping slightly with flush switch panels, a bright
+  // lower spoke; the spokes are flat and wide like the ND's
+  const seg = studio ? 4 : 2;
+  k.rbox(0.15, 0.108, 0.05, 0.035, f.soft, 0, -0.072, -0.04, seg);
+  k.rbox(0.14, 0.098, 0.006, 0.03, f.grain, 0, -0.067, -0.066, seg);
+  k.geo(new THREE.CircleGeometry(1, 28).scale(0.022, 0.012, 1).rotateY(Math.PI), f.deco, 0, -0.012, -0.07);
   for (const s of [-1, 1]) {
-    const sp = k.rbox(0.105, 0.042, 0.022, 0.01, f.soft, s * 0.11, -0.03, -0.022);
-    sp.rotation.z = s * -0.12;
-    const ins = k.rbox(0.07, 0.012, 0.004, 0.003, f.silver, s * 0.1, -0.01, -0.034);
-    ins.rotation.z = s * -0.12;
-    // switch pads on the spokes
-    k.rbox(0.03, 0.022, 0.006, 0.004, f.piano, s * 0.085, -0.02, -0.036);
+    const sp = new Kit();
+    sp.rbox(0.105, 0.05, 0.022, 0.012, f.soft, 0, -0.025, 0, seg);
+    sp.rbox(0.07, 0.03, 0.004, 0.006, f.piano, -s * 0.008, -0.016, -0.0125);
+    for (const [bx, by] of [
+      [-0.02, -0.001],
+      [0.004, -0.001],
+      [-0.008, -0.019],
+    ])
+      sp.geo(new THREE.CircleGeometry(0.006, 12).rotateY(Math.PI), f.deco, -s * 0.008 + bx * s, by, -0.0151);
+    sp.rbox(0.09, 0.004, 0.004, 0.002, f.silver, 0, -0.027, -0.0115);
+    sp.g.position.set(s * 0.122, -0.02, -0.024);
+    sp.g.rotation.z = s * -0.16;
+    k.g.add(sp.g);
   }
-  k.rbox(0.042, 0.1, 0.02, 0.01, f.silver, 0, -0.18, -0.02);
+  k.rbox(0.05, 0.085, 0.02, 0.01, f.soft, 0, -0.182, -0.022, seg);
+  k.rbox(0.03, 0.07, 0.004, 0.006, f.silver, 0, -0.175, -0.033);
 }
 
 /* ------------------------------------------------------------------ instruments */

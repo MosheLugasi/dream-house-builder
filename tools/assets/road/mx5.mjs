@@ -39,7 +39,7 @@ export async function recipes(load) {
   return [
     {
       car: (studio) => (studio ? mx5((k) => extras(k)) : mx5()),
-      colors: { body: '#9e0f1f', seats: '#1e1e21' },
+      colors: { body: '#8e0c19', seats: '#1e1e21' },
       handwheel: (k) => steeringWheel(k, true),
       plate: [0.375, 0.47],
     },

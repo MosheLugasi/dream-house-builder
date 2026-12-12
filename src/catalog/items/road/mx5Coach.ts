@@ -75,7 +75,7 @@ export function finish() {
   );
   redLens.name = 'mx5|redLens';
   const grille = memo('mx5:grille', () => {
-    const m = new THREE.MeshStandardMaterial({ color: 0x3a3a3c, map: honeycomb(), roughness: 0.42, metalness: 0.15 });
+    const m = new THREE.MeshStandardMaterial({ color: 0x2a2a2c, map: honeycomb(), roughness: 0.45, metalness: 0.2 });
     m.name = 'mx5|grille';
     return m;
   });
@@ -248,42 +248,42 @@ const FWD = new THREE.Vector3(0, 0, 1),
 
 /** half outline of the grille mouth (x ≥ 0), front view */
 export const MOUTH: XY[] = [
-  [0, 0.492],
-  [0.14, 0.499],
-  [0.3, 0.511],
-  [0.42, 0.517],
-  [0.5, 0.508],
-  [0.545, 0.486],
-  [0.566, 0.44],
-  [0.572, 0.37],
-  [0.557, 0.31],
-  [0.522, 0.272],
-  [0.46, 0.256],
-  [0.3, 0.249],
-  [0, 0.246],
+  [0, 0.472],
+  [0.18, 0.474],
+  [0.36, 0.479],
+  [0.5, 0.486],
+  [0.574, 0.482],
+  [0.604, 0.462],
+  [0.598, 0.42],
+  [0.57, 0.345],
+  [0.537, 0.29],
+  [0.497, 0.262],
+  [0.42, 0.25],
+  [0.25, 0.245],
+  [0, 0.243],
 ];
 /** headlamp outline in the oblique view from ahead and above (ray `HEAD_RAY` from the plane z = ZF + 0.05) */
 export const HEAD_RAY = new THREE.Vector3(0, -0.48, -0.877).normalize();
 export const HEADLAMP: XY[] = [
-  [0.405, 0.64],
-  [0.5, 0.645],
-  [0.62, 0.668],
-  [0.72, 0.705],
-  [0.79, 0.752],
-  [0.812, 0.8],
-  [0.8, 0.855],
-  [0.765, 0.878],
-  [0.7, 0.84],
-  [0.6, 0.776],
-  [0.5, 0.727],
-  [0.42, 0.69],
+  [0.45, 0.69],
+  [0.55, 0.697],
+  [0.65, 0.718],
+  [0.74, 0.75],
+  [0.8, 0.79],
+  [0.818, 0.83],
+  [0.808, 0.862],
+  [0.775, 0.878],
+  [0.7, 0.85],
+  [0.6, 0.79],
+  [0.52, 0.744],
+  [0.46, 0.705],
 ];
 
 export function nose(k: Kit, paint: Mat, signal: (s: number) => Mat) {
   const f = finish();
   for (const s of [-1, 1]) {
     // grille: gloss surround, the mesh, a horizontal bar for the number plate
-    patch(k, MOUTH, onFront(s, 0.004), FWD, f.grille, 0.022, 18);
+    patch(k, MOUTH, onFront(s, 0.004), FWD, f.grille, 0.022, 34);
     trace(k, MOUTH.slice(1, -1), onFront(s, 0.006), 0.009, f.gloss);
     trace(
       k,
@@ -310,29 +310,29 @@ export function nose(k: Kit, paint: Mat, signal: (s: number) => Mat) {
       f.satin,
     );
     const pocket: XY[] = [
-      [0.6, 0.43],
-      [0.655, 0.447],
-      [0.71, 0.43],
-      [0.73, 0.37],
-      [0.715, 0.3],
-      [0.68, 0.28],
-      [0.615, 0.285],
-      [0.595, 0.33],
+      [0.622, 0.43],
+      [0.672, 0.445],
+      [0.722, 0.428],
+      [0.742, 0.37],
+      [0.728, 0.305],
+      [0.695, 0.285],
+      [0.64, 0.29],
+      [0.615, 0.335],
     ];
     patch(k, pocket, onFront(s, 0.003), FWD, f.gloss);
     trace(k, pocket, onFront(s, 0.005), 0.005, f.satin, true);
-    for (const y of [0.33, 0.39]) trace(k, [[0.61, y], [0.71, y + 0.004]], onFront(s, 0.008), 0.004, f.satin);
+    for (const y of [0.33, 0.39]) trace(k, [[0.632, y], [0.728, y + 0.004]], onFront(s, 0.008), 0.004, f.satin);
     // the front indicator: a slim amber strip at the top of the pocket
-    trace(k, [[0.62, 0.425], [0.665, 0.436], [0.7, 0.425]], onFront(s, 0.009), 0.0055, signal(s));
+    trace(k, [[0.642, 0.425], [0.685, 0.436], [0.72, 0.424]], onFront(s, 0.009), 0.0055, signal(s));
     // headlamp: black housing, chrome-lined bowls, the LED projector, the light guide and a clear cover
     const head = onRay(s, ZF + 0.05, HEAD_RAY, 0.002);
     patch(k, HEADLAMP, head, FWD, f.housing, 0.014);
     trace(k, HEADLAMP, onRay(s, ZF + 0.05, HEAD_RAY, 0.004), 0.0045, f.gloss, true);
-    const inner = HEADLAMP.map(([x, y]): XY => [0.61 + (x - 0.61) * 0.86, 0.74 + (y - 0.74) * 0.72]);
+    const inner = HEADLAMP.map(([x, y]): XY => [0.64 + (x - 0.64) * 0.88, 0.775 + (y - 0.775) * 0.7]);
     patch(k, inner, onRay(s, ZF + 0.05, HEAD_RAY, 0.005), FWD, f.chrome, 0.014);
     for (const [x, y, r] of [
-      [0.7, 0.775, 0.036],
-      [0.585, 0.72, 0.028],
+      [0.73, 0.805, 0.03],
+      [0.635, 0.758, 0.024],
     ] as const) {
       patch(k, ellipse(x, y, r * 1.15, r), onRay(s, ZF + 0.05, HEAD_RAY, 0.008), FWD, f.gloss, 0.01);
       patch(k, ellipse(x, y, r * 0.75, r * 0.65), onRay(s, ZF + 0.05, HEAD_RAY, 0.011), FWD, VM.lamp(), 0.01);
@@ -341,11 +341,11 @@ export function nose(k: Kit, paint: Mat, signal: (s: number) => Mat) {
     trace(
       k,
       [
-        [0.43, 0.662],
-        [0.5, 0.664],
-        [0.6, 0.683],
-        [0.69, 0.715],
-        [0.76, 0.758],
+        [0.47, 0.698],
+        [0.55, 0.704],
+        [0.65, 0.725],
+        [0.74, 0.758],
+        [0.8, 0.798],
       ],
       onRay(s, ZF + 0.05, HEAD_RAY, 0.009),
       0.0055,
@@ -353,8 +353,12 @@ export function nose(k: Kit, paint: Mat, signal: (s: number) => Mat) {
     );
     patch(k, HEADLAMP, onRay(s, ZF + 0.05, HEAD_RAY, 0.016), FWD, f.lens, 0.014);
   }
-  // a blank badge on the beak
-  for (const s of [-1, 1]) patch(k, ellipse(0.0, 0.533, 0.05, 0.028, 32).filter(([x]) => x >= 0).concat([[0, 0.505]]), onFront(s, 0.005), FWD, f.chrome, 0.01);
+  // a plain blank oval on the beak (no emblem)
+  const badge: XY[] = Array.from({ length: 13 }, (_, i): XY => {
+    const a = -Math.PI / 2 + (i / 12) * Math.PI;
+    return [0.038 * Math.cos(a), 0.506 + 0.02 * Math.sin(a)];
+  });
+  for (const s of [-1, 1]) patch(k, badge, onFront(s, 0.005), FWD, f.housing, 0.008);
 }
 
 /* ------------------------------------------------------------------ tail */
@@ -414,9 +418,10 @@ export function tail(k: Kit, paint: Mat, signal: (s: number) => Mat) {
     trace(k, [[0.69, 0.4], [0.7, 0.46]], onRear(s, 0.005), 0.009, f.redLens);
     const [ex, ey] = [0.415, 0.3];
     const ez = rearZ(ex, ey);
-    k.rod([s * ex, ey, ez + 0.05], [s * ex, ey, ez - 0.035], 0.042, f.chrome, 0.044, 28);
-    k.rod([s * ex, ey, ez - 0.0349], [s * ex, ey, ez - 0.036], 0.036, VM.cabin('#050505'), 0.036, 24);
-    k.geo(new THREE.TorusGeometry(0.039, 0.0035, 8, 28), f.chrome, s * ex, ey, ez - 0.036);
+    // the tips end flush with the valance (inside the body's length)
+    k.rod([s * ex, ey, ez + 0.06], [s * ex, ey, ez - 0.006], 0.042, f.chrome, 0.044, 28);
+    k.rod([s * ex, ey, ez - 0.0059], [s * ex, ey, ez - 0.007], 0.036, VM.cabin('#050505'), 0.036, 24);
+    k.geo(new THREE.TorusGeometry(0.039, 0.0035, 8, 28), f.chrome, s * ex, ey, ez - 0.007);
   }
   // third brake lamp on the boot lid's lip
   for (const s of [-1, 1]) patch(k, [[0, 0.856], [0.09, 0.856], [0.09, 0.863], [0, 0.863]], onRear(s, 0.003), BACK, VM.tail(), 0.01);
@@ -591,7 +596,7 @@ function screenGrid(u0: number, u1: number, v0: number, v1: number, nu: number, 
       pos.push(p.x, p.y, p.z);
       if (i && j) {
         const a = j * (nu + 1) + i;
-        idx.push(a - nu - 2, a - 1, a, a - nu - 2, a, a - nu - 1);
+        idx.push(a - nu - 2, a, a - 1, a - nu - 2, a - nu - 1, a);
       }
     }
   const g = new THREE.BufferGeometry();
@@ -602,12 +607,22 @@ function screenGrid(u0: number, u1: number, v0: number, v1: number, nu: number, 
   return g;
 }
 
+function flipped(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const ix = g.index!.array as Uint16Array | Uint32Array;
+  for (let i = 0; i < ix.length; i += 3) [ix[i + 1], ix[i + 2]] = [ix[i + 2], ix[i + 1]];
+  g.computeVertexNormals();
+  return g;
+}
+
 export function windscreen(k: Kit, glass: Mat, tint: Mat) {
   const f = finish();
   k.geo(screenGrid(-1, 1, 0, 1, 28, 8), glass);
   k.geo(screenGrid(-1, 1, 0, 1, 28, 8), tint);
   // black ceramic band round the edge (inside face)
-  const band = (u0: number, u1: number, v0: number, v1: number) => k.geo(screenGrid(u0, u1, v0, v1, 14, 2, -0.002), f.satin);
+  const band = (u0: number, u1: number, v0: number, v1: number) => {
+    k.geo(screenGrid(u0, u1, v0, v1, 14, 2, -0.002), f.satin);
+    k.geo(flipped(screenGrid(u0, u1, v0, v1, 14, 2, -0.0025)), f.satin);
+  };
   band(-1, 1, 0, 0.09);
   band(-1, 1, 0.9, 1);
   band(-1, -0.93, 0.09, 0.9);

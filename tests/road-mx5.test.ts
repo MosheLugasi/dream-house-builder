@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Box3, Mesh } from 'three';
+import { Box3, type BufferAttribute } from 'three';
+import { buildSkin } from '../src/catalog/items/road/mx5Body';
 import { getFurniture, resolveColors } from '../src/catalog';
 import type { WheelPart } from '../src/catalog/types';
 import { roadRig } from '../src/catalog/items/_roadDetails';
@@ -22,15 +23,14 @@ describe('Mazda MX-5 (ND2) model', () => {
     expect(box.max.y).toBeCloseTo(def.size.h, 2);
     expect(box.max.x - box.min.x).toBeCloseTo(def.size.w, 2);
     expect(box.max.z - box.min.z).toBeCloseTo(3.915, 1);
-    // the painted body without the mirrors: 3915 × 1735
-    const paint = new Box3();
-    root.children[0].traverse((o) => {
-      if (o instanceof Mesh && o.material.userData.flakes) paint.expandByObject(o, true);
-    });
-    expect(paint.max.z - paint.min.z).toBeGreaterThan(3.89);
-    expect(paint.max.z - paint.min.z).toBeLessThan(3.935);
-    expect(paint.max.x - paint.min.x).toBeCloseTo(1.735, 1);
-    expect(Math.abs(paint.max.x - paint.min.x - 1.735)).toBeLessThan(0.012);
+    // the body skin without the mirrors: 3915 × 1735, standing clear of the ground (~135 mm)
+    const skin = buildSkin();
+    const body = new Box3().setFromBufferAttribute(skin.paint.attributes.position as BufferAttribute);
+    expect(body.max.z - body.min.z).toBeGreaterThan(3.89);
+    expect(body.max.z - body.min.z).toBeLessThan(3.925);
+    expect(Math.abs(body.max.x - body.min.x - 1.735)).toBeLessThan(0.012);
+    const under = new Box3().setFromBufferAttribute(skin.under.attributes.position as BufferAttribute);
+    expect(under.min.y).toBeGreaterThan(0.13);
     // the windscreen frame is the highest point (the top is folded), about 5 cm under the roof-up 1230
     expect(def.size.h).toBeGreaterThan(1.17);
     expect(def.size.h).toBeLessThan(1.23);
