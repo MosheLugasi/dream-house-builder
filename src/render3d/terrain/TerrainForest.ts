@@ -297,7 +297,9 @@ export class TerrainForest {
     for (let k = 0; k < KINDS.length; k++) for (let l = 0; l < 3; l++) this.count[k * 3 + l] = 0;
     const cx = camera.x;
     const cz = camera.z;
-    for (let i = 0; i < this.trees.length; i++) {
+    // (only the trees of the last build: those collected since – driving or flying into new country – have
+    // no matrix and no instance slot until the next one, at most 1.5 s later)
+    for (let i = 0; i < this.kindOf.length; i++) {
       const dx = this.mats[i * 16 + 12] - cx;
       const dz = this.mats[i * 16 + 14] - cz;
       const d2 = dx * dx + dz * dz;
