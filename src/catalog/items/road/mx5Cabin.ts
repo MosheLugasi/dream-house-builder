@@ -14,6 +14,7 @@ import { registerRoadRig, type RoadRig } from '../_roadDetails';
 import type { MotorDriver } from '../../../render3d/drive/MotorDriver';
 import { DOOR, HALF_W, L, openingAt, topY } from './mx5Body';
 import { finish, screenPoint, type XY } from './mx5Coach';
+import type { SoftTop } from './mx5Top';
 
 type Mat = THREE.Material;
 type Sim = MotorDriver['sim'];
@@ -427,8 +428,9 @@ export function cabin(k: Kit, seats: string, paint: Mat, studio = false) {
   // rear-view mirror on the windscreen
   const fin = finish();
   const cm = CENTRE_MIRROR;
-  k.rbox(0.215, 0.066, 0.03, 0.014, fin.satin, cm.x, cm.y - 0.033, cm.z + 0.017, studio ? 4 : 2);
-  k.rod([cm.x, cm.y + 0.02, cm.z + 0.02], screenPoint(0.03, 0.93).add(new THREE.Vector3(0, 0, -0.012)).toArray(), 0.008, fin.satin, 0.014, 8);
+  // (the ND's is a small frameless one, about 15 × 4.5 cm, close under the header)
+  k.rbox(0.152, 0.045, 0.022, 0.011, fin.satin, cm.x, cm.y - 0.0225, cm.z + 0.013, studio ? 4 : 2);
+  k.rod([cm.x, cm.y + 0.012, cm.z + 0.018], screenPoint(0.03, 0.93).add(new THREE.Vector3(0, 0, -0.01)).toArray(), 0.006, fin.satin, 0.011, 8);
   // sun visors folded against the windscreen header
   for (const s of [-1, 1]) {
     const p = screenPoint(s * 0.45, 0.97);
@@ -691,7 +693,14 @@ export function drawCluster(ctx: CanvasRenderingContext2D, speed: number, sim: S
  * `installCabin` in `_roadDetails.ts`, with this car's own instruments and footprint).
  * `mirrorAt` = the door mirror glass centres (+X side; mirrored for −X), `centreMirror` = the rear-view glass.
  */
-export function installMx5Rig(root: THREE.Group, hinge: THREE.Group, signals: THREE.MeshStandardMaterial[], mirrorAt: THREE.Vector3, centreMirror: THREE.Vector3) {
+export function installMx5Rig(
+  root: THREE.Group,
+  hinge: THREE.Group,
+  signals: THREE.MeshStandardMaterial[],
+  mirrorAt: THREE.Vector3,
+  centreMirror: THREE.Vector3,
+  top: SoftTop | null = null,
+) {
   const wheel = staticPart('mx5-steering', () => {
     const k = new Kit();
     steeringWheel(k);
@@ -724,7 +733,7 @@ export function installMx5Rig(root: THREE.Group, hinge: THREE.Group, signals: TH
   consoleScreen.rotation.set(-SCREEN_TILT, Math.PI, 0, 'YXZ');
   root.add(panel, consoleScreen);
   const mirrors = [-1, 0, 1].map((side) => {
-    const geo = new THREE.PlaneGeometry(side ? 0.13 : 0.2, side ? 0.078 : 0.055);
+    const geo = new THREE.PlaneGeometry(side ? 0.13 : 0.142, side ? 0.078 : 0.036);
     const uvm = geo.attributes.uv;
     for (let i = 0; i < uvm.count; i++)
       uvm.setXY(i, 0.5 + side * 0.316 + (0.5 - uvm.getX(i)) * (side ? 0.342 : 0.62), 0.5 + (uvm.getY(i) - 0.5) * (side ? 0.94 : 0.84));
@@ -758,6 +767,9 @@ export function installMx5Rig(root: THREE.Group, hinge: THREE.Group, signals: TH
     signal: 0,
     clock: 0,
     footprint: [L, HALF_W * 2] as [number, number],
+    /** U: raise / fold the soft top (stopped); null = not moving */
+    topTarget: null as number | null,
+    hint: top ? 'U גג' : undefined,
     cluster(ctx: CanvasRenderingContext2D, speed: number, sim: Sim) {
       drawCluster(
         ctx,
@@ -769,6 +781,11 @@ export function installMx5Rig(root: THREE.Group, hinge: THREE.Group, signals: TH
     key(code: string, speed: number) {
       if (code === 'KeyO') {
         if (Math.abs(speed) < 0.15) this.open = !this.open;
+        return true;
+      }
+      if (code === 'KeyU' && top) {
+        // (the ND's top is worked by hand from the driver's seat, with the car standing)
+        if (Math.abs(speed) < 0.5) this.topTarget = top.current() > 0.5 ? 0 : 1;
         return true;
       }
       const val = code === 'Comma' ? 1 : code === 'Period' ? 2 : code === 'Slash' ? 3 : 0;
@@ -786,6 +803,13 @@ export function installMx5Rig(root: THREE.Group, hinge: THREE.Group, signals: TH
       rear.forEach((c, i) => c.position.copy(root.userData.wheels[i + 2].spin.position));
       this.clock = (this.clock + dt) % 0.78;
       signals.forEach((m, i) => (m.emissiveIntensity = this.signal & (1 << i) && this.clock < 0.39 ? 5 : 0));
+      if (top && this.topTarget !== null) {
+        const now = top.current();
+        const next = now + (this.topTarget - now) * Math.min(1, dt * 3.5);
+        const done = Math.abs(next - this.topTarget) < 2e-3;
+        top.pose(done ? this.topTarget : next);
+        if (done) this.topTarget = null;
+      }
     },
     reset() {
       this.signal = 0;
@@ -818,4 +842,4 @@ function mergeDiscs(discs: THREE.BufferGeometry[]): THREE.BufferGeometry {
 }
 
 /** the rear-view mirror glass centre (on the windscreen, under the header) */
-export const CENTRE_MIRROR = screenPoint(0.03, 0.9).add(new THREE.Vector3(0, -0.062, -0.07));
+export const CENTRE_MIRROR = screenPoint(0.03, 0.92).add(new THREE.Vector3(0, -0.042, -0.05));

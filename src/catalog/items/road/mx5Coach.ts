@@ -367,18 +367,18 @@ export function nose(k: Kit, paint: Mat, signal: (s: number) => Mat) {
 
 /** half outline of a tail lamp (x ≥ 0), rear view: a slim capsule that wraps round the corner */
 export const TAIL: XY[] = [
-  [0.425, 0.772],
-  [0.445, 0.802],
-  [0.52, 0.818],
-  [0.65, 0.824],
-  [0.75, 0.817],
-  [0.802, 0.798],
-  [0.818, 0.766],
-  [0.805, 0.733],
-  [0.76, 0.716],
-  [0.65, 0.714],
-  [0.52, 0.726],
-  [0.45, 0.745],
+  [0.425, 0.792],
+  [0.445, 0.822],
+  [0.52, 0.838],
+  [0.65, 0.844],
+  [0.75, 0.837],
+  [0.802, 0.818],
+  [0.818, 0.786],
+  [0.805, 0.753],
+  [0.76, 0.736],
+  [0.65, 0.734],
+  [0.52, 0.746],
+  [0.45, 0.765],
 ];
 
 export function tail(k: Kit, paint: Mat, signal: (s: number) => Mat) {
@@ -388,14 +388,14 @@ export function tail(k: Kit, paint: Mat, signal: (s: number) => Mat) {
     trace(k, TAIL, onRear(s, 0.005), 0.004, f.gloss, true);
     // two round light rings (tail / brake), an amber indicator segment and the clear reversing segment
     for (const [x, y, r] of [
-      [0.705, 0.768, 0.04],
-      [0.578, 0.77, 0.035],
+      [0.705, 0.788, 0.04],
+      [0.578, 0.79, 0.035],
     ] as const) {
       trace(k, ellipse(x, y, r, r * 0.95, 28), onRear(s, 0.008), 0.0065, VM.tail(), true);
       patch(k, ellipse(x, y, r * 0.55, r * 0.5), onRear(s, 0.006), BACK, f.housing, 0.01);
     }
-    trace(k, [[0.47, 0.754], [0.52, 0.75]], onRear(s, 0.009), 0.0055, signal(s));
-    trace(k, [[0.47, 0.79], [0.52, 0.795]], onRear(s, 0.009), 0.005, VM.reverseUnit());
+    trace(k, [[0.47, 0.774], [0.52, 0.77]], onRear(s, 0.009), 0.0055, signal(s));
+    trace(k, [[0.47, 0.81], [0.52, 0.815]], onRear(s, 0.009), 0.005, VM.reverseUnit());
     // number plate recess, black diffuser with twin exhausts, reflectors
     const recess: XY[] = [
       [0, 0.545],
@@ -426,7 +426,7 @@ export function tail(k: Kit, paint: Mat, signal: (s: number) => Mat) {
     k.geo(new THREE.TorusGeometry(0.039, 0.0035, 8, 28), f.chrome, s * ex, ey, ez - 0.007);
   }
   // third brake lamp on the boot lid's lip
-  for (const s of [-1, 1]) patch(k, [[0, 0.856], [0.09, 0.856], [0.09, 0.863], [0, 0.863]], onRear(s, 0.003), BACK, VM.tail(), 0.01);
+  for (const s of [-1, 1]) patch(k, [[0, 0.879], [0.09, 0.879], [0.09, 0.886], [0, 0.886]], onRear(s, 0.003), BACK, VM.tail(), 0.01);
 }
 
 /* ------------------------------------------------------------------ panel gaps, door hardware */
@@ -476,7 +476,7 @@ export function seams(k: Kit, driverDoor: boolean) {
       r,
       f.seam,
     );
-    const zEnd = rearZ(lidX, 0.85);
+    const zEnd = rearZ(lidX, 0.872);
     trace(
       k,
       Array.from({ length: 16 }, (_, i): XY => [lidX, mix(-1.115, zEnd + 0.01, i / 15)]),
@@ -487,10 +487,10 @@ export function seams(k: Kit, driverDoor: boolean) {
     trace(
       k,
       [
-        [lidX, 0.848],
-        [lidX, 0.83],
-        [lidX * 0.9, 0.822],
-        [0, 0.822],
+        [lidX, 0.87],
+        [lidX, 0.852],
+        [lidX * 0.9, 0.844],
+        [0, 0.844],
       ],
       onRear(s, 0.0012),
       r,

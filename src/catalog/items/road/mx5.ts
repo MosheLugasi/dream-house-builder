@@ -19,6 +19,7 @@ import { DOOR, HALF_W, L, OPEN_F, OPEN_R, TRACK_F, TRACK_R, WHEELBASE, ZA_F, ZA_
 import { cockpitLip, detail, doorHandle, doorLines, doorMirror, hoopsAndTop, MIRROR_GLASS, nose, seams, sideDetails, tail, windscreen } from './mx5Coach';
 import { CAB, CENTRE_MIRROR, cabin, cabinFinish, installMx5Rig, sidePanel } from './mx5Cabin';
 import { MX5_WHEEL, mx5Brakes, mx5Wheel } from './mx5Wheel';
+import { softTop } from './mx5Top';
 
 export const MX5_ID = 'car-mx5-2019';
 /** overall width with the door mirrors and the height of the windscreen frame (measured from the model) */
@@ -109,6 +110,8 @@ export function mx5(studio?: (k: Kit, paint: THREE.Material) => void, doorTrim?:
     colors: [slot('body', 'צבע הרכב', '#8e0c19'), slot('seats', 'ריפוד', '#1e1e21')],
     // ND2 2.0 manual: 1060 kg kerb (EU, without driver)
     physics: { mass: 1060 },
+    // walk mode: raise / fold the soft top (the parts in `mx5Top.ts`; also U from the driver's seat)
+    actions: [{ kind: 'open', label: 'להרים את הגג|לקפל את הגג', at: { x: 0, y: 1, z: -0.45 } }],
     vehicle: {
       kind: 'car',
       engine: 'sport',
@@ -120,7 +123,15 @@ export function mx5(studio?: (k: Kit, paint: THREE.Material) => void, doorTrim?:
       radius: 1.05,
       cameraDistance: 6.4,
       prompt: 'לנהוג במיאטה',
-      rider: { x: CAB.x, y: CAB.seatY, z: CAB.hipZ, pose: 'sit', hands: { x: 0.17, y: CAB.wheel.y + 0.025, z: CAB.wheel.z + 0.012 } },
+      rider: {
+        x: CAB.x,
+        y: CAB.seatY,
+        z: CAB.hipZ,
+        pose: 'sit',
+        hands: { x: 0.17, y: CAB.wheel.y + 0.025, z: CAB.wheel.z + 0.012 },
+        // (the floor pan is well above the road: keeps the feet in the footwell)
+        feet: { x: 0.12, y: CAB.floor, z: 0.45 },
+      },
     },
     build: ({ colors }) => {
       const root = new THREE.Group();
@@ -156,7 +167,9 @@ export function mx5(studio?: (k: Kit, paint: THREE.Material) => void, doorTrim?:
       leaf.position.copy(hinge.position).negate();
       hinge.add(leaf);
       root.add(hinge);
-      installMx5Rig(root, hinge, signals, MIRROR_GLASS, CENTRE_MIRROR);
+      // the soft top and the door windows (folded / wound down; raised in walk mode: play state)
+      const top = studio ? null : softTop(root, hinge, false);
+      installMx5Rig(root, hinge, signals, MIRROR_GLASS, CENTRE_MIRROR, top);
       const lamps = vehicleLamps();
       driveLamps(root, ownLamps(body, lamps) ?? body.children[0], lamps, wheels[2].spin, r);
       if (!studio) loadRoadModel(root, colors.seats);

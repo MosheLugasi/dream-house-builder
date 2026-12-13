@@ -663,14 +663,16 @@ export class Animator {
     o[I.head + 1] = lookYaw * 0.6;
     const L1 = this.L1;
     const L2 = this.L2;
-    // thighs level (resting on the seat), shins hanging; a low seat pushes the feet forward
+    // thighs level (resting on the seat), shins hanging; a low seat pushes the feet forward.
+    // A car that gives its floor (`rider.feet`) keeps the feet on it instead of on the ground.
+    const floor = this.rig.pegs?.y ?? 0;
     const kneeY = hy - 0.012 * k;
-    const drop = kneeY - s.ankleY;
+    const drop = kneeY - s.ankleY - floor;
     let ay = kneeY - L2;
     let az = hz + L1 * 0.995;
     let pitch = 0.22;
     if (drop < L2) {
-      ay = s.ankleY;
+      ay = s.ankleY + floor;
       az = hz + L1 * 0.97 + Math.sqrt(Math.max(0, L2 * L2 - drop * drop)) * 0.96;
       pitch = 0;
       // sitting on the ground: knees come up a little instead of locking straight

@@ -273,7 +273,8 @@ export function installCabin(root: THREE.Group, hinge: THREE.Group, gt: boolean,
   rigs.set(root, rig);
   return rig;
 }
-export type RoadRig = ReturnType<typeof installCabin>;
+/** `hint`: optional extra keys for the walk-mode drive hint (e.g. a soft top) */
+export type RoadRig = ReturnType<typeof installCabin> & { hint?: string };
 const rigs = new WeakMap<THREE.Object3D, RoadRig>();
 export function roadRig(holder?: THREE.Object3D) {
   return holder ? rigs.get(holder.userData.body ?? holder) : undefined;

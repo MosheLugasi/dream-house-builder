@@ -62,10 +62,11 @@ const K: Record<string, Key[]> = {
   /** widest point of the section (before the plan rounding at the ends) */
   W: [
     [ZR, 0.81],
-    [-1.75, 0.85],
-    [-1.45, 0.866],
-    [ZA_R, HALF_W],
-    [-0.8, 0.858],
+    [-1.75, 0.846],
+    [-1.45, 0.857],
+    // (the hip's lip over the rear wheel makes up the full width)
+    [ZA_R, HALF_W - 0.0095],
+    [-0.8, 0.85],
     [-0.45, 0.846],
     [0, 0.843],
     [0.45, 0.848],
@@ -90,12 +91,14 @@ const K: Record<string, Key[]> = {
   ],
   /** ridge: wing top, door top, rear haunch */
   yr: [
-    [ZR, 0.828],
-    [-1.85, 0.878],
-    [-1.55, 0.893],
-    [ZA_R, 0.897],
-    [-0.85, 0.874],
-    [-0.45, 0.857],
+    [ZR, 0.852],
+    [-1.85, 0.893],
+    [-1.65, 0.908],
+    [-1.4, 0.925],
+    [ZA_R, 0.932],
+    [-0.85, 0.906],
+    [-0.6, 0.874],
+    [-0.35, 0.856],
     [0, 0.845],
     [0.45, 0.832],
     [0.8, 0.808],
@@ -119,11 +122,11 @@ const K: Record<string, Key[]> = {
   ],
   /** centre line: bonnet (low between the wing tops, a beak at the nose), rear deck */
   yc: [
-    [ZR, 0.83],
-    [-1.85, 0.862],
-    [-1.5, 0.866],
-    [-1.1, 0.868],
-    [-0.7, 0.86],
+    [ZR, 0.854],
+    [-1.85, 0.89],
+    [-1.5, 0.893],
+    [-1.1, 0.886],
+    [-0.7, 0.868],
     [0, 0.83],
     [OPEN_F, 0.81],
     [0.8, 0.774],
@@ -243,15 +246,24 @@ function exactSection(z: number): Section {
   return s;
 }
 
-/** Sculpting of the body side (m, outwards) at station z and height y: the ND's wing-to-door sweep and haunch. */
+/**
+ * Sculpting of the body side (m, outwards) at station z and height y: the ND's character line rises from behind the
+ * front wheel into the hip over the rear wheel, with a crisp lip above it and the door hollowed out below it.
+ */
 export function sculpt(z: number, y: number): number {
   const mid = smooth(z, -1.75, -1.35) * (1 - smooth(z, 1.45, 1.8));
-  // the front wing's volume runs back and down through the door as a soft feature line
-  const lineY = THREE.MathUtils.lerp(0.6, 0.42, smooth(z, -0.55, 1.15));
-  const feature = 0.009 * Math.exp(-(((y - lineY) / 0.035) ** 2)) * smooth(z, -0.7, 0.2) * (1 - smooth(z, 0.9, 1.35));
-  // below it the door is hollowed (a scoop that catches the light), filled again by the rear haunch
-  const scoop = -0.016 * Math.exp(-(((y - lineY + 0.1) / 0.075) ** 2)) * smooth(z, -0.85, -0.35) * (1 - smooth(z, 0.35, 0.85));
-  return mid * (feature + scoop);
+  const lineY = THREE.MathUtils.lerp(0.71, 0.53, smooth(z, -0.85, 0.75));
+  const d = y - lineY;
+  // where the line runs: from the front arch's trailing edge back over the rear wheel
+  const run = smooth(z, -1.5, -1.15) * (1 - smooth(z, 0.6, 0.85));
+  // above: a narrow lip that makes the edge, and the hip's volume swelling rearwards
+  const lip = d > 0 ? 0.0075 * (1 - Math.exp(-d / 0.01)) * Math.exp(-((d / 0.06) ** 2)) : 0;
+  const hip = d > 0 ? 0.011 * (1 - Math.exp(-d / 0.02)) * Math.exp(-((d / 0.13) ** 2)) * smooth(z, -1.45, -1.1) * (1 - smooth(z, -0.45, 0.1)) : 0;
+  // below: the door hollow, deepest a little under the line, filled again at the sill and towards both arches
+  const t = -d;
+  const hollow =
+    t > 0 ? -0.03 * (1 - Math.exp(-t / 0.014)) * Math.exp(-(((t - 0.06) / 0.12) ** 2)) * smooth(z, -0.95, -0.55) * (1 - smooth(z, 0.35, 0.8)) : 0;
+  return mid * (run * (lip + hip) + hollow);
 }
 
 const sp = (v: number, e: number) => Math.sign(v) * Math.abs(v) ** e;
@@ -320,7 +332,8 @@ export function sweep(x: number, y: number, z: number): number {
   const t = clamp((Math.abs(z) - (end - band)) / band, 0, 1);
   if (t <= 0) return z;
   const u = Math.min(1.1, Math.abs(x) / HALF_W);
-  const corner = front ? 0.11 * u * u : 0.07 * u * u;
+  const cheek = front ? 0.055 * u ** 3 * smooth(y, 0.3, 0.46) * (1 - smooth(y, 0.56, 0.68)) : 0;
+  const corner = (front ? 0.11 * u * u : 0.07 * u * u) + cheek;
   const depth = front
     ? 0.13 * smooth(y, 0.5, 0.68) + 0.06 * (1 - smooth(y, 0.2, 0.4))
     : 0.05 * smooth(y, 0.7, 0.88) + 0.06 * (1 - smooth(y, 0.26, 0.44));
