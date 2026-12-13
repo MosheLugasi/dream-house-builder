@@ -15,6 +15,7 @@ import type { Activity, Prop } from './Character';
 import { Particles, Screens, TV_CHANNELS, type Channel } from './fx';
 import { collideCircle, RADIUS, type Occupation, type OccupationFrame, type WalkController, type WalkWorld } from './WalkController';
 import { dodge } from './drive/dodge';
+import { lap, stamp } from './render/frameStats';
 
 interface RestXf {
   p: THREE.Vector3;
@@ -217,10 +218,41 @@ const AY = new THREE.Vector3(0, 1, 0);
 const AZ = new THREE.Vector3(0, 0, 1);
 
 const has = (def: FurnitureDef, k: ActionKind) => !!def.actions?.some((a) => a.kind === k);
+
+/** any voice playing (allocation-free: this runs for every item every tick) */
+function voiced(inst: Inst): boolean {
+  for (const k in inst.voices) if (inst.voices[k]) return true;
+  return false;
+}
+
+/**
+ * Nothing of the item moves, glows or sounds by itself right now (most of a city's thousands of items):
+ * `animate` would do nothing for it, so the tick skips it.
+ */
+export function restingItem(inst: Pick<Inst, 'parts' | 'fish' | 'pet' | 'ball' | 'voices' | 'st'>): boolean {
+  if (inst.parts.size || inst.fish.length || inst.pet || inst.ball) return false;
+  for (const k in inst.voices) if (inst.voices[k]) return false;
+  const on = inst.st.on;
+  for (const k in on) if (on[k as ActionKind]) return false;
+  return !inst.st.spinSpeed && !inst.st.spin;
+}
+
+/** a ball lying still this far (m) from the walker is not simulated until something comes near */
+const BALL_WAKE = 8;
+const ballResting = (b: BallState): boolean => b.v.x * b.v.x + b.v.y * b.v.y + b.v.z * b.v.z < 1e-6 && b.p.y <= b.floor + b.r + 1e-4;
 const textOf = (def: FurnitureDef) => `${def.id} ${def.name} ${(def.tags ?? []).join(' ')}`;
 
 export class Interactions {
   private insts = new Map<string, Inst>();
+  /** the goals among the items (balls score in them); rebuilt when the items change */
+  private goals: Inst[] | null = null;
+  /**
+   * The items that move, glow or sound by themselves (see `restingItem`): only these are animated each
+   * tick. An item joins when an action turns something of it on (`wake`) and leaves once it rests again;
+   * a scan of all items now and then catches anything turned on some other way.
+   */
+  private awake = new Set<Inst>();
+  private rescanT = 0;
   private states = new Map<string, InstState>();
   private offMats = new Map<THREE.Material, THREE.Material>();
   readonly particles = new Particles();
@@ -358,6 +390,8 @@ export class Interactions {
       }
     }
     this.insts.set(item.id, inst);
+    this.goals = null;
+    this.awake.add(inst);
     this.applyLight(inst);
     if (this.walking) this.enterInst(inst);
     // restore running devices after a rebuild (e.g. recolour)
@@ -377,6 +411,8 @@ export class Interactions {
     if (!inst) return;
     this.stopInst(inst);
     this.insts.delete(id);
+    this.goals = null;
+    this.awake.delete(inst);
     if (!keepState) this.states.delete(id);
   }
 
@@ -814,9 +850,15 @@ export class Interactions {
     report('light-switched');
   }
 
+  /** something of the item was turned on: animate it from this tick */
+  private wake(inst: Inst): void {
+    this.awake.add(inst);
+  }
+
   private toggle(inst: Inst, kind: ActionKind): void {
     const on = !inst.st.on[kind];
     inst.st.on[kind] = on;
+    this.wake(inst);
     if (on && kind === 'water') report('water-used');
     sound.sfx(kind === 'fire' ? 'pop' : 'switch', 0.6);
     const key = kind;
@@ -878,6 +920,7 @@ export class Interactions {
   private toggleScreen(inst: Inst, kind: 'tv' | 'game' | 'computer', force?: boolean): void {
     const on = force ?? !inst.st.on[kind];
     inst.st.on[kind] = on;
+    this.wake(inst);
     inst.voices[kind]?.stop();
     delete inst.voices[kind];
     this.setScreen(inst, on);
@@ -900,6 +943,7 @@ export class Interactions {
   private toggleMusic(inst: Inst): void {
     const on = !inst.st.on.music;
     inst.st.on.music = on;
+    this.wake(inst);
     inst.voices.music?.stop();
     delete inst.voices.music;
     sound.sfx('click');
@@ -973,6 +1017,7 @@ export class Interactions {
   private useComputer(inst: Inst): void {
     const walk = this.walk!;
     inst.st.on.computer = true;
+    this.wake(inst);
     this.setScreen(inst, true, 'desktop');
     if (!walk.seat) walk.faceTo(this.pose(inst));
     walk.playFor('type', 12);
@@ -986,6 +1031,7 @@ export class Interactions {
     for (const tv of this.insts.values()) {
       if ((tv.act.has('tv') || tv === inst) && tv.screens.length && this.footDist(tv, walk.pos) < 6) {
         tv.st.on.game = true;
+        this.wake(tv);
         this.setScreen(tv, true, 'game');
       }
     }
@@ -1131,6 +1177,7 @@ export class Interactions {
     const voice = sound.loop('motor');
     inst.voices[kind] = voice ?? undefined;
     inst.st.spinSpeed = kind === 'run' ? 9 : kind === 'pedal' ? 7 : 4;
+    this.wake(inst);
     let t = 0;
     let kcal = 0;
     walk.occupy(
@@ -1444,6 +1491,7 @@ export class Interactions {
     const walk = this.walk!;
     const p = this.standInFront(inst, 0.3);
     inst.st.on.game = true;
+    this.wake(inst);
     this.setScreen(inst, true);
     let t = 0;
     let beep = 0;
@@ -1489,6 +1537,7 @@ export class Interactions {
     let time = 0;
     let hits = 0;
     if (inst.parts.has('spin')) inst.st.spinSpeed = 2.5;
+    this.wake(inst);
     walk.occupy(
       this.stay(
         { x: p.x, y: p.y, floor: center.floor, facing: Math.atan2(center.x - p.x, center.y - p.y), pose: 'stand' },
@@ -1834,8 +1883,8 @@ export class Interactions {
 
   /** A ball that rolls over a goal line scores; the net keeps it inside. */
   private checkGoals(b: BallState): void {
-    for (const g of this.insts.values()) {
-      if (g.def.id !== 'football-goal' && g.def.id !== 'goal-soccer') continue;
+    this.goals ??= [...this.insts.values()].filter((g) => g.def.id === 'football-goal' || g.def.id === 'goal-soccer');
+    for (const g of this.goals) {
       g.holder.updateWorldMatrix(true, false);
       const l = g.holder.worldToLocal(tmpV.copy(b.p));
       const { w, d, h } = g.size;
@@ -1993,7 +2042,17 @@ export class Interactions {
     this.goalCooldown -= dt;
     for (const rt of this.coasting) if (!rt.update(dt, 0, [])) this.coasting.delete(rt);
     const now = new Date();
-    for (const inst of this.insts.values()) this.animate(inst, dt, now, listener);
+    let t = stamp();
+    this.rescanT -= dt;
+    if (this.rescanT <= 0) {
+      this.rescanT = 1;
+      for (const inst of this.insts.values()) if (!restingItem(inst)) this.awake.add(inst);
+    }
+    for (const inst of this.awake) {
+      if (restingItem(inst)) this.awake.delete(inst);
+      else this.animate(inst, dt, now, listener);
+    }
+    t = lap('interactions.items', t);
     // projectiles
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
@@ -2023,14 +2082,16 @@ export class Interactions {
       this.choiceT -= dt;
       if (this.choiceT <= 0) {
         this.choiceT = 0.15;
+        t = stamp();
         this.choices = this.buildChoices();
         useWalk.getState().setChoices(this.choices.map(({ id, label, icon }) => ({ id, label, icon })));
+        lap('interactions.choices', t);
       }
       // reading on a seat
       const ch = this.walk.character;
       if (this.walk.seat?.kind === 'sit' && ch.getProp() === 'book' && ch.getActivity() === 'none' && !this.walk.occupation) ch.setActivity('read');
-      // showers wash the character
-      for (const inst of this.insts.values()) {
+      // showers wash the character (running water keeps an item awake)
+      for (const inst of this.awake) {
         if (!inst.st.on.water) continue;
         const a = inst.act.get('water')?.at;
         if (!a || a.y < 1.6) continue;
@@ -2047,7 +2108,7 @@ export class Interactions {
     const st = inst.st;
     const parts = inst.parts;
     // distance-based volume
-    if (listener && Object.keys(inst.voices).length) {
+    if (listener && voiced(inst)) {
       const pp = inst.pet ? inst.pet.pos : inst.ball ? { x: inst.ball.p.x, y: inst.ball.p.z } : this.pose(inst);
       const d = Math.hypot(listener.x - pp.x, listener.z - pp.y) + Math.abs(listener.y - (inst.ball?.floor ?? this.floorOf(inst))) * 2;
       const vol = Math.max(0, 1 - d / 14);
@@ -2173,9 +2234,11 @@ export class Interactions {
     // walk-only simulations
     if (this.walking && this.walk) {
       if (inst.pet) this.updatePet(inst, dt);
-      if (inst.ball) {
-        this.stepBall(inst.ball, dt, inst.id, inst.obj, 0);
-        this.placeHolder(inst, inst.ball.p.x, inst.ball.p.y - inst.ball.r, inst.ball.p.z, 0);
+      const b = inst.ball;
+      // (a ball lying still far from the walker stays where it is: nothing to simulate or place)
+      if (b && !(ballResting(b) && Math.hypot(b.p.x - this.walk.pos.x, b.p.z - this.walk.pos.y) > BALL_WAKE)) {
+        this.stepBall(b, dt, inst.id, inst.obj, 0);
+        this.placeHolder(inst, b.p.x, b.p.y - b.r, b.p.z, 0);
       }
     }
   }

@@ -23,6 +23,7 @@ import type { Mover } from './drive/dodge';
 import { simplePerf, type GroundKind } from '../physics/vehicleParams';
 import { boatParams, newBoatState, stepBoat, type BoatParams, type BoatState, type BoatWater } from '../physics/boat';
 import type { BoatSpec } from '../catalog/types';
+import { OccluderCull } from './occluders';
 
 export type { WalkSurface } from './walkSurfaces';
 
@@ -380,6 +381,8 @@ export class WalkController {
   private dragging = false;
   private lastPointer = { x: 0, y: 0 };
   private raycaster = new THREE.Raycaster();
+  /** the camera's wall check only looks at the buildings next to it */
+  private occluderCull = new OccluderCull();
   private camDist = 3.2;
   private floorCtx: { floors: WalkFloors; level: number } | null = null;
   // driving
@@ -448,6 +451,7 @@ export class WalkController {
   }
   set world(w: WalkWorld) {
     this._world = w;
+    this.occluderCull.reset();
     decorateWalkWorld(w);
   }
   onHint: (hint: string) => void = () => {};
@@ -2191,7 +2195,7 @@ export class WalkController {
       let dist = this.distance * (1 + this.speedCam * 0.35);
       this.raycaster.set(pivot, dir);
       this.raycaster.far = dist + 0.3;
-      const hits = this.raycaster.intersectObjects(this.world.occluders, true);
+      const hits = this.raycaster.intersectObjects(this.occluderCull.near(this.world.occluders, pivot, dir, dist + 0.3, performance.now()), true);
       const blocked = hits.length > 0 && hits[0].distance - 0.25 < dist;
       if (blocked) dist = Math.max(0.35, hits[0].distance - 0.25);
       // a wall in the way: snap in at once (never see through it); otherwise glide in and out

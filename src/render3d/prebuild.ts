@@ -1,4 +1,5 @@
-import { getFurniture, resolveColors } from '../catalog';
+import { FURNITURE, getFurniture, resolveColors } from '../catalog';
+import { buildForWarmup } from '../catalog/items/_vehicleModels';
 import { placedSize } from '../catalog/placed';
 import { finishes } from '../materials/finishes';
 import { holdDownloadsFor } from '../assets/loader';
@@ -103,6 +104,20 @@ export class Prebuilder {
     // the building being edited first, then the neighborhood
     for (const b of project.buildings) for (const lvl of b.levels) lvl.furniture.forEach(item);
     project.site.props.forEach(item);
+    // last, every vehicle once (walk mode builds them all for their shaders, render3d/vehicleWarmup.ts): the
+    // detailed cars' first build lays out their bodies (a few hundred ms each), later builds reuse that –
+    // done here it is no hitch in walk mode
+    for (const def of FURNITURE) {
+      if (!def.vehicle || this.seen.has(`v:${def.id}`)) continue;
+      this.seen.add(`v:${def.id}`);
+      this.queue.push(() => {
+        try {
+          buildForWarmup(() => def.build({ colors: resolveColors(def) }));
+        } catch {
+          /* reported when it is summoned */
+        }
+      });
+    }
     this.schedule();
   }
 

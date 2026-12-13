@@ -11,6 +11,8 @@ import { sound } from './audio/sound';
 import { startPrebuilding } from './render3d/prebuild';
 import { pauseFinishUpgrades } from './materials/finishes';
 import { startPwa } from './pwa/register';
+import { gaugeValues, systemTimes } from './render3d/render/frameStats';
+import { budget, setBudget } from './render3d/render/budget';
 import './ui/styles.css';
 
 // handy for debugging and automated checks
@@ -19,6 +21,8 @@ import './ui/styles.css';
 (window as unknown as { __walk?: typeof useWalk }).__walk = useWalk;
 (window as unknown as { __minigame?: typeof useMiniGame }).__minigame = useMiniGame;
 (window as unknown as { __missionsUi?: typeof useMissions }).__missionsUi = useMissions;
+// per-system frame times, levels and the frame budget (benchmarks, the performance overlay)
+(window as unknown as { __perf?: object }).__perf = { systemTimes, gaugeValues, budget, setBudget };
 // development only: window.__cityDemo() lays a demo city district (src/dev/cityDemo.ts)
 if (import.meta.env.DEV) void import('./dev/cityDemo').then((m) => m.installCityDemo(useStore));
 

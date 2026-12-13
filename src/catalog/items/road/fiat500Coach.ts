@@ -54,10 +54,19 @@ function topProbe(body: BodyGeo) {
     const mesh = new T.Mesh(body.paint, new T.MeshBasicMaterial({ side: T.DoubleSide }));
     const glass = new T.Mesh(body.glass, new T.MeshBasicMaterial({ side: T.DoubleSide }));
     const ray = new T.Raycaster();
+    // (each probe is a ray against every triangle of the skin, and the spoiler asks once per vertex of
+    // its extrusion – at only a handful of distinct points: remember them)
+    const seen = new Map<string, number>();
     return (x: number, z: number) => {
-      ray.set(new T.Vector3(x, 3, z), new T.Vector3(0, -1, 0));
-      const hit = ray.intersectObjects([mesh, glass], false)[0];
-      return hit ? hit.point.y : NaN;
+      const key = `${x},${z}`;
+      let y = seen.get(key);
+      if (y === undefined) {
+        ray.set(new T.Vector3(x, 3, z), new T.Vector3(0, -1, 0));
+        const hit = ray.intersectObjects([mesh, glass], false)[0];
+        y = hit ? hit.point.y : NaN;
+        seen.set(key, y);
+      }
+      return y;
     };
   });
 }

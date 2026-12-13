@@ -98,8 +98,19 @@ export function localTop(s: WalkSurface, lx: number, lz: number): number {
 
 const tmp: Vec2 = { x: 0, y: 0 };
 
+/**
+ * Certainly outside the footprint (a rotated rectangle lies within ±(hw + hd) of its centre on both
+ * axes): the cheap test before the rotation, since every query runs over every surface of the world
+ * (the driven car asks some twenty times per wheel and sub-step).
+ */
+const far = (s: WalkSurface, x: number, y: number): boolean => {
+  const r = s.hw + s.hd;
+  return x - s.x > r || s.x - x > r || y - s.y > r || s.y - y > r;
+};
+
 /** absolute height of a surface's top at a site point, or null outside its footprint */
 export function surfaceHeightAt(s: WalkSurface, x: number, y: number): number | null {
+  if (far(s, x, y)) return null;
   const l = toSurfaceLocal(s, x, y, tmp);
   if (Math.abs(l.x) > s.hw || Math.abs(l.y) > s.hd) return null;
   return s.y0 + localTop(s, l.x, l.y);
@@ -110,6 +121,7 @@ export function surfaceHeightAt(s: WalkSurface, x: number, y: number): number | 
  * (positive = going up). 0 outside the footprint.
  */
 export function surfaceSlopeAlong(s: WalkSurface, x: number, y: number, dx: number, dy: number): number {
+  if (far(s, x, y)) return 0;
   const l = toSurfaceLocal(s, x, y, tmp);
   if (Math.abs(l.x) > s.hw || Math.abs(l.y) > s.hd) return 0;
   const c = Math.cos(s.rotation);

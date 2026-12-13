@@ -8,7 +8,7 @@ import { warmVehicles } from './vehicleWarmup';
 import { FrameGovernor, NEUTRAL_STEP, startLevelFor } from './render/AdaptiveQuality';
 import { benchmarkGpu, collectDeviceInfo, deviceTier, type DeviceInfo, type DeviceTier } from './render/deviceTier';
 import { budget, setBudget } from './render/budget';
-import { addTime, endFrame, systemTimes } from './render/frameStats';
+import { addTime, endFrame, lap, stamp, systemTimes } from './render/frameStats';
 import { PerfMonitor, type PerfSnapshot } from './render/perfMonitor';
 import { GpuTimer } from './render/gpuTimer';
 import { cullTheta, FarCuller, type CullEntry } from './render/farCull';
@@ -772,11 +772,15 @@ export class Engine {
       this.realism.invalidate();
       this.sunShadowKey = '';
     }
+    // (per-system main-thread time for the performance overlay and the automatic quality: render/frameStats.ts)
+    let ts = stamp();
+    if (big || changed) ts = lap('sync', frameStart);
     const sky = useStore.getState().view.weather ?? 'clear';
     this.atmosphere.setWeather(sky === 'clear' ? 'clear' : 'overcast');
     this.advanceClock(dt);
     const sheltered = (sky === 'rain' || roadWetness.value > 0) && this.mode === 'walk' && this.walk.indoors;
     this.weather.update(this.scene, sky, dt, sheltered, this.mode === 'walk' ? this.walk.y : 0, this.quality === 'low', this.atmosphere.night);
+    ts = lap('weather', ts);
     this.walk.raining = sky === 'rain';
     this.walk.wetness = sheltered ? 0 : roadWetness.value;
     if (this.mode === 'walk') {
@@ -788,12 +792,17 @@ export class Engine {
       for (let i = 0; i < ticks.n; i++) {
         // (the lifts first: a rider's tick reads where the cabin is now)
         this.lifts.update(ticks.h);
+        ts = lap('lifts', ts);
         walk.update(ticks.h);
+        ts = lap('walk', ts);
         this.games.update(ticks.h);
         this.stars.update(ticks.h, walk);
+        ts = lap('games', ts);
         this.summoner.update();
         this.traffic.update(ticks.h, walk, this.streetSound, this.summoner.vehicle?.holder.position);
+        ts = lap('traffic', ts);
         this.drive.update(ticks.h, { night: this.atmosphere.night, listener: this.camera.position });
+        ts = lap('drive', ts);
       }
       tickCpu = performance.now() - t0;
       if (this.drive.added) {
@@ -803,17 +812,23 @@ export class Engine {
       }
       this.updateHeadlight();
     } else this.controls.update();
+    ts = lap('controls', ts);
     const vehicle = this.mode === 'walk' ? this.walk.currentVehicle : null;
     if (vehicle && !vehicle.def.vehicle?.aircraft) brushAt(vehicle.holder, vehicle.def.size.w, vehicle.def.size.d, this.walk.vehicleSpeed);
     else if (this.mode === 'walk' && !vehicle) brushAt(this.walk.character.root, 0.56, 0.52, this.walk.speed);
     else brushAt();
+    ts = lap('foliage', ts);
     this.streetDamage.update(dt, this.interactions.particles);
     this.particles.update(dt);
-    this.atmosphere.update(dt, this.camera);
     updateEffects(dt);
+    ts = lap('particles', ts);
+    this.atmosphere.update(dt, this.camera);
+    ts = lap('atmosphere', ts);
     const focus = this.mode === 'walk' ? this.walk.character.root.position : this.controls.target;
     this.roadView.tick(dt, this.atmosphere.night, this.camera.position, this.quality === 'low');
+    ts = lap('roads', ts);
     this.lights.update(dt, focus, this.atmosphere.night);
+    ts = lap('lights', ts);
     // a far-away overview needs a farther near plane to keep roads and floors from z-fighting
     let near = this.mode === 'walk' ? 0.1 : Math.max(0.1, Math.min(3, this.camera.position.distanceTo(this.controls.target) / 150));
     // flying: the haze and the world's edge move out with height (render/AtmosphericFog.ts), and so does the near plane
@@ -833,8 +848,10 @@ export class Engine {
       this.camera.far = far;
       this.camera.updateProjectionMatrix();
     }
+    ts = lap('camera', ts);
     const t1 = performance.now();
     for (let i = 0; i < ticks.n; i++) this.interactions.update(ticks.h, this.mode === 'walk' ? this.walk.character.root.position : null);
+    ts = lap('interactions', ts);
     if (this.mode === 'walk') {
       // what a tick costs lately (gameTicks keeps the ticks within a share of the frame)
       const per = (tickCpu + performance.now() - t1) / ticks.n;
@@ -844,14 +861,18 @@ export class Engine {
     const walking = this.mode === 'walk';
     const lampLight = walking ? this.lights.brightnessAt(this.walk.character.root.position, this.atmosphere.night) : 0;
     this.realism.update(dt, { walking, indoors: walking && this.walk.indoors, project: useStore.getState().project, focus, lampLight });
+    ts = lap('sun', ts);
     // downloaded textures and models: a few per frame, nearest first (assets/apply.ts); about a tenth of a
     // frame, so that a slow device (whose frames are long anyway) does not wait minutes for its trees
     const budget = this.warm.holding ? 12 : Math.min(40, Math.max(3, this.frameMs * 0.1));
     if (pumpAssets(budget, this.camera.position) > 0) this.frameBusy = true;
+    ts = lap('assets', ts);
     // the terrain's chunks and woods near the camera (a few milliseconds a frame, more while preparing)
     this.terrainView.update(this.camera.position, this.groundFinish, this.warm.holding ? 14 : Math.min(10, Math.max(2, this.frameMs * 0.08)));
     if (this.terrainView.changed) this.frameBusy = true;
+    ts = lap('terrain', ts);
     this.updateFarCull(dt, walking);
+    ts = lap('farCull', ts);
     // shaders: after a big change everything visible is prepared while the last image stays on screen;
     // anything that appears later waits (hidden) until its shaders are ready
     this.warmTimer -= dt;
@@ -867,6 +888,7 @@ export class Engine {
       this.vehiclesWarm = true;
       warmVehicles(this.warm);
     }
+    ts = lap('warmup', ts);
     const holding = this.warm.holding;
     if (holding !== this.preparing) {
       this.preparing = holding;

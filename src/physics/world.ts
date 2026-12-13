@@ -3,6 +3,7 @@ import { MATERIALS } from './materials';
 import { releaseMotion } from './propResponse';
 import { brushScale } from './foliage';
 import { Chassis, rampCells } from './chassis';
+import { stepWorld } from './stepWorld';
 import { VehicleSim } from './vehicleSim';
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { Collider, RigidBody } from '@dimforge/rapier3d-compat';
@@ -946,7 +947,7 @@ export class PhysicsWorld implements WalkPhysics {
         this.tv.z = this.walkerPrev.z + (this.walkerNow.z - this.walkerPrev.z) * t;
         this.walker.setNextKinematicTranslation(this.tv);
       }
-      this.world.step(this.queue, this.hooks as unknown as RAPIER.PhysicsHooks);
+      stepWorld(this.world, this.queue, this.hooks as unknown as RAPIER.PhysicsHooks);
       this.time += h;
       this.collectForces(h);
       this.breakLoose();
