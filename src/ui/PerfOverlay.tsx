@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Engine } from '../render3d/Engine';
 import { formatCount, formatReport, systemsLine, type PerfSnapshot } from '../render3d/render/perfMonitor';
 import { usePerfOverlay } from '../store/perfOverlay';
 
 const PRESET_LABEL: Record<string, string> = { low: 'רגיל', high: 'גבוה', ultra: 'אולטרה' };
 const TIER_LABEL: Record<string, string> = { low: 'חלש', mid: 'בינוני', high: 'חזק', top: 'חזק מאוד' };
+/** a left-to-right value inside the Hebrew lines (numbers with units, Latin names: no bidi reordering) */
+const V = ({ children }: { children: ReactNode }) => <bdi dir="ltr">{children}</bdi>;
+
 const BOTTLENECK_LABEL: Record<string, string> = { gpu: 'כרטיס המסך', cpu: 'המעבד (JS)', other: 'קריאות ציור / דפדפן', none: 'אין – יש מרווח', '-': '-' };
 
 /** Copy text to the clipboard (the async API, else a hidden text area for older browsers / plain http). */
@@ -106,28 +109,33 @@ export function PerfOverlay({ engine }: { engine: Engine | null }) {
       ) : (
         <>
           <div className="perf-big">
-            <span className={fr.fps >= 50 ? 'good' : fr.fps >= 28 ? 'ok' : 'bad'}>{fr.fps.toFixed(0)}</span> FPS
+            <V>
+              <span className={fr.fps >= 50 ? 'good' : fr.fps >= 28 ? 'ok' : 'bad'}>{fr.fps.toFixed(0)}</span> FPS
+            </V>
             <span className="perf-dim">
               {' '}
-              · חציון {fr.medMs.toFixed(1)} ms · p95 {fr.p95Ms.toFixed(1)} ms
+              · חציון <V>{fr.medMs.toFixed(1)} ms</V> · <V>p95 {fr.p95Ms.toFixed(1)} ms</V>
             </span>
           </div>
           <canvas ref={graph} className="perf-graph" width={300} height={56} />
           <div>
-            פריימים ארוכים: {fr.over50} מעל 50 ms · {fr.over100} מעל 100 ms <span className="perf-dim">(מתוך {fr.frames})</span>
+            פריימים ארוכים: {fr.over50} מעל <V>50 ms</V> · {fr.over100} מעל <V>100 ms</V> <span className="perf-dim">(מתוך {fr.frames})</span>
           </div>
           <div>
-            JS לפריים: {fr.cpuMedMs.toFixed(1)} ms (p95 {fr.cpuP95Ms.toFixed(1)}) · GPU: {fr.gpuMedMs >= 0 ? `${fr.gpuMedMs.toFixed(1)} ms` : 'לא נמדד'}
+            <V>JS</V> לפריים: <V>{fr.cpuMedMs.toFixed(1)} ms (p95 {fr.cpuP95Ms.toFixed(1)})</V> · <V>GPU</V>: {fr.gpuMedMs >= 0 ? <V>{fr.gpuMedMs.toFixed(1)} ms</V> : 'לא נמדד'}
           </div>
           <div>מה מאט: {BOTTLENECK_LABEL[s.bottleneck] ?? s.bottleneck}</div>
           <div>
-            איכות: {s.auto ? 'אוטומטי' : 'קבועה'} · {PRESET_LABEL[s.preset] ?? s.preset} · שלב {s.level}/{s.levels - 1} · רזולוציה {Math.round(s.pixelRatio * 100)}% ({s.width}×{s.height})
+            איכות: {s.auto ? 'אוטומטי' : 'קבועה'} · {PRESET_LABEL[s.preset] ?? s.preset} · שלב {s.level}/{s.levels - 1} · רזולוציה <V>{Math.round(s.pixelRatio * 100)}% ({s.width}×{s.height})</V>
           </div>
           <div>
-            מרחק ציור {Math.round(s.budget.view * 100)}% · סימולציה {Math.round(s.budget.sim * 100)}% · מוסתרים {s.farCulled} · חלופות {s.farStandIns}
+            מרחק ציור <V>{Math.round(s.budget.view * 100)}%</V> · סימולציה <V>{Math.round(s.budget.sim * 100)}%</V> · מוסתרים {s.farCulled} · חלופות {s.farStandIns}
           </div>
           <div>
-            מכשיר: {TIER_LABEL[s.tier] ?? s.tier} <span className="perf-dim">({s.tierReasons.join(', ')})</span>
+            מכשיר: {TIER_LABEL[s.tier] ?? s.tier}{' '}
+            <span className="perf-dim">
+              <V>({s.tierReasons.join(', ')})</V>
+            </span>
           </div>
           <div className="perf-gpu" dir="ltr">
             {s.gpu || 'GPU ?'}
