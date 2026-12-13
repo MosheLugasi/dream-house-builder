@@ -11,6 +11,7 @@ import type { FurnitureDef } from '../catalog/types';
 import type { WalkBox, WalkWorld } from '../render3d/WalkController';
 import { surfaceTop } from '../render3d/walkSurfaces';
 import { pointInPolygon } from '../model/geom';
+import { CHUNK_N, TERRAIN_CHUNK, type TerrainField } from '../model/terrain/field';
 import { applyDrive, applySkid, forwardSpeed, yawOfQuat, type DriveIntent, type PlanarVelocity, type TyreModel } from './drive';
 import { overlapDepth, projectBox, wallBox, type PlanBox } from './footprint';
 import { bodyGroups, GROUP, groups, physicsProfile, type PhysicsProfile, type PhysMaterial } from './profile';
@@ -145,6 +146,13 @@ export class PhysicsWorld implements WalkPhysics {
   /** fixed boxes of the previous walk world, reused by content when the world is rebuilt */
   private boxPool = new Map<string, BoxEntry>();
   private staticKey = '';
+  private terrain: TerrainField | null = null;
+  /** heightfields by chunk key (null: a level chunk, nothing needed) */
+  private terrainCols = new Map<number, Collider | null>();
+  /** chunks under placed items: kept while the world lasts */
+  private terrainPinned = new Set<number>();
+  /** the chunk the walker was last streamed round */
+  private terrainAt = NaN;
   private stamp = 0;
   /** ids whose walk-world boxes are simulated bodies (not fixed colliders) */
   private owned = new Set<string>();
@@ -214,6 +222,9 @@ export class PhysicsWorld implements WalkPhysics {
     this.boxColliders.clear();
     const key = staticKey(w);
     if (key !== this.staticKey) this.buildStatic(w, key);
+    // the hills under the placed items out in the open country (before their bodies are made: they
+    // settle onto it)
+    this.setTerrain(w);
 
     // bodies: reconcile with the items of the new world
     const boxesById = new Map<string, WalkBox[]>();
@@ -256,6 +267,80 @@ export class PhysicsWorld implements WalkPhysics {
     }
     this.boxPool.clear();
     if (fresh.length) this.findOverlaps(w, fresh);
+  }
+
+  // ---- terrain ------------------------------------------------------------------------------
+
+  /**
+   * The open country's ground as heightfields, one per 64 m chunk: under every placed item out there,
+   * and round the walker (or the vehicle it drives) as it goes (`streamTerrain`). Level chunks need
+   * none: the ground plane is there.
+   */
+  private setTerrain(w: WalkWorld): void {
+    const t = w.terrain ?? null;
+    if (t !== this.terrain) {
+      for (const c of this.terrainCols.values()) if (c) this.world.removeCollider(c, false);
+      this.terrainCols.clear();
+      this.terrain = t;
+      this.terrainAt = NaN;
+    }
+    this.terrainPinned.clear();
+    if (!t) return;
+    const C = TERRAIN_CHUNK;
+    for (const it of w.items ?? []) {
+      if (!it.holder) continue;
+      it.holder.getWorldPosition(this.v3);
+      const ci = Math.floor(this.v3.x / C);
+      const cj = Math.floor(this.v3.z / C);
+      const key = ci * 65536 + cj;
+      if (this.terrainPinned.has(key)) continue;
+      this.terrainPinned.add(key);
+      this.terrainChunk(ci, cj);
+    }
+  }
+
+  private terrainChunk(ci: number, cj: number): void {
+    const key = ci * 65536 + cj;
+    if (this.terrainCols.has(key)) return;
+    const t = this.terrain!;
+    if (t.isPlain(ci, cj)) {
+      this.terrainCols.set(key, null);
+      return;
+    }
+    const ch = t.chunk(ci, cj);
+    if (ch.flat) {
+      this.terrainCols.set(key, null);
+      return;
+    }
+    // Rapier's heightfield: rows along z, columns along x, stored column by column
+    const V = CHUNK_N + 1;
+    const hf = new Float32Array(V * V);
+    for (let j = 0; j < V; j++) for (let i = 0; i < V; i++) hf[i * V + j] = ch.h[j * V + i];
+    const C = TERRAIN_CHUNK;
+    const desc = RAPIER.ColliderDesc.heightfield(CHUNK_N, CHUNK_N, hf, { x: C, y: 1, z: C })
+      .setTranslation(ch.x0 + C / 2, 0, ch.y0 + C / 2)
+      .setFriction(0.8);
+    desc.setCollisionGroups(groups(GROUP.GROUND, GROUP.LIGHT | GROUP.HEAVY | GROUP.VEHICLE));
+    this.terrainCols.set(key, this.world.createCollider(desc));
+  }
+
+  /** Keep the heightfields of the 3 × 3 chunks round a point, let go of those well behind. */
+  private streamTerrain(x: number, z: number): void {
+    const C = TERRAIN_CHUNK;
+    const ci = Math.floor(x / C);
+    const cj = Math.floor(z / C);
+    const key = ci * 65536 + cj;
+    if (key === this.terrainAt) return;
+    this.terrainAt = key;
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) this.terrainChunk(ci + di, cj + dj);
+    for (const [k, c] of this.terrainCols) {
+      if (this.terrainPinned.has(k)) continue;
+      const kj = ((k % 65536) + 65536 + 32768) % 65536 - 32768;
+      const ki = Math.round((k - kj) / 65536);
+      if (Math.max(Math.abs(ki - ci), Math.abs(kj - cj)) <= 2) continue;
+      if (c) this.world.removeCollider(c, false);
+      this.terrainCols.delete(k);
+    }
   }
 
   private buildStatic(w: WalkWorld, key: string): void {
@@ -351,6 +436,12 @@ export class PhysicsWorld implements WalkPhysics {
       rec.fromItem = true;
       return rec;
     };
+    // floating on a lake or a stream of the open country (boats, lily pads, a pier): it stays there
+    if (w.terrain && !item.holder?.userData.streetPose) {
+      item.holder!.getWorldPosition(this.v3);
+      const water = w.terrain.waterAt(this.v3.x, this.v3.z);
+      if (water && this.v3.y > w.groundAt(this.v3.x, this.v3.z) + 0.3) return null;
+    }
     // standing on a ramp, a stage or a platform (standable surfaces have no colliders): it stays there
     if (!item.holder?.userData.streetPose && w.surfaces?.length && profile.kind !== 'vehicle') {
       item.holder!.getWorldPosition(this.v3);
@@ -829,6 +920,7 @@ export class PhysicsWorld implements WalkPhysics {
     const h = dt / n;
     this.syncBoxes();
     this.syncRecords();
+    if (this.terrain) this.streamTerrain(walker.x, walker.z);
 
     // the walker shoves light props: a kinematic capsule following the feet
     this.walkerPrev.copy(this.walkerNow);

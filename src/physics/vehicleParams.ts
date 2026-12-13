@@ -120,7 +120,8 @@ export function vehicleClass(def: PerfDef): VehicleClass | null {
       // light lorries (an ambulance box on a van chassis, up to ~8 m) drive like vans
       return def.size.d < 8 && (def.physics?.mass ?? 0) < 5000 ? 'van' : 'truck';
     case 'other':
-      return 'tractor';
+      // (boats keep their own model: physics/boat.ts)
+      return v.boat ? null : 'tractor';
     default:
       break;
   }
@@ -297,6 +298,13 @@ export const PERF: Readonly<Record<string, VehiclePerf>> = {
   'delivery-bike': { top: 25, to: [20, 3.2] },
   'kick-scooter': { top: 15, to: [12, 2.6] },
   'skateboard-ride': { top: 23, to: [15, 1.4] }, // (pushing hard: the skate park's kickers need the speed)
+  // boats (physics/boat.ts reads them through `simplePerf`)
+  rowboat: { top: 8, to: [5, 3] },
+  'boat-kayak': { top: 10, to: [6, 2.5] },
+  'boat-swan': { top: 8, to: [5, 3.5] },
+  'boat-sail': { top: 16, to: [10, 7] },
+  'boat-motor': { top: 60, to: [40, 6] },
+  'boat-jetski': { top: 80, to: [50, 3.5] },
 };
 
 /** the default performance of a class (a vehicle missing from `PERF`) */

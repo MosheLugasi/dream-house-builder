@@ -42,7 +42,8 @@ describe('vehicle parameters', () => {
     for (const d of FURNITURE) {
       if (!d.vehicle) continue;
       const p = vehicleParams(d);
-      if (d.vehicle.kind === 'bicycle' || d.vehicle.kind === 'scooter') {
+      // (boats float: physics/boat.ts, no engine / tyre simulation)
+      if (d.vehicle.kind === 'bicycle' || d.vehicle.kind === 'scooter' || d.vehicle.boat) {
         expect(p).toBeNull();
         continue;
       }

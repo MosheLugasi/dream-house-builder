@@ -242,7 +242,8 @@ export class Realism {
    * is centred on the focus as before.
    */
   sunShadowFit(walking: boolean, focus: THREE.Vector3, orbitDistance: number, center: THREE.Vector3): number {
-    center.set(focus.x, 0, focus.z);
+    // (at the focus's own height: up on a hill the square must be up there with it)
+    center.set(focus.x, focus.y, focus.z);
     if (!walking) return Math.max(22, Math.min(170, orbitDistance * 0.9));
     if (!this.preset.sharpShadows) return 26;
     const dir = this.camera.getWorldDirection(_dir);

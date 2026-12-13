@@ -96,7 +96,8 @@ describe('mini-games at real speeds', () => {
   it('easy mode is still quick enough for every game; no catalog vehicle drives slower than walking pace', () => {
     for (const d of FURNITURE) {
       if (!d.vehicle) continue;
-      expect(topSpeedOf(d), d.id).toBeGreaterThan(3);
+      // (boats are compared with swimming, not walking: a kayak or a pedal boat goes at a real paddler's pace)
+      expect(topSpeedOf(d), d.id).toBeGreaterThan(d.vehicle.boat ? 2 : 3);
     }
     expect(floor(def('car-compact'), 20, 'easy') * 3.6).toBeGreaterThan(110);
     expect(floor(def('car-sports'), 20, 'easy') * 3.6).toBeGreaterThan(160);

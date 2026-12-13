@@ -7,6 +7,7 @@ import { MINI_GAMES } from '../game/minigames/registry';
 import { ensureDistrictRoads, installVenue } from '../game/minigames/plots';
 import { installCity } from './city/install';
 import { installAirfields } from './airfields';
+import { installWilds } from './terrain/wilds';
 import { installMissionPlaces } from '../game/missions/places';
 
 /**
@@ -182,6 +183,8 @@ export function sampleProject(): Project {
   installCity(p);
   // two airfields outside the ring highway and helipads on two roofs
   installAirfields(p);
+  // the open country round the city: mountains, a lake with boats, streams, woods, dunes and trails
+  installWilds(p);
 
   // An observation park on the city side of the eastern apron, outside
   // the flight strip. Keep the through route at y=45 unobstructed.

@@ -379,3 +379,75 @@ export function ice(n:number,w:number,h:number):Surface {
  s.uniformRough=.19;
  return s;
 }
+
+// ---------------------------------------------------------------------------------------------
+// wild ground: mud, forest floor, rock, snow (terrain layers and ground areas)
+// ---------------------------------------------------------------------------------------------
+
+function recolor(s: Surface, hex: string, keep = 0.35): Surface {
+  const c = hexToRgb(hex);
+  const { rgba } = s;
+  for (let i = 0; i < s.n * s.n; i++) {
+    const o4 = i * 4;
+    const l = (rgba[o4] * 0.3 + rgba[o4 + 1] * 0.59 + rgba[o4 + 2] * 0.11) / 128;
+    for (let k = 0; k < 3; k++) rgba[o4 + k] = rgba[o4 + k] * keep + c[k] * l * (1 - keep);
+  }
+  return s;
+}
+
+/** wet dark mud, glossy */
+export function mud(n: number, w: number, h: number): Surface {
+  const s = recolor(soil(n, w, h), '#4a3a2c', 0.4);
+  s.uniformRough = 0.5;
+  return s;
+}
+
+/** soil under trees with fallen leaves and needles */
+export function forestFloor(n: number, w: number, h: number): Surface {
+  const s = soil(n, w, h);
+  const leaf = fbm(n, w / 0.05, h / 0.05, 3, 6110, 0.7);
+  const hue = whiteNoise(n, 6111);
+  const pal = [hexToRgb('#8b5a2b'), hexToRgb('#b07a35'), hexToRgb('#6e4a26'), hexToRgb('#a08640')];
+  const { rgba, height } = s;
+  for (let i = 0; i < n * n; i++) {
+    if (leaf[i] < 0.6) continue;
+    const c = pal[Math.floor(hue[i] * pal.length) % pal.length];
+    const k = Math.min(1, (leaf[i] - 0.6) * 6);
+    const o4 = i * 4;
+    for (let q = 0; q < 3; q++) rgba[o4 + q] = rgba[o4 + q] * (1 - k) + c[q] * k;
+    height[i] += k * 6;
+  }
+  return s;
+}
+
+/** weathered grey stone */
+export function rock(n: number, w: number, h: number): Surface {
+  const s = newSurface(n, w, h);
+  const seed = 6210;
+  const c = hexToRgb('#8e8a84');
+  const broad = fbm(n, w / 0.9, h / 0.9, 4, seed + 1);
+  const crack = fbm(n, w / 0.18, h / 0.18, 4, seed + 2, 0.6);
+  const fine = fbm(n, w / 0.01, h / 0.01, 2, seed + 3, 0.8);
+  const { rgba, height, rough } = s;
+  for (let i = 0; i < n * n; i++) {
+    const b = broad[i] - 0.5;
+    const cr = Math.abs(crack[i] - 0.5);
+    const f = fine[i] - 0.5;
+    const dark = cr < 0.025 ? 0.55 : 1;
+    const m = (1 + b * 0.35 + f * 0.25) * dark;
+    const o4 = i * 4;
+    rgba[o4] = c[0] * m * (1 + b * 0.08);
+    rgba[o4 + 1] = c[1] * m;
+    rgba[o4 + 2] = c[2] * m * (1 - b * 0.06);
+    height[i] = b * 40 + cr * 30 + f * 3;
+    rough[i] = 0.82 + f * 0.1;
+  }
+  return s;
+}
+
+/** wind-packed snow */
+export function snow(n: number, w: number, h: number): Surface {
+  const s = recolor(sand(n, w, h), '#f3f6fa', 0.1);
+  s.uniformRough = 0.62;
+  return s;
+}

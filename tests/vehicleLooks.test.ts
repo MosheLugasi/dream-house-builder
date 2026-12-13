@@ -42,14 +42,14 @@ describe('vehicle parts', () => {
       seen.add(o.userData.vehiclePart as string);
     });
     expect(meshes).toBeGreaterThan(0);
-    // (aircraft roll on a landing gear their rig animates: no WheelParts)
-    expect(seen.has('wheel') || !!def.vehicle?.aircraft, def.id).toBe(true);
+    // (aircraft roll on a landing gear their rig animates, boats float: no WheelParts)
+    expect(seen.has('wheel') || !!def.vehicle?.aircraft || !!def.vehicle?.boat, def.id).toBe(true);
   });
 
   it('wheel meshes sit under the wheel spin nodes, nothing else is tagged as a wheel', () => {
     for (const def of VEHICLES) {
       const root = build(def);
-      const spins = new Set((root.userData.wheels as Array<{ spin: THREE.Object3D }>).map((w) => w.spin));
+      const spins = new Set(((root.userData.wheels ?? []) as Array<{ spin: THREE.Object3D }>).map((w) => w.spin));
       root.traverse((o) => {
         // (instanced wheels of the photographic models follow the spin nodes instead: vehicleMerge.test.ts)
         if (!(o as THREE.Mesh).isMesh || o.userData.vehiclePart !== 'wheel' || (o as THREE.InstancedMesh).isInstancedMesh) return;

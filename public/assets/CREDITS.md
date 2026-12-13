@@ -161,6 +161,10 @@ lists their origin and licence), (P) through https://github.com/mohammedemara48-
 | `kit/wood` | `M.wood` (neutral grey detail, tinted by the material colour) | ambientCG Wood048 – https://ambientcg.com/view?id=Wood048 (M) | CC0 1.0 |
 | `kit/fabric` | `M.fabric` (the same) | ambientCG Fabric019 – https://ambientcg.com/view?id=Fabric019 (M) | CC0 1.0 |
 | `kit/marble` | `M.marble` (the same) | ambientCG Marble012 – https://ambientcg.com/view?id=Marble012 (M) | CC0 1.0 |
+| `forest-floor` | forest-floor (open-land woods) | Poly Haven "Forest Floor", eye-candy.xyz – https://polyhaven.com/a/forest_floor (D) | CC0 1.0 |
+| `mud` | mud (open-land bogs and wet trails) | Poly Haven "Brown Mud 02", Rob Tuytel – https://polyhaven.com/a/brown_mud_02 (D) | CC0 1.0 |
+| `rock` | rock (open-land cliffs and slopes; desaturated and brightened) | Poly Haven "Rock Face", Greg Zaal (photo), Dario Barresi (processing) – https://polyhaven.com/a/rock_face (D) | CC0 1.0 |
+| `snow` | snow (mountain tops) | Poly Haven "Snow 02", Rob Tuytel – https://polyhaven.com/a/snow_02 (D) | CC0 1.0 |
 
 ## Visible sky – `sky/` (CC0)
 

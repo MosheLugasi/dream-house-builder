@@ -259,6 +259,9 @@ export function parseProject(raw: string): Project {
   const streets = sanitizeStreets(site.streets);
   if (streets) site.streets = streets;
   else delete site.streets;
+  // terrain (optional, within v2): dropped when it is not the expected shape
+  const t = site.terrain as Partial<NonNullable<Project['site']['terrain']>> | undefined;
+  if (t && !(Array.isArray(t.features) && Array.isArray(t.keep) && typeof t.margin === 'number' && typeof t.roll === 'number')) delete site.terrain;
   data.site = site as Project['site'];
   for (const b of data.buildings) {
     if (!Array.isArray(b.levels) || !b.levels.length) throw new Error('קובץ פגום: חסרות קומות');

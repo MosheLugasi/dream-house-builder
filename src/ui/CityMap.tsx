@@ -7,6 +7,7 @@ import { ROAD_CELL, toSite, type Project, type Vec2 } from '../model/types';
 import { useStore } from '../store/store';
 import { useMiniGame } from '../game/minigames/store';
 import { groundKindAt } from '../render3d/drive/ground';
+import { drawTerrainLines, terrainMap } from '../editor2d/terrainMap';
 import './cityMap.css';
 
 function atlas(p: Project) {
@@ -17,8 +18,15 @@ function atlas(p: Project) {
   const g = canvas.getContext('2d')!,
     k = canvas.width / (2 * h);
   g.setTransform(k, 0, 0, k, k * h, k * h);
-  g.fillStyle = '#c5dec3';
-  g.fillRect(-h, -h, h * 2, h * 2);
+  const field = roadQuery(site).terrain;
+  if (field) {
+    // the open country's picture is drawn under this one (it is painted while idle): its trails and
+    // streams go here, the lawn is left out
+    drawTerrainLines(g, field, 1 / k);
+  } else {
+    g.fillStyle = '#c5dec3';
+    g.fillRect(-h, -h, h * 2, h * 2);
+  }
   for (const a of site.areas) {
     g.fillStyle = /water|ice/.test(a.finish)
       ? '#7cc9df'
@@ -73,6 +81,8 @@ export function CityMap({ engine }: { engine: Engine }) {
   const game = useMiniGame((s) => s.active);
   const sites = useMemo(() => destinations(project), [project]);
   const map = useMemo(() => atlas(project), [project]);
+  const field = roadQuery(project.site).terrain;
+  const terrain = field ? terrainMap(field) : null;
   const small = useRef<HTMLCanvasElement>(null),
     large = useRef<HTMLCanvasElement>(null);
   const [open, setOpen] = useState(false),
@@ -127,6 +137,19 @@ export function CityMap({ engine }: { engine: Engine }) {
         y = (n: number) => size / 2 + (n - center.y) * k;
       g.fillStyle = '#a1b8bc';
       g.fillRect(0, 0, size, size);
+      if (terrain) {
+        // the lawn, the hills, lakes and woods round the town, then the town over them
+        g.fillStyle = '#c5dec3';
+        g.fillRect(x(-half), y(-half), 2 * half * k, 2 * half * k);
+        g.save();
+        g.setTransform(k, 0, 0, k, x(0), y(0));
+        g.beginPath();
+        g.rect(-half, -half, 2 * half, 2 * half);
+        g.clip();
+        terrain.focus(center.x, center.y);
+        terrain.draw(g);
+        g.restore();
+      }
       g.drawImage(map, x(-half), y(-half), 2 * half * k, 2 * half * k);
       const dot = (pos: Vec2, r: number, color: string) => {
         g.beginPath();
@@ -168,13 +191,13 @@ export function CityMap({ engine }: { engine: Engine }) {
     draw();
     const id = setInterval(draw, open ? 250 : 110);
     return () => clearInterval(id);
-  }, [open, map, view, pin, walk, sites, half]);
+  }, [open, map, view, pin, walk, sites, half, terrain]);
   function travel() {
     if (!pin) return;
     if (game) return setError('כדי לעבור ליעד יש לסיים את המשחקון.');
     if (walk.flight?.active && !walk.flight.canExit()) return setError('צריך לנחות ולעצור לפני המעבר.');
     if (walk.driving && Math.abs(walk.vehicleSpeed) > 1) return setError('יש לעצור את הרכב לפני המעבר.');
-    const spot = landingSpot(walk.world, pin, (x, y) => groundKindAt(project.site, walk.world.groundAt(x, y), x, y) === 'water');
+    const spot = landingSpot(walk.world, pin, (x, y) => groundKindAt(project.site, 0, x, y) === 'water' || !!field?.waterAt(x, y));
     if (!spot) return setError('אין כאן מקום פנוי. בחרו נקודה אחרת.');
     walk.teleport({ x: spot.x, y: spot.y }, Math.PI, spot.h);
     setOpen(false);

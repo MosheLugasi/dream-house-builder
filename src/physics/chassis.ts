@@ -169,6 +169,11 @@ export class Chassis {
           if (ramp) {
             nx = -surfaceSlopeAlong(ramp, x, z, 1, 0);
             nz = -surfaceSlopeAlong(ramp, x, z, 0, 1);
+          } else if (road.terrain && road.terrain.heightAt(x, z) > 0.002) {
+            // the hills of the open country
+            const n = road.terrain.normalAt(x, z);
+            nx = n[0] / n[1];
+            nz = n[2] / n[1];
           }
           if (!fraction) {
             Object.assign(this.ray.origin, { x, y: ceiling, z });

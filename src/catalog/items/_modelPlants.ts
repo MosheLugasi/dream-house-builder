@@ -13,16 +13,16 @@ import { staticPart } from './_vehicleParts';
 
 type Colors = Record<string, string>;
 
-interface Level {
+export interface PlantLevel {
   geo: THREE.BufferGeometry;
   mat: THREE.MeshStandardMaterial;
   matrix: THREE.Matrix4;
 }
-interface PlantModel {
-  lod0: Level[];
-  lod1: Level[];
+export interface PlantModel {
+  lod0: PlantLevel[];
+  lod1: PlantLevel[];
   /** far level (a few big leaf cards), optional */
-  lod2: Level[];
+  lod2: PlantLevel[];
   box: THREE.Box3;
 }
 
@@ -39,8 +39,8 @@ function loadPlant(file: string, ahead = false): Promise<PlantModel> {
   if (!p) {
     p = loadGLB(modelPath(file), ahead ? PRIORITY.ahead : undefined).then((g) => {
       g.scene.updateMatrixWorld(true);
-      const level = (name: string): Level[] => {
-        const out: Level[] = [];
+      const level = (name: string): PlantLevel[] => {
+        const out: PlantLevel[] = [];
         g.scene.getObjectByName(name)?.traverse((o) => {
           const m = o as THREE.Mesh;
           if (m.isMesh) out.push({ geo: m.geometry, mat: m.material as THREE.MeshStandardMaterial, matrix: m.matrixWorld.clone() });
@@ -70,6 +70,14 @@ function loadPlant(file: string, ahead = false): Promise<PlantModel> {
   }
   return p;
 }
+
+/** The shared parsed model of a plant file (for instanced vegetation: render3d/terrain/). */
+export const loadPlantModel = (file: string): Promise<PlantModel> => {
+  used.add(file);
+  return loadPlant(file);
+};
+/** the model if it has loaded already */
+export const plantModelNow = (file: string): PlantModel | undefined => models.get(file);
 
 const used = new Set<string>();
 /** model files the plant items have asked for (tests check that each is committed with its `-lo` copy) */
@@ -148,7 +156,7 @@ function windMat(base: THREE.MeshStandardMaterial, amount: number | undefined, f
   return m;
 }
 
-function levelGroup(lv: Level[], c: Colors, spec: PlantSpec): THREE.Group {
+function levelGroup(lv: PlantLevel[], c: Colors, spec: PlantSpec): THREE.Group {
   const g = new THREE.Group();
   const flexible = spec.file === 'bush' || spec.file === 'hedge' || spec.file === 'flowers';
   for (const l of lv) {

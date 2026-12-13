@@ -2,6 +2,7 @@ import { ROAD_CELL, type Site, type Vec2 } from '../types';
 import { cellGround } from './cells';
 import { buildRoadGeometry, laneAt, pointInPolygon, projectLane, type EdgeGeom, type JunctionGeom, type Lane, type RoadGeometry } from './geometry';
 import { ASPHALT_Y, ISLAND_H, SIDEWALK_H, type StreetNetwork } from './types';
+import { makeTerrainField, type TerrainField } from '../terrain';
 
 /**
  * One place to ask about the roads (grid streets + street network), used by everything that cares:
@@ -81,6 +82,12 @@ export class RoadQuery {
   private buckets = new Map<number, Item[]>();
   private laneBuckets = new Map<number, Array<[number, number]>>();
   private walkData: RoadWalkData | null = null;
+  /**
+   * The site's terrain (hills, lakes…): `groundAt` includes its height. Set by `roadQuery(site)` from
+   * the site it is asked for (kept per terrain / areas / size identity), null on a flat site.
+   */
+  terrain: TerrainField | null = null;
+  private terrainKey: unknown[] = [];
 
   constructor(site: Pick<Site, 'roads'> & { streets?: StreetNetwork }) {
     this.geom = buildRoadGeometry(site);
@@ -178,9 +185,24 @@ export class RoadQuery {
     return this.kindAt(x, y) !== null;
   }
 
-  /** Height of the walkable ground at grade (sidewalks are raised; bridges are not ground). */
+  /** Keep `terrain` in step with a (full) site. */
+  setTerrain(site: Pick<Site, 'roads' | 'areas' | 'size' | 'terrain'>): void {
+    const key = [site.terrain, site.areas, site.size];
+    if (key.every((v, i) => v === this.terrainKey[i])) return;
+    this.terrainKey = key;
+    // (the same field back when nothing outside the city's level ground changed: makeTerrainField)
+    this.terrain = makeTerrainField(site, this.geom);
+  }
+
+  /** Height of the terrain alone (0 on a flat site and on all flat ground: roads, areas, the city). */
+  terrainAt(x: number, y: number): number {
+    return this.terrain ? this.terrain.heightAt(x, y) : 0;
+  }
+
+  /** Height of the walkable ground at grade (sidewalks are raised; bridges are not ground; hills are). */
   groundAt(x: number, y: number): number {
     let g = this.cells.size ? cellGround(this.cells, this.geom.portalArms, x, y) : 0;
+    if (this.terrain) g += this.terrain.heightAt(x, y);
     const list = this.buckets.get(bucketKey(Math.floor(x / BUCKET), Math.floor(y / BUCKET)));
     if (!list) return g;
     for (const it of list) {
@@ -539,10 +561,13 @@ const cache: Array<{ roads: unknown; streets: unknown; q: RoadQuery }> = [];
 
 /** The road query of a site (cached by the identity of its roads and street network). */
 export function roadQuery(site: Pick<Site, 'roads'> & { streets?: StreetNetwork }): RoadQuery {
-  const hit = cache.find((c) => c.roads === site.roads && c.streets === site.streets);
-  if (hit) return hit.q;
-  const q = new RoadQuery(site);
-  cache.unshift({ roads: site.roads, streets: site.streets, q });
-  if (cache.length > 4) cache.pop();
+  let q = cache.find((c) => c.roads === site.roads && c.streets === site.streets)?.q;
+  if (!q) {
+    q = new RoadQuery(site);
+    cache.unshift({ roads: site.roads, streets: site.streets, q });
+    if (cache.length > 4) cache.pop();
+  }
+  // a whole site (not just its roads): its terrain joins the ground
+  if ('areas' in site) q.setTerrain(site as Site);
   return q;
 }

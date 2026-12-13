@@ -200,6 +200,60 @@ export function findExitSpot(world: SpotWorld, q: ExitQuery, ignore?: ReadonlySe
   return fallback;
 }
 
+export interface WaterQuery {
+  /** where the walker stands / the clicked point */
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  /** how deep the hull goes: the water must be deeper than this under all of it */
+  draft: number;
+  /** the heading to use when the boat fits right at (x, z) */
+  heading: number;
+  /** try exactly (x, z) first */
+  exact?: boolean;
+}
+
+/**
+ * Where a summoned boat appears: on the nearest water within `maxRadius` that is deep enough under the
+ * whole hull and clear of piers, rocks and other boats, its bow pointing away from (x, z) (out from the
+ * shore). `y` of the result is the water level. Null when there is no such water nearby.
+ */
+export function findWaterSpot(world: SpotWorld, water: (x: number, z: number) => { level: number; depth: number } | null, q: WaterQuery, maxRadius = 160): Spot | null {
+  const fits = (x: number, z: number, heading: number): Spot | null => {
+    const mid = water(x, z);
+    if (!mid || mid.depth < q.draft + 0.1) return null;
+    const fx = Math.sin(heading);
+    const fz = Math.cos(heading);
+    // under the bow and the stern (with room to move) and both sides
+    for (const [a, b] of [[0, q.d / 2 + 1], [0, -(q.d / 2 + 0.6)], [q.w / 2 + 0.5, 0], [-(q.w / 2 + 0.5), 0]]) {
+      const w = water(x + fz * a + fx * b, z - fx * a + fz * b);
+      if (!w || w.depth < q.draft) return null;
+    }
+    for (let t = -q.d / 2; t <= q.d / 2 + 1e-6; t += Math.max(0.5, q.w)) {
+      if (!circleFree(world, x + fx * t, z + fz * t, q.w / 2 + 0.3, mid.level - 0.3)) return null;
+    }
+    if (surfaceTop(world.surfaces, x, z, mid.level + 2)) return null; // (under a pier)
+    return { x, z, y: mid.level, heading };
+  };
+  if (q.exact) {
+    const s = fits(q.x, q.z, q.heading);
+    if (s) return s;
+  }
+  const STEP_R = 2.5;
+  for (let r = q.exact ? STEP_R : 0; r <= maxRadius; r += STEP_R) {
+    const n = r === 0 ? 1 : Math.ceil((2 * Math.PI * r) / STEP_R);
+    for (let k = 0; k < n; k++) {
+      // (the walker's facing first, then alternately to either side)
+      const off = (Math.ceil(k / 2) * (k % 2 ? 1 : -1) * 2 * Math.PI) / n;
+      const a = q.heading + off;
+      const s = fits(q.x + Math.sin(a) * r, q.z + Math.cos(a) * r, r === 0 ? q.heading : a);
+      if (s) return s;
+    }
+  }
+  return null;
+}
+
 export interface SpawnQuery {
   /** where the walker stands / where the player clicked */
   x: number;
@@ -331,6 +385,7 @@ export function vehicleIcon(def: { id: string; vehicle?: VehicleSpec }): string 
   const v = def.vehicle;
   if (!v) return '🚲';
   if (v.aircraft) return v.aircraft.kind === 'helicopter' ? '🚁' : '✈️';
+  if (v.boat) return v.boat.propulsion === 'sail' ? '⛵' : v.boat.propulsion === 'motor' ? '🚤' : '🛶';
   if (v.special === 'police') return v.kind === 'motorcycle' ? '🏍️' : '🚓';
   if (v.special === 'ambulance') return '🚑';
   if (v.special === 'fire') return '🚒';

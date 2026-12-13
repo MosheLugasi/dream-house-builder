@@ -21,6 +21,8 @@ import type { FlightHooks } from './flight/FlightSystem';
 import { MotorDriver, type DriveAssist } from './drive/MotorDriver';
 import type { Mover } from './drive/dodge';
 import { simplePerf, type GroundKind } from '../physics/vehicleParams';
+import { boatParams, newBoatState, stepBoat, type BoatParams, type BoatState, type BoatWater } from '../physics/boat';
+import type { BoatSpec } from '../catalog/types';
 
 export type { WalkSurface } from './walkSurfaces';
 
@@ -134,6 +136,8 @@ export interface WalkWorld {
   raised?: Array<[number, number, number, number, number]>;
   /** half-size of the site (vehicles are gently kept inside it) */
   half?: number;
+  /** the hills, lakes and streams of the open country (its heights are already in `groundAt`) */
+  terrain?: import('../model/terrain/field').TerrainField | null;
 }
 
 /** Leaving the ground / landing again (jumps, falls, vehicles flying off ramps). */
@@ -405,6 +409,10 @@ export class WalkController {
   firstPerson = false;
   private passage?: { rig: RoadRig; elapsed: number; exit: boolean };
   private leaveCar(): void {
+    if (this.boat && this.vehicle && !this.boatExit(this.vehicle)) {
+      this.onToast('🛶 כדי לרדת מהסירה – שוטו אל החוף או אל המזח');
+      return;
+    }
     const rig = roadRig(this.vehicle?.holder);
     if (!rig || Math.abs(this.vSpeed) > 0.15) return this.dismount();
     if (!this.passage?.exit) this.passage = { rig, elapsed: 0, exit: true };
@@ -485,6 +493,14 @@ export class WalkController {
   onRepair: (() => void) | null = null;
   /** aeroplanes and helicopters are flown by the flight system (render3d/flight/), not driven */
   flight: FlightHooks | null = null;
+  /** the water at a plan point – lakes and streams of the open country, water areas (boats float on it) */
+  waterAt: BoatWater | null = null;
+  /** a short message for the player (set by the engine) */
+  onToast: (text: string) => void = () => {};
+  /** spray behind a boat (set by the engine) */
+  onWake: ((at: THREE.Vector3, count: number, spread: number) => void) | null = null;
+  /** the boat being driven (physics/boat.ts) */
+  private boat: { s: BoatState; p: BoatParams; spec: BoatSpec; bump: number; stroke: number; wake: number; parts: Record<string, THREE.Object3D>; rest: Array<[THREE.Object3D, THREE.Euler]>; at: { x: number; z: number; yaw: number } } | null = null;
   private skip = new Set<string>();
   private skipKey: unknown[] = [];
 
@@ -1022,6 +1038,22 @@ export class WalkController {
       audio.play('door-close', { volume: 0.7 });
       return;
     }
+    if (spec.boat) {
+      // a boat: its own model, no engine simulation, no rigid body
+      this.motor?.restore();
+      this.motor = null;
+      const parts: Record<string, THREE.Object3D> = {};
+      const rest: Array<[THREE.Object3D, THREE.Euler]> = [];
+      v.holder.traverse((o) => {
+        if (typeof o.userData.part !== 'string') return;
+        parts[o.userData.part] = o;
+        rest.push([o, o.rotation.clone()]);
+      });
+      this.boat = { s: newBoatState(v.holder.position.x, v.holder.position.z, heading), p: boatParams(spec.boat, simplePerf(v.def), v.def.size.d), spec: spec.boat, bump: 0, stroke: 0, wake: 0, parts, rest, at: { x: NaN, z: NaN, yaw: NaN } };
+      audio.play('sit', { volume: 0.7 });
+      audio.play('splash', { volume: 0.25 });
+      return;
+    }
     this.motor?.restore();
     this.motor = MotorDriver.for(v.def);
     this.motor?.reset(0, heading);
@@ -1041,6 +1073,11 @@ export class WalkController {
     this.vehicle = null;
     this.motor?.restore();
     this.motor = null;
+    if (this.boat) {
+      // (the paddle back on the deck, the outboard straight, the sail as it was)
+      for (const [o, r] of this.boat.rest) o.rotation.copy(r);
+      this.boat = null;
+    }
     this.keys.delete('Space');
     audio.setVehicle(null);
     v.holder.rotation.x = 0;
@@ -1052,7 +1089,9 @@ export class WalkController {
     }
     const phi = v.holder.rotation.y;
     const spec = v.def.vehicle!;
-    const vy = this.vAir ? this.world.groundAt(v.holder.position.x, v.holder.position.z) : v.holder.position.y;
+    // (out of a boat: from the water's surface, onto the shore or a pier)
+    const water = spec.boat ? this.waterAt?.(v.holder.position.x, v.holder.position.z) : null;
+    const vy = water ? water.level : this.vAir ? this.world.groundAt(v.holder.position.x, v.holder.position.z) : v.holder.position.y;
     // step out next to the door (the driver's side first), never into a wall, a car, water or off a deck
     const ignore = new Set<string>([v.id]);
     const owners = this.world.surfaceOwners;
@@ -1137,6 +1176,10 @@ export class WalkController {
       this.flyAircraft(dt);
       return;
     }
+    if (this.boat) {
+      this.driveBoat(dt);
+      return;
+    }
     const v = this.vehicle!;
     const spec = v.def.vehicle!;
     const k = this.keys;
@@ -1175,8 +1218,8 @@ export class WalkController {
     // Once the motor uses a sprung chassis the solver owns the entire jump, too.
     const rigid = !!(phys && motor && !motor.p.twoWheels);
     if (!this.vAir || rigid) {
-      // slope under the wheels along the heading (standable surfaces; the ground itself is flat)
-      const slope = this.vSurface ? surfaceSlopeAlong(this.vSurface, holder.position.x, holder.position.z, Math.sin(phi), Math.cos(phi)) : 0;
+      // slope under the wheels along the heading (standable surfaces, or the hills of the open country)
+      const slope = this.vSurface ? surfaceSlopeAlong(this.vSurface, holder.position.x, holder.position.z, Math.sin(phi), Math.cos(phi)) : this.terrainSlope(holder.position.x, holder.position.z, Math.sin(phi), Math.cos(phi));
       theta = rigid ? 0 : Math.atan(slope);
       const coast = (body?.userData.coast as number | undefined) ?? 1;
       if (motor) {
@@ -1440,6 +1483,95 @@ export class WalkController {
     this.vWritten.speed = this.vSpeed;
   }
 
+  /** Is there a shore or a pier to step out onto from the boat? */
+  private boatExit(v: WalkVehicle): boolean {
+    const spec = v.def.vehicle!;
+    const water = this.waterAt?.(v.holder.position.x, v.holder.position.z);
+    const ignore = new Set<string>([v.id]);
+    for (const id of this.world.surfaceOwners ?? []) ignore.add(id);
+    const q = { x: v.holder.position.x, z: v.holder.position.z, y: water ? water.level : v.holder.position.y, phi: v.holder.rotation.y, w: v.def.size.w, d: v.def.size.d, riderZ: spec.rider.z, side: spec.exitSide ?? 1 };
+    return !!findExitSpot(this.world, q, ignore);
+  }
+
+  /** one frame on a boat: the boat model moves it over the water, the rider goes along */
+  private driveBoat(dt: number): void {
+    const v = this.vehicle!;
+    const b = this.boat!;
+    const k = this.keys;
+    const gas = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    const turn = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    const water: BoatWater = this.waterAt ?? (() => null);
+    const h = v.holder;
+    if (Number.isFinite(b.at.x) && (Math.abs(h.position.x - b.at.x) > 1e-3 || Math.abs(h.position.z - b.at.z) > 1e-3 || Math.abs(h.rotation.y - b.at.yaw) > 1e-4)) {
+      // a game moved the boat (a respawn): start from there
+      b.s.x = h.position.x;
+      b.s.z = h.position.z;
+      b.s.yaw = h.rotation.y;
+      b.s.speed = this.vSpeed;
+    }
+    const before = { x: b.s.x, z: b.s.z };
+    const res = stepBoat(b.s, b.p, { gas, turn }, water, dt);
+    b.bump -= dt;
+    if (res === 'shore' && b.bump <= 0) {
+      b.bump = 0.7;
+      audio.play('splash', { volume: 0.3, pitch: 0.8 });
+      this.shakeCamera(0.25);
+    }
+    // keep clear of piers, rocks and other boats (their boxes)
+    const p = { x: b.s.x, y: b.s.z };
+    this.resolveCollisions(p, Math.min(1.2, v.def.vehicle!.radius * 0.8), v.id);
+    if (Math.hypot(p.x - b.s.x, p.y - b.s.z) > 1e-4) {
+      b.s.x = p.x;
+      b.s.z = p.y;
+      b.s.speed *= 0.6;
+    }
+    const w = water(b.s.x, b.s.z);
+    const level = w ? w.level : h.position.y + b.spec.waterline;
+    h.position.set(b.s.x, level - b.spec.waterline + b.s.heave, b.s.z);
+    h.rotation.order = 'YXZ';
+    h.rotation.set(b.s.pitch, b.s.yaw, b.s.roll);
+    b.at = { x: h.position.x, z: h.position.z, yaw: h.rotation.y };
+    // paddles dip, the outboard turns, the sail swings out to leeward
+    const moving = Math.abs(b.s.speed) > 0.15 || gas !== 0 || turn !== 0;
+    b.stroke += dt * (moving ? 3.2 : 0);
+    const paddle = b.parts.paddle;
+    if (paddle) paddle.rotation.set(0, 0, moving ? Math.sin(b.stroke) * 0.45 : paddle.rotation.z * 0.9); // (held across)
+    if (b.parts.outboard) b.parts.outboard.rotation.y = turn * 0.45;
+    if (b.parts.sail) {
+      const rel = Math.atan2(Math.sin(0.6 - b.s.yaw), Math.cos(0.6 - b.s.yaw));
+      b.parts.sail.rotation.y += (Math.max(-1.1, Math.min(1.1, -rel * 0.55)) - b.parts.sail.rotation.y) * Math.min(1, dt * 1.5);
+    }
+    // the sounds of it: paddle strokes, an engine, spray
+    if (b.spec.propulsion === 'motor') {
+      audio.setVehicle({ kind: 'other', engine: v.def.vehicle!.engine, speed: Math.abs(b.s.speed), throttle: Math.max(0, gas) });
+    } else if (moving && Math.floor(b.stroke / Math.PI) !== Math.floor((b.stroke - dt * 3.2) / Math.PI)) {
+      audio.play('splash', { volume: 0.12, pitch: 1.4 });
+    }
+    b.wake -= dt;
+    if (this.onWake && b.wake <= 0 && Math.abs(b.s.speed) > 1) {
+      b.wake = b.spec.propulsion === 'motor' ? 0.06 : 0.25;
+      const back = -Math.sign(b.s.speed) * b.p.bow;
+      const at = new THREE.Vector3(b.s.x + Math.sin(b.s.yaw) * back, level + 0.05, b.s.z + Math.cos(b.s.yaw) * back);
+      this.onWake(at, b.spec.propulsion === 'motor' ? Math.min(10, 2 + Math.abs(b.s.speed) * 0.5) : 2, 0.3 + Math.abs(b.s.speed) * 0.03);
+    }
+    this.velocity.x = (b.s.x - before.x) / Math.max(dt, 1e-3);
+    this.velocity.y = (b.s.z - before.z) / Math.max(dt, 1e-3);
+    this.pos = { x: h.position.x, y: h.position.z };
+    this.y = h.position.y;
+    this.facing = b.s.yaw;
+    this.speed = 0;
+    this.surfaceUnder = null;
+    this.vSurface = null;
+    this.vAir = false;
+    this.vSpeed = b.s.speed;
+    this.steer = turn * 0.4;
+    this.rode += Math.hypot(this.velocity.x, this.velocity.y) * dt;
+    if (this.rode > 5) {
+      report('drove', this.rode);
+      this.rode = 0;
+    }
+  }
+
   /** one frame of an aeroplane / helicopter: the flight system moves it, the pilot goes along */
   private flyAircraft(dt: number): void {
     const v = this.vehicle!;
@@ -1689,6 +1821,8 @@ export class WalkController {
   }
 
   /** Height on a staircase at this position, if the walker is on one. */
+  private slopeDrop = 0;
+
   private stairHeight(p: Vec2, y: number): number | null {
     for (const s of this.world.stairs) {
       if (y < s.y0 - 0.35 || y > s.y1 + 0.35) continue;
@@ -1700,6 +1834,45 @@ export class WalkController {
       if (f !== null) return s.y0 + f * (s.y1 - s.y0);
     }
     return null;
+  }
+
+  /** Rise of the open country's ground per metre along a (unit) direction (0 on level ground). */
+  private terrainSlope(x: number, y: number, dx: number, dy: number): number {
+    const t = this.world.terrain;
+    if (!t) return 0;
+    const e = 0.75;
+    return (t.heightAt(x + dx * e, y + dy * e) - t.heightAt(x - dx * e, y - dy * e)) / (2 * e);
+  }
+
+  /**
+   * The open country stops the walker at deep water (lakes, the deep middle of a stream) and at cliffs
+   * too steep to climb; there it slides along instead, like at a wall.
+   */
+  private blockByTerrain(prev: Vec2): void {
+    const t = this.world.terrain;
+    if (!t) return;
+    const deep = (p: Vec2) => {
+      const w = t.waterAt(p.x, p.y);
+      if (!w || w.depth <= 0.75) return false;
+      // (a pier over it carries you)
+      const top = surfaceTop(this.world.surfaces, p.x, p.y, this.y + STEP_UP);
+      return !top || top.h < w.level;
+    };
+    // (someone already in deep water – put there by a game – may always wade out)
+    if (deep(prev)) return;
+    const bad = (p: Vec2) => {
+      if (deep(p)) return true;
+      const g0 = t.heightAt(prev.x, prev.y);
+      const d = Math.hypot(p.x - prev.x, p.y - prev.y);
+      return d > 1e-4 && (t.heightAt(p.x, p.y) - g0) / d > 1.7;
+    };
+    if (!bad(this.pos)) return;
+    // slide along: keep whichever of the two axis moves is allowed
+    const a = { x: this.pos.x, y: prev.y };
+    const b = { x: prev.x, y: this.pos.y };
+    if (!bad(a)) this.pos = a;
+    else if (!bad(b)) this.pos = b;
+    else this.pos = { ...prev };
   }
 
   /** Height of the floor under a position for someone currently at height y. */
@@ -1743,6 +1916,8 @@ export class WalkController {
     const fy = -Math.cos(this.yaw);
 
     const moveKey = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some((c) => k.has(c));
+    // (walking down a hillside lowers the feet a little every tick: that is no fall)
+    this.slopeDrop = this.world.terrain ? Math.min(1.5, Math.max(this.speed, Math.hypot(this.velocity.x, this.velocity.y)) * dt * 1.8) : 0;
     if (moveKey && this.occupation && !this.occupation.lockMovement) this.release();
     if (moveKey && this.timed) this.endTimed();
     if (this.timed) {
@@ -1784,7 +1959,7 @@ export class WalkController {
       if (k.has('KeyA') || k.has('ArrowLeft')) strafe -= 1;
       const wantsMove = fwd !== 0 || strafe !== 0;
       if (wantsMove && this.seat) this.standUp();
-      const surface = !this.seat && this.y<.3 && (wantsMove || this.speed>.08) ? this.groundKind?.(this.pos.x,this.pos.y) : undefined;
+      const surface = !this.seat && this.y - this.world.groundAt(this.pos.x, this.pos.y) < 0.3 && (wantsMove || this.speed>.08) ? this.groundKind?.(this.pos.x,this.pos.y) : undefined;
       const sliding=surface==='ice' && !this.airborne;
       if ((wantsMove || sliding) && !this.seat) {
         const rx = -fy;
@@ -1796,7 +1971,10 @@ export class WalkController {
         my /= l;
         const target = k.has('ShiftLeft') || k.has('ShiftRight') ? RUN_SPEED : WALK_SPEED;
         const brush = this.world.foliage?.sample(this.pos.x, this.y + this.jumpLift, this.pos.y, 0, RADIUS, RADIUS, 1.7) ?? 0;
-        this.speed += (target * (surface==='sand'?.71:surface==='grass'?.93:1) * (1 - 0.56 * brush) - this.speed) * Math.min(1, dt * 8);
+        // uphill is slower (the hills of the open country)
+        const grade = this.floorCtx || this.jumpLift > 0 ? 0 : this.terrainSlope(this.pos.x, this.pos.y, mx, my);
+        const climb = grade > 0 ? Math.max(0.42, 1 - grade * 0.55) : 1;
+        this.speed += (target * (surface==='sand'?.71:surface==='grass'?.93:1) * climb * (1 - 0.56 * brush) - this.speed) * Math.min(1, dt * 8);
         // Reversing at speed on ice, as opposed to simply coasting.
         const braking = sliding && wantsMove ? -(mx * this.velocity.x + my * this.velocity.y) : 0;
         const prev = { ...this.pos };
@@ -1814,6 +1992,7 @@ export class WalkController {
         }
         this.resolveCollisions(this.pos, RADIUS);
         this.blockBySurfaces(prev, mx, my);
+        if (!upstairs) this.blockByTerrain(prev);
         // never step off the edge of an upper floor
         if (upstairs && this.stairHeight(this.pos, this.y) === null) {
           const lv = upstairs.floors.levels;
@@ -1869,7 +2048,7 @@ export class WalkController {
                 this.landWalker();
               }
             }
-          } else if (targetY < this.y - DROP) {
+          } else if (targetY < this.y - DROP - this.slopeDrop) {
             // stepped off an edge: fall
             this.jumpLift = this.y - targetY;
             this.y = targetY;
@@ -1883,7 +2062,8 @@ export class WalkController {
           if (Math.abs(targetY - this.y) < 0.002) this.y = targetY;
         }
         // arrived on another storey?
-        if (this.floorCtx || this.y < 0.3) {
+        if (this.floorCtx || this.y - this.world.groundAt(this.pos.x, this.pos.y) < 0.3) {
+          // (out of doors is "the ground floor", however high the hill)
           const levelY = this.floorCtx ? this.floorCtx.floors.levels[this.floorCtx.level].y : 0;
           if (Math.abs(levelY - this.lastLevelY) > 1.5) {
             this.lastLevelY = levelY;
@@ -2017,6 +2197,12 @@ export class WalkController {
       // a wall in the way: snap in at once (never see through it); otherwise glide in and out
       this.camDist = blocked && dist < this.camDist ? dist : this.camDist + (dist - this.camDist) * Math.min(1, dt * (dist < this.camDist ? 5 : 3));
       this.camera.position.copy(pivot).addScaledVector(dir, this.camDist);
+      // never under the hillside behind
+      if (this.world.terrain) {
+        const cp = this.camera.position;
+        const low = this.world.groundAt(cp.x, cp.z) + 0.45;
+        if (cp.y < low) cp.y = low;
+      }
       this.camera.lookAt(pivot);
       // squeezed against a wall: hide the body instead of filling the screen with the back of a head
       if (this.camDist < 0.95) ch.root.visible = false;

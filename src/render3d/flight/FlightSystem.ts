@@ -341,6 +341,9 @@ export class FlightSystem implements FlightHooks {
     ground: (x, z, y) => {
       const w = this.env.world();
       let g = w.groundAt(x, z);
+      // a lake or stream of the open country: its water is the surface (floats land on it)
+      const lake = w.terrain?.waterAt(x, z);
+      if (lake && lake.level > g) g = lake.level;
       const top = surfaceTop(w.surfaces, x, z, y + 0.35);
       if (top && top.h > g) g = top.h;
       // flat roofs of the buildings (their boxes) are landing places too

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { cityStreets, cityZones, OLD_TOWN, RING } from '../src/model/city/map';
 import { CITY_SIZE, hasCity, installCity } from '../src/model/city/install';
 import { AIRFIELD_SITE_SIZE } from '../src/model/airfields';
+import { TRAILHEAD, WILDS_SITE_SIZE } from '../src/model/terrain/wilds';
 import { fillZone } from '../src/model/city/fill';
 import { sampleProject } from '../src/model/neighborhood';
 import { emptyProject } from '../src/model/defaults';
@@ -17,6 +18,8 @@ import type { WalkController } from '../src/render3d/WalkController';
 const sample = sampleProject();
 const q = roadQuery(sample.site);
 const zones = cityZones(q.geom);
+/** the ring highway's north side (y) */
+const RING_NORTH = Math.min(...cityStreets().nodes.filter((n) => n.id.startsWith('c-rN')).map((n) => n.y)) + 10;
 
 const area = (p: { x: number; y: number }[]) => p.reduce((s, a, i) => s + a.x * p[(i + 1) % p.length].y - p[(i + 1) % p.length].x * a.y, 0) / 2;
 const edgeDist = (poly: { x: number; y: number }[], x: number, y: number) => {
@@ -34,8 +37,9 @@ const edgeDist = (poly: { x: number; y: number }[], x: number, y: number) => {
 describe('the sample city', () => {
   it('carries the old grid streets on into the city through portals', () => {
     expect(hasCity(sample)).toBe(true);
-    // (the airfields outside the ring highway make the site bigger still: model/airfields.ts)
-    expect(sample.site.size).toBe(Math.max(CITY_SIZE, AIRFIELD_SITE_SIZE));
+    // (the airfields outside the ring highway and the open country round the city make the site bigger
+    // still: model/airfields.ts, model/terrain/wilds.ts)
+    expect(sample.site.size).toBe(Math.max(CITY_SIZE, AIRFIELD_SITE_SIZE, WILDS_SITE_SIZE));
     const portals = new Set(q.geom.portals.map((p) => p.node));
     for (const id of ['c-pN', 'c-pS', 'c-pE1', 'c-pE2', 'c-pE3', 'c-pW1', 'c-pW2', 'c-pW3']) expect(portals.has(id)).toBe(true);
     // the city street that continues a grid street has the grid street's name
@@ -81,6 +85,8 @@ describe('the sample city', () => {
       for (let x = Math.min(...xs); x < Math.max(...xs); x += 3) {
         for (let y = Math.min(...ys); y < Math.max(...ys); y += 3) {
           if (!pointInPolygon(z.polygon, x, y) || edgeDist(z.polygon, x, y) < 0.5) continue;
+          // (the road out to the hills runs north through the forest park beyond the ring: wilds.ts#addNorthRoad)
+          if (z.kind === 'park' && Math.abs(x - TRAILHEAD.x) < 13 && y < RING_NORTH) continue;
           expect(q.kindAt(x, y), `${z.id} at ${x},${y}`).toBeNull();
           expect(q.levelsAt(x, y).length).toBe(0);
           expect(x > OLD_TOWN.x0 && x < OLD_TOWN.x1 && y > OLD_TOWN.y0 && y < OLD_TOWN.y1).toBe(false);
@@ -116,7 +122,7 @@ describe('the sample city', () => {
     expect(installCity(e)).toBe(false);
     // the old neighbourhood's content comes first in the sample
     const cityAt = sample.site.props.findIndex((f) => f.id.startsWith('city-'));
-    expect(sample.site.props.slice(cityAt).every((f) => f.id.startsWith('city-') || f.id.startsWith('air-'))).toBe(true);
+    expect(sample.site.props.slice(cityAt).every((f) => f.id.startsWith('city-') || f.id.startsWith('air-') || f.id.startsWith('wild-'))).toBe(true);
   });
 
   it('survives saving and loading', () => {

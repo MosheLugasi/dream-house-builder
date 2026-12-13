@@ -1,4 +1,5 @@
 import type { StreetNetwork } from './roads/types';
+import type { Terrain } from './terrain/types';
 
 /**
  * Project data model. All lengths are meters, angles radians.
@@ -165,6 +166,11 @@ export interface Site {
   areas: SiteArea[];
   /** street furniture, trees, playground equipment and vehicles, in site coordinates */
   props: FurnitureItem[];
+  /**
+   * hills, mountains, lakes, streams, trails and woods outside the flat city (optional, see
+   * model/terrain/types.ts); heights, surfaces and trees are derived (model/terrain/field.ts)
+   */
+  terrain?: Terrain;
 }
 
 export interface Project {

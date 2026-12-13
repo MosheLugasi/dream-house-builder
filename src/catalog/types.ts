@@ -313,6 +313,25 @@ export interface VehicleSpec {
    * (`AircraftRuntime` in `catalog/items/aircraft/rig.ts`).
    */
   aircraft?: AircraftSpec;
+  /**
+   * Optional: a boat (kind 'other'): it floats on lakes, streams and water areas and is driven by the
+   * boat model (`physics/boat.ts`, run from the walk controller) instead of on wheels. W / S = forward /
+   * back, A / D = turn; the rider gets off at a shore or a pier.
+   */
+  boat?: BoatSpec;
+}
+
+/** How a boat floats and moves (`VehicleSpec.boat`). */
+export interface BoatSpec {
+  /**
+   * 'paddle' (kayak, rowing boat: turns on the spot, glides), 'pedal' (pedal boat), 'motor' (motorboat,
+   * jet ski: rises onto the plane at speed and leaves a wake), 'sail' (the wind decides how fast).
+   */
+  propulsion: 'paddle' | 'pedal' | 'motor' | 'sail';
+  /** how deep the hull goes, m: shallower water stops it (the shore) */
+  draft: number;
+  /** height of the waterline in the model's own coordinates, m (the model's y = 0 is its keel) */
+  waterline: number;
 }
 
 /** Engine sound characters (`VehicleSpec.engine`). */

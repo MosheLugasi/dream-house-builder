@@ -1,0 +1,319 @@
+import * as THREE from 'three';
+import { CHUNK_N, TERRAIN_CHUNK, lakeDist, type TerrainField } from '../../model/terrain/field';
+import { waterMaterial } from '../effects';
+import { setDepthLayer } from '../buildSite';
+import { TerrainMaterial } from './TerrainMaterial';
+import { FOREST_RANGES, TerrainForest } from './TerrainForest';
+
+/**
+ * The terrain in 3D (`Site.terrain` through `TerrainField`): chunks of ground mesh, water surfaces for
+ * the lakes and streams, and the woods (`TerrainForest`).
+ *
+ *  - Level lawn at 0 needs no mesh: the ground plane is there (and the terrain's lawn layer matches it,
+ *    see `TerrainMaterial`), so only chunks with hills, trails or painted surfaces get one.
+ *  - Every such chunk first gets a light far mesh (8 m quads), then – near the camera – the fine one
+ *    the game's heights come from (2 m quads, `TerrainField.chunk`). Skirts hide the cracks where two
+ *    levels meet. The work is spread over the frames (`update(…, budgetMs)`), nearest chunks first.
+ *  - The terrain is drawn a little behind the ground areas and roads in depth (like the ground plane),
+ *    so level ground areas and streets always win where they meet.
+ */
+
+const COARSE_N = 8;
+/** fine meshes within this distance of the camera (m) */
+const FINE_R = { low: 150, normal: 230 } as const;
+const DEPTH = 2.5;
+
+interface ChunkView {
+  ci: number;
+  cj: number;
+  cx: number;
+  cz: number;
+  coarse: THREE.Mesh | null;
+  fine: THREE.Mesh | null;
+}
+
+/** A grid mesh of a chunk (n × n quads, positions in site coordinates) with skirts round its edges. */
+function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array, nrm: Float32Array, w: Uint8Array, skirt: number): THREE.BufferGeometry {
+  const V = n + 1;
+  const S = TERRAIN_CHUNK / n;
+  const edge = 4 * n;
+  const total = V * V + edge + 4;
+  const pos = new Float32Array(total * 3);
+  const nor = new Float32Array(total * 3);
+  const uv = new Float32Array(total * 2);
+  const sa = new Uint8Array(total * 4);
+  const sb = new Uint8Array(total * 4);
+  const put = (k: number, src: number, y: number) => {
+    const i = src % V;
+    const j = Math.floor(src / V);
+    const x = x0 + i * S;
+    const z = y0 + j * S;
+    pos[k * 3] = x;
+    pos[k * 3 + 1] = y;
+    pos[k * 3 + 2] = z;
+    nor[k * 3] = nrm[src * 3];
+    nor[k * 3 + 1] = nrm[src * 3 + 1];
+    nor[k * 3 + 2] = nrm[src * 3 + 2];
+    uv[k * 2] = x;
+    uv[k * 2 + 1] = z;
+    for (let q = 0; q < 4; q++) {
+      sa[k * 4 + q] = w[src * 8 + q];
+      sb[k * 4 + q] = w[src * 8 + 4 + q];
+    }
+  };
+  for (let k = 0; k < V * V; k++) put(k, k, h[k]);
+  const idx: number[] = [];
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const a = j * V + i;
+      const b = a + 1;
+      const c = a + V;
+      const d = c + 1;
+      idx.push(a, d, b, a, c, d);
+    }
+  // skirts: the border vertices again, lowered, joined to the border (facing outwards)
+  let k = V * V;
+  const ring: number[] = [];
+  for (let i = 0; i < n; i++) ring.push(i); // north edge, west → east
+  for (let j = 0; j < n; j++) ring.push(j * V + n); // east edge
+  for (let i = n; i > 0; i--) ring.push(n * V + i); // south edge
+  for (let j = n; j > 0; j--) ring.push(j * V); // west edge
+  const low: number[] = [];
+  for (const src of ring) {
+    put(k, src, h[src] - skirt);
+    low.push(k++);
+  }
+  for (let r = 0; r < ring.length; r++) {
+    const a = ring[r];
+    const b = ring[(r + 1) % ring.length];
+    const la = low[r];
+    const lb = low[(r + 1) % ring.length];
+    // (this winding faces outwards: north edge → −z, and so on round the ring)
+    idx.push(a, b, la, b, lb, la);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, k * 3), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor.subarray(0, k * 3), 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv.subarray(0, k * 2), 2));
+  g.setAttribute('splatA', new THREE.BufferAttribute(sa.subarray(0, k * 4), 4, true));
+  g.setAttribute('splatB', new THREE.BufferAttribute(sb.subarray(0, k * 4), 4, true));
+  g.setIndex(idx);
+  g.computeBoundingSphere();
+  g.computeBoundingBox();
+  return g;
+}
+
+/** The water surfaces: one shape per lake (islands cut out), a ribbon per stream following its level. */
+function waterMeshes(field: TerrainField): THREE.Mesh[] {
+  const out: THREE.Mesh[] = [];
+  const mat = waterMaterial();
+  for (const l of field.lakes) {
+    const shape = new THREE.Shape(l.poly.map((p) => new THREE.Vector2(p.x, p.y)));
+    for (const isl of l.islands ?? []) shape.holes.push(new THREE.Path(isl.map((p) => new THREE.Vector2(p.x, p.y))));
+    // grown a little beyond the outline (hidden under the rising bank) so the shore never shows a gap
+    const g = new THREE.ShapeGeometry(shape, 4);
+    const p = g.attributes.position;
+    const uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i);
+      const y = p.getY(i);
+      p.setXYZ(i, x, l.level, y);
+      uv.setXY(i, x, y);
+    }
+    // (the shape lies in the plan's x–y: turned onto the ground its triangles face down; flip them)
+    const ix = g.index!;
+    for (let i = 0; i < ix.count; i += 3) {
+      const a = ix.getX(i + 1);
+      ix.setX(i + 1, ix.getX(i + 2));
+      ix.setX(i + 2, a);
+    }
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, mat);
+    m.name = `terrain-lake:${l.id}`;
+    m.receiveShadow = true;
+    out.push(m);
+  }
+  for (const s of field.streams) {
+    const L = s.line;
+    const pos: number[] = [];
+    const uvs: number[] = [];
+    const idx: number[] = [];
+    const hw = s.f.w + 1.2;
+    let n = 0;
+    for (let k = 0; k < L.n; k++) {
+      // (inside a lake the lake's water takes over)
+      if (field.lakes.some((l) => lakeDist(l, L.xs[k], L.ys[k]) < -2)) continue;
+      const a = Math.max(0, k - 1);
+      const b = Math.min(L.n - 1, k + 1);
+      let tx = L.xs[b] - L.xs[a];
+      let ty = L.ys[b] - L.ys[a];
+      const tl = Math.hypot(tx, ty) || 1;
+      tx /= tl;
+      ty /= tl;
+      const y = s.level[k];
+      pos.push(L.xs[k] - ty * hw, y, L.ys[k] + tx * hw, L.xs[k] + ty * hw, y, L.ys[k] - tx * hw);
+      uvs.push(L.xs[k] - ty * hw, L.ys[k] + tx * hw, L.xs[k] + ty * hw, L.ys[k] - tx * hw);
+      if (n > 0) {
+        const q = (n - 1) * 2;
+        idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2);
+      }
+      n++;
+    }
+    if (n < 2) continue;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    // (make sure the ribbon faces up whichever way the stream runs)
+    const nr = g.attributes.normal;
+    if (nr.getY(0) < 0) {
+      for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
+      g.setIndex(idx);
+      g.computeVertexNormals();
+    }
+    const m = new THREE.Mesh(g, mat);
+    m.name = `terrain-stream:${s.f.id}`;
+    m.receiveShadow = true;
+    out.push(m);
+  }
+  return out;
+}
+
+export class TerrainView {
+  readonly group = new THREE.Group();
+  private field: TerrainField | null = null;
+  private readonly mat = new TerrainMaterial();
+  private chunks: ChunkView[] = [];
+  private water: THREE.Mesh[] = [];
+  readonly forest = new TerrainForest();
+  private quality: 'low' | 'normal' = 'normal';
+  /** something was built / shown / hidden in the last update (the frame should be drawn) */
+  changed = false;
+
+  constructor() {
+    this.group.name = 'terrain';
+    this.group.add(this.forest.group);
+  }
+
+  get active(): boolean {
+    return !!this.field;
+  }
+
+  setQuality(q: 'low' | 'normal'): void {
+    this.quality = q;
+    this.forest.setRanges(FOREST_RANGES[q]);
+  }
+
+  /** Switch to another terrain (null: none). Cheap when it is the same field. */
+  setField(field: TerrainField | null): void {
+    if (field === this.field) return;
+    this.clear();
+    this.field = field;
+    if (!field) {
+      this.forest.setField(null, []);
+      return;
+    }
+    const C = TERRAIN_CHUNK;
+    const n = Math.ceil(field.half / C);
+    const list: Array<[number, number]> = [];
+    for (let ci = -n; ci < n; ci++)
+      for (let cj = -n; cj < n; cj++) {
+        if (field.isPlain(ci, cj)) continue;
+        list.push([ci, cj]);
+        this.chunks.push({ ci, cj, cx: (ci + 0.5) * C, cz: (cj + 0.5) * C, coarse: null, fine: null });
+      }
+    this.water = waterMeshes(field);
+    for (const m of this.water) this.group.add(m);
+    this.forest.setField(field, list);
+    this.changed = true;
+  }
+
+  private clear(): void {
+    for (const c of this.chunks) {
+      for (const m of [c.coarse, c.fine]) {
+        if (!m) continue;
+        this.group.remove(m);
+        m.geometry.dispose();
+      }
+    }
+    this.chunks = [];
+    for (const m of this.water) {
+      this.group.remove(m);
+      m.geometry.dispose();
+    }
+    this.water = [];
+  }
+
+  private mesh(c: ChunkView, fine: boolean): THREE.Mesh | null {
+    const f = this.field!;
+    let data;
+    if (fine) {
+      const ch = f.chunk(c.ci, c.cj);
+      data = { h: ch.h, nrm: ch.nrm, w: ch.w, flat: ch.flat };
+    } else data = f.sampleChunk(c.ci, c.cj, COARSE_N);
+    if (data.flat) return null;
+    const n = fine ? CHUNK_N : COARSE_N;
+    const g = chunkGeometry(c.ci * TERRAIN_CHUNK, c.cj * TERRAIN_CHUNK, n, data.h, data.nrm, data.w, fine ? 1.2 : 5);
+    const m = new THREE.Mesh(g, this.mat.material);
+    m.name = fine ? 'terrain-fine' : 'terrain-coarse';
+    m.receiveShadow = true;
+    m.castShadow = fine;
+    setDepthLayer(m, DEPTH);
+    m.matrixAutoUpdate = false;
+    this.group.add(m);
+    return m;
+  }
+
+  /**
+   * Build what is missing near the camera (within `budgetMs`), pick each chunk's level of detail and
+   * grow / thin the woods. `ground` = the site's ground finish (the terrain's lawn layer).
+   */
+  update(camera: THREE.Vector3, ground: string, budgetMs: number): void {
+    this.changed = false;
+    if (!this.field) return;
+    this.mat.sync(ground);
+    const t0 = performance.now();
+    const fineR = FINE_R[this.quality];
+    const C = TERRAIN_CHUNK;
+    const dist = (c: ChunkView) => Math.max(0, Math.hypot(c.cx - camera.x, c.cz - camera.z) - C * 0.7);
+    // nearest first
+    const order = this.chunks.map((c) => ({ c, d: dist(c) })).sort((a, b) => a.d - b.d);
+    for (const { c, d } of order) {
+      if (performance.now() - t0 > budgetMs) break;
+      if (d < fineR && !c.fine) {
+        c.fine = this.mesh(c, true);
+        if (!c.fine) c.fine = c.coarse ?? null;
+        this.changed = true;
+      } else if (!c.coarse) {
+        c.coarse = this.mesh(c, false);
+        this.changed = true;
+        if (!c.coarse) c.coarse = new THREE.Mesh(); // (flat after all: nothing to draw)
+      }
+    }
+    for (const { c, d } of order) {
+      // fine meshes far behind are dropped again (memory); the far mesh stands in
+      if (c.fine && c.fine !== c.coarse && d > fineR + 140) {
+        this.group.remove(c.fine);
+        c.fine.geometry.dispose();
+        c.fine = null;
+      }
+      const useFine = !!c.fine && d < fineR + 40;
+      if (c.fine && c.fine.visible !== useFine) {
+        c.fine.visible = useFine;
+        this.changed = true;
+      }
+      if (c.coarse && c.coarse !== c.fine && c.coarse.visible !== !useFine) {
+        c.coarse.visible = !useFine;
+        this.changed = true;
+      }
+    }
+    this.forest.update(camera, Math.max(1, budgetMs * 0.5));
+  }
+
+  dispose(): void {
+    this.clear();
+    this.forest.dispose();
+    this.mat.dispose();
+  }
+}

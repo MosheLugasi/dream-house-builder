@@ -43,6 +43,7 @@ import { PUBLIC } from './items/public';
 import { CITY } from './items/city';
 import { VEHICLES } from './items/vehicles';
 import { AIRCRAFT } from './items/aircraft';
+import { BOATS } from './items/boats';
 import { AIRFIELD } from './items/airfield';
 import { tagVehicleParts } from './items/_vehicleModels';
 import { REAL_PETS } from './items/realpets';
@@ -230,6 +231,7 @@ const RAW: FurnitureDef[] = [
   ...CITY,
   ...VEHICLES,
   ...AIRCRAFT,
+  ...BOATS,
   ...AIRFIELD,
   ...GAME_SIGNS,
   ...GAME_ITEMS_A,

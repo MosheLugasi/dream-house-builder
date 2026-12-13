@@ -61,6 +61,13 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
   (`src/assets/tiers.ts`): every new texture needs a `*-lo.webp` half-size copy (`loader.ts#tieredPath`).
 - Streaming: fetch assets via `loader.ts` (queue in `assets/downloads.ts`; preloads `PRIORITY.ahead`), swap models in with
   `applySoon(fn, placeOf(root))`, never straight from a promise. Offline / installable: `src/pwa/` (build writes `sw.js`).
+- Terrain (optional `Site.terrain`, `model/terrain/`): only features are stored (hills, ridges, flats, lakes, streams, paths,
+  patches, forests); heights, surfaces, water and trees are derived by `TerrainField` (`makeTerrainField(site, geom)`, memoised).
+  The city, roads and areas stay level (`wildness` 0). 3D `render3d/terrain/`, 2D `editor2d/terrainMap.ts`, Rapier heightfields
+  per 64 m chunk in `physics/world.ts`. The sample's open country is `model/terrain/wilds.ts#installWilds` (idempotent).
+- Boats: catalog vehicles with `VehicleSpec.boat` (`catalog/items/boats.ts`), pure `physics/boat.ts`, driven by
+  `WalkController#driveBoat` through `walk.waterAt` (`Engine#waterOf`: terrain water or a painted water area). No Rapier body;
+  exit only near a shore / pier; summoned boats spawn via `vehicleSpots.ts#findWaterSpot`.
 - Streets: grid cells `Site.roads` + the optional network `Site.streets` (curves, junctions, roundabouts, bridges); every consumer
   reads both through `model/roads/query.ts#roadQuery(site)` (ground, lanes, walk decks). 3D `render3d/roads/`, editing `model/roads/edit.ts`.
 - Neighborhood mini-games: `src/game/minigames/` (contract `types.ts`, one folder per game, venues installed into plots by

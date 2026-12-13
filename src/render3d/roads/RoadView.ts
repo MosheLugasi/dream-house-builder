@@ -58,7 +58,7 @@ function merge(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
  * ~3800): a tapered trunk and a crown of folded fronds in three tones, with the catalog's frond and bark
  * materials (the wind sways it the same way). Returns [trunk, frond tone 0, 1, 2] geometries.
  */
-function roadPalmGeoms(): THREE.BufferGeometry[] {
+export function roadPalmGeoms(): THREE.BufferGeometry[] {
   const H = 5.6;
   const prof: Array<[number, number]> = [
     [0.34, 0],

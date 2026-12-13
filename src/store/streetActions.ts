@@ -2,6 +2,7 @@ import { audio } from '../audio';
 import { useProgress } from '../game/progress';
 import { installCity } from '../model/city/install';
 import { installAirfields } from '../model/airfields';
+import { installWilds } from '../model/terrain/wilds';
 import {
   addEdge,
   addNode,
@@ -165,6 +166,8 @@ export function buildCity(): void {
     done = installCity(d);
     // (also for a city grown before there were airfields)
     done = installAirfields(d) || done;
+    // (and for a city grown before there was open country round it)
+    done = installWilds(d) || done;
   });
-  flash(done ? '🏙️ העיר גדלה! כבישים, כיכרות, מחלף, שכונות ושדות תעופה ✈️' : 'העיר כבר כאן');
+  flash(done ? '🏙️ העיר גדלה! כבישים, כיכרות, מחלף, שכונות, שדות תעופה, הרים, אגם ויערות ⛰️' : 'העיר כבר כאן');
 }

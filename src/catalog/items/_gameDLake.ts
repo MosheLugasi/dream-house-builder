@@ -82,7 +82,7 @@ const pier: FurnitureDef = {
 
 /* ------------------------------------------------------------------ rowboat */
 
-function hullGeo(L: number, W: number, H: number): THREE.BufferGeometry {
+export function hullGeo(L: number, W: number, H: number): THREE.BufferGeometry {
   const nu = 18;
   const nv = 10;
   const pos: number[] = [];
@@ -123,11 +123,21 @@ const rowboat: FurnitureDef = {
   tags: ['סירה', 'משוטים', 'אגם', 'דייג'],
   size: { w: 1.4, d: 3.55, h: 0.7 },
   resize: false,
+  noBake: true,
   colors: [slot('hull', 'גוף', '#e9e4d8'), slot('stripe', 'פס', '#c8452f'), slot('wood', 'עץ', '#9b7148')],
-  seats: [
-    { x: 0, z: -0.2, height: 0.34, facing: Math.PI, kind: 'sit' },
-    { x: 0, z: -1.2, height: 0.34, facing: 0, kind: 'sit' },
-  ],
+  // rowed on the lakes and streams (and the fishing lake's water): see catalog/items/boats.ts
+  vehicle: {
+    kind: 'other',
+    maxSpeed: 2,
+    acceleration: 0.8,
+    wheelbase: 2,
+    maxSteer: 0.6,
+    radius: 1.3,
+    rider: { x: 0, y: 0.34, z: -0.2, pose: 'sit', hands: { x: 0.42, y: 0.52, z: 0.2 } },
+    cameraDistance: 5.5,
+    prompt: 'לחתור בסירת המשוטים',
+    boat: { propulsion: 'paddle', draft: 0.25, waterline: 0.16 },
+  },
   build: ({ colors: c }) => {
     const k = new Kit();
     const L = 3.5;

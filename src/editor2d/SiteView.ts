@@ -11,6 +11,8 @@ import { useVehicles } from '../store/vehicles';
 import { nearestEdge, nearestNode } from '../model/roads/edit';
 import { bendStreet, deleteStreet, drawStreet, moveStreetNode, roundaboutAt, streetTarget, type StreetTarget } from '../store/streetActions';
 import { drawStreetNames, drawStreets, drawStreetSelection, streetHandle } from './streets2d';
+import { drawTerrainLines, terrainMap } from './terrainMap';
+import { roadQuery } from '../model/roads/query';
 
 type Drag =
   | { kind: 'pan'; lastX: number; lastY: number }
@@ -637,6 +639,17 @@ export class SiteView {
     ctx.save();
     ctx.translate(this.origin.x, this.origin.y);
     ctx.scale(this.scale, this.scale);
+
+    // the open country round the town: hills, woods, lakes, trails (painted while idle)
+    const field = roadQuery(site).terrain;
+    if (field) {
+      const tm = terrainMap(field);
+      const mid = this.toWorld(this.width / 2, this.height / 2);
+      tm.focus(mid.x, mid.y);
+      tm.draw(ctx);
+      tm.listen(this.requestDraw);
+      drawTerrainLines(ctx, field, this.px(1));
+    }
 
     // ground areas
     for (const a of site.areas) {

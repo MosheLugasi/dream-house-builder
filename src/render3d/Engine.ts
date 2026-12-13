@@ -40,6 +40,7 @@ import { Atmosphere } from './Atmosphere';
 import { BuildingView } from './BuildingView';
 import { buildSite, DEPTH_LAYER, roadPieces, roadSet, setDepthLayer, SIDEWALK_HEIGHT } from './buildSite';
 import { roadQuery, type RoadQuery } from '../model/roads/query';
+import type { TerrainField } from '../model/terrain/field';
 import { RoadView } from './roads/RoadView';
 import { addSurfaces } from './walkSurfaces';
 import { brushAt, updateEffects } from './effects';
@@ -59,7 +60,7 @@ import { randomLook } from './characterTypes';
 import { LightManager, type LampSource } from './LightManager';
 import { collideCircle, emptyWorld, seatsOf, WalkController, type WalkVehicle, type WalkWorld } from './WalkController';
 import { VehicleSummoner } from './VehicleSummoner';
-import { findSpawnSpot } from './vehicleSpots';
+import { findSpawnSpot, findWaterSpot } from './vehicleSpots';
 import { useVehicles, type VehicleRequest } from '../store/vehicles';
 import { Interactions } from './Interactions';
 import { Lifts } from './Lifts';
@@ -81,6 +82,7 @@ import { plantDensity, separatePlants } from '../physics/foliage';
 import { groundKindAt } from './drive/ground';
 import { useDriveSettings } from '../store/driveSettings';
 import { gameTicks } from './gameTicks';
+import { TerrainView } from './terrain/TerrainView';
 export { DAY_MOMENTS, momentOf, type TimeOfDay };
 
 const EMOTES: Record<string, { activity: Activity; seconds: number; text: string }> = {
@@ -157,6 +159,7 @@ export class Engine {
   readonly batches = new StaticBatches();
   private siteGroup: THREE.Group | null = null;
   private siteKey: unknown[] = [];
+  private terrainField: TerrainField | null = null;
   private roads = new Set<string>();
   private selectionBox = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color('#ff8a3d'));
   private ghost: { catalogId: string; holder: THREE.Group } | null = null;
@@ -170,6 +173,8 @@ export class Engine {
   readonly flight: FlightSystem;
   /** farmland round the neighborhood, seen from the air */
   private horizon = new Horizon();
+  /** hills, lakes, streams and woods of the open country (`Site.terrain`) */
+  private terrainView = new TerrainView();
   private mode: Mode = 'plan';
   private running = false;
   private raf = 0;
@@ -280,7 +285,7 @@ export class Engine {
     this.scene.add(this.ground);
     this.scene.add(this.horizon.mesh);
 
-    this.scene.add(this.buildingsGroup, this.props.group, this.plots.group, this.roadView.group);
+    this.scene.add(this.buildingsGroup, this.props.group, this.plots.group, this.roadView.group, this.terrainView.group);
     // placed items are drawn through a few batches (one per material) instead of a draw call per mesh;
     // the batches follow their items right before each render (after the world matrices are updated)
     itemBatches.current = this.batches;
@@ -311,6 +316,10 @@ export class Engine {
       st.setView({ firstPerson: !st.view.firstPerson });
     };
     this.walk.onVehicleParked = (id, x, y, rotation) => updateProp(id, { x, y, rotation }, true);
+    // boats: the water they float on, spray behind them, and a word when there is no shore to step out onto
+    this.walk.waterAt = (x, z) => this.waterOf(x, z);
+    this.walk.onToast = (text) => useWalk.getState().toast(text);
+    this.walk.onWake = (at, count, spread) => this.interactions.particles.emit('water', at, { count, spread });
     // B / "🚗 כלי רכב": the vehicle picker; a choice comes back as a request
     this.walk.onVehicleMenu = () => useVehicles.getState().setOpen(!useVehicles.getState().open);
     const unsubRequests = useVehicles.subscribe((st, prev) => {
@@ -350,13 +359,19 @@ export class Engine {
       const surface = onDeck ? 'asphalt' : rq.kindAt(x, z);
       if (surface === 'sidewalk') return 'stone';
       if (surface === 'median' || surface === 'island') return 'grass';
-      return groundKindAt(useStore.getState().project.site, surface ? 1 : 0, x, z);
+      const site = useStore.getState().project.site;
+      // the open country (where no ground area is drawn): its trails, mud, rock and streams
+      if (!surface && this.rq.terrain && !site.areas.some((a) => x >= Math.min(a.x0, a.x1) && x <= Math.max(a.x0, a.x1) && z >= Math.min(a.y0, a.y1) && z <= Math.max(a.y0, a.y1))) {
+        const wild = this.terrainKind(x, z);
+        if (wild) return wild;
+      }
+      return groundKindAt(site, surface ? 1 : 0, x, z);
     };
     this.drive.repairSpots = () => this.repairSpots();
     this.flight = new FlightSystem({
       strikeProp: (id,vx,vz,mass,y) => this.physics?.strikeProp(id,vx,vz,mass,y) ?? null,
       world: () => this.walk.world,
-      water: (x, z) => groundKindAt(useStore.getState().project.site, 0, x, z) === 'water',
+      water: (x, z) => groundKindAt(useStore.getState().project.site, 0, x, z) === 'water' || !!this.rq.terrain?.waterAt(x, z),
       assist: () => useDriveSettings.getState().assist,
       shake: (a) => this.walk.shakeCamera(a),
       particles: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
@@ -495,6 +510,7 @@ export class Engine {
     for (const v of this.buildings.values()) v.dispose();
     this.plots.dispose();
     this.roadView.dispose();
+    this.terrainView.dispose();
     if (itemBatches.current === this.batches) itemBatches.current = null;
     this.batches.dispose();
     this.realism.dispose();
@@ -519,6 +535,7 @@ export class Engine {
     // far levels of detail sooner and small far items skipped on weaker presets
     this.batches.lodScale = this.realism.preset.lodScale ?? 1;
     this.batches.minSize = this.realism.preset.minItemSize ?? 0.0018;
+    this.terrainView.setQuality(q === 'low' ? 'low' : 'normal');
     useQualityInfo.setState({ preset: q });
   }
 
@@ -638,10 +655,15 @@ export class Engine {
     // flying: the haze and the world's edge move out with height (render/AtmosphericFog.ts), and so does the near plane
     const range = this.mode === 'walk' && this.flight.active ? flightRange(this.camera.position.y, useStore.getState().view.firstPerson) : null;
     if (range) near = range.near;
+    // with open country around the town the view reaches its hills and mountains
+    const wide = this.terrainView.active ? (this.quality === 'low' ? 900 : 1250) : 620;
     const fog = this.scene.fog as THREE.Fog | null;
-    if (fog && 'far' in fog) fog.far = range ? range.fog : 620;
-    this.horizon.update(this.camera, range ? range.fog : this.mode === 'walk' ? 620 : 0, this.groundSize);
-    const far = range ? range.far : 1200;
+    // (looking down on it from the editor's orbit, the haze starts where the view does)
+    const orbit = this.mode === 'walk' || !this.terrainView.active ? 0 : this.camera.position.distanceTo(this.controls.target);
+    const fogFar = range ? Math.max(range.fog, wide) : wide + orbit;
+    if (fog && 'far' in fog) fog.far = fogFar;
+    this.horizon.update(this.camera, range || this.mode === 'walk' ? fogFar : 0, this.groundSize);
+    const far = Math.max(range ? range.far : 1200, fogFar + 250);
     if (Math.abs(near - this.camera.near) > this.camera.near * 0.2 || far !== this.camera.far) {
       this.camera.near = near;
       this.camera.far = far;
@@ -662,6 +684,9 @@ export class Engine {
     // frame, so that a slow device (whose frames are long anyway) does not wait minutes for its trees
     const budget = this.warm.holding ? 12 : Math.min(40, Math.max(3, this.frameMs * 0.1));
     if (pumpAssets(budget, this.camera.position) > 0) this.frameBusy = true;
+    // the terrain's chunks and woods near the camera (a few milliseconds a frame, more while preparing)
+    this.terrainView.update(this.camera.position, this.groundFinish, this.warm.holding ? 14 : Math.min(10, Math.max(2, this.frameMs * 0.08)));
+    if (this.terrainView.changed) this.frameBusy = true;
     // shaders: after a big change everything visible is prepared while the last image stays on screen;
     // anything that appears later waits (hidden) until its shaders are ready
     this.warmTimer -= dt;
@@ -821,6 +846,23 @@ export class Engine {
       y = this.flight.active && this.flight.state && !this.flight.state.onGround ? this.rq.groundAt(from.x, from.y) : cur.holder.position.y;
       heading = opts.heading ?? cur.holder.rotation.y;
       exact = true;
+    }
+    const boat = def.vehicle.boat;
+    if (boat) {
+      // a boat: on the nearest open water (a lake, a stream, a pond), bow out from the shore
+      const spot = findWaterSpot(walk.world, (x, z) => this.waterOf(x, z), { x: from.x, z: from.y, w: def.size.w, d: def.size.d, draft: boat.draft, heading, exact }, 160);
+      if (!spot) {
+        useWalk.getState().toast('🛶 אין כאן מים קרובים – סירות שטות באגם, בנחל או בבריכה');
+        return null;
+      }
+      if (cur) walk.getOut();
+      this.summoner.clear(walk.world);
+      const v = this.summoner.spawn(def, { ...spot, y: spot.y - boat.waterline }, opts.colors);
+      if (!v) return null;
+      this.summoner.extend(walk.world);
+      this.warm.scan(this.scene);
+      if (opts.mount !== false) walk.drive(v);
+      return v;
     }
     if (cur) walk.getOut();
     this.summoner.clear(walk.world);
@@ -1063,15 +1105,46 @@ export class Engine {
         if (balcony) return fromFinish(balconyLook(balcony).floor);
       }
     }
-    if (feetY > 1) return 'wood'; // stairs
-    const kind = feetY < 0.5 ? this.rq.kindAt(x, y) : this.rq.hits(x, y).some((h) => Math.abs(h.top - feetY) < 0.4) ? 'asphalt' : null;
+    // (the height above the ground there: up on a hill is still out of doors)
+    const above = feetY - this.rq.groundAt(x, y);
+    if (above > 1) return 'wood'; // stairs
+    const kind = above < 0.5 ? this.rq.kindAt(x, y) : this.rq.hits(x, y).some((h) => Math.abs(h.top - feetY) < 0.4) ? 'asphalt' : null;
     if (kind === 'sidewalk' || kind === 'island') return 'stone';
     if (kind) return 'asphalt';
     for (let i = project.site.areas.length - 1; i >= 0; i--) {
       const a = project.site.areas[i];
       if (x >= a.x0 && x <= a.x1 && y >= a.y0 && y <= a.y1) return fromFinish(a.finish);
     }
+    const lake = this.rq.terrain?.waterAt(x, y);
+    if (lake && feetY > lake.level + 0.15) return 'wood'; // up on a pier
+    const wild = this.rq.terrain && above < 0.6 ? this.terrainKind(x, y) : null;
+    if (wild) return wild === 'dirt' ? 'sand' : wild === 'grass' ? 'grass' : wild;
     return fromFinish(project.site.ground);
+  }
+
+  /**
+   * What the open country is like underfoot / under a tyre at a point (null: plain lawn, or no terrain):
+   * trails of dirt and sand, mud, rock, snow, the shallow edge of a stream.
+   */
+  private terrainKind(x: number, y: number): 'grass' | 'dirt' | 'sand' | 'stone' | 'water' | null {
+    const t = this.rq.terrain;
+    if (!t) return null;
+    if (t.waterAt(x, y)) return 'water';
+    switch (t.surfaceAt(x, y)) {
+      case 'meadow':
+        return null;
+      case 'dry':
+      case 'forest':
+        return 'grass';
+      case 'dirt':
+      case 'mud':
+        return 'dirt';
+      case 'sand':
+      case 'snow':
+        return 'sand';
+      case 'rock':
+        return 'stone';
+    }
   }
 
   /** Keep the shadow frustum centred on what the camera looks at. */
@@ -1267,10 +1340,24 @@ export class Engine {
       changed = true;
     }
     if (this.roadView.update(project.site)) changed = true;
-    if (this.props.sync(project.site.props, { levelHeight: 2.7, rise: 3, lights: false })) {
+    // the open country: its field follows the terrain and the flat ground the town keeps clear of it
+    this.rq.setTerrain(project.site);
+    const terrainMoved = this.rq.terrain !== this.terrainField;
+    if (terrainMoved) {
+      this.terrainField = this.rq.terrain;
+      this.terrainView.setField(this.rq.terrain);
+      // (the editor's camera may back off far enough to take in the hills around the town)
+      this.controls.maxDistance = this.rq.terrain ? 760 : 420;
       changed = true;
-      // props stand on the ground, which is a little higher on sidewalks
-      for (const e of this.props.entries.values()) e.holder.position.y = e.item.elevation + this.rq.groundAt(e.item.x, e.item.y);
+    }
+    if (this.props.sync(project.site.props, { levelHeight: 2.7, rise: 3, lights: false }) || terrainMoved) {
+      changed = true;
+      // props stand on the ground (a little higher on sidewalks, up on the hills), boats float on the lakes
+      for (const e of this.props.entries.values()) {
+        e.holder.position.y = e.item.elevation + this.propFloor(e.item);
+        // (the item's behaviours put it back at this height when they stop)
+        this.interactions.updateItem(e.item);
+      }
     }
     if (this.plots.update(project.site, project.buildings)) changed = true;
 
@@ -1316,6 +1403,48 @@ export class Engine {
   private syncCount = 0;
   private viewKey = '';
 
+  /**
+   * The floor a site prop stands on: the ground – or, out on a lake or stream of the open country, the
+   * water: boats and floating things on it, piers just above it, reeds rooted a little below.
+   */
+  private propFloor(f: FurnitureItem): number {
+    const t = this.rq.terrain;
+    const def = getFurniture(f.catalogId);
+    const boat = def?.vehicle?.boat;
+    if (boat) {
+      // a boat floats as deep as it sits when it is driven (WalkController.driveBoat)
+      const w = this.waterOf(f.x, f.y);
+      return w ? w.level - boat.waterline : this.rq.groundAt(f.x, f.y);
+    }
+    if (!t) return this.rq.groundAt(f.x, f.y);
+    if (def?.walkable) {
+      // a pier: level with the shore, and above the water all the way out
+      const d = def ? itemSize(def, f).d / 2 : 0;
+      const s = Math.sin(f.rotation);
+      const c = Math.cos(f.rotation);
+      let level = -Infinity;
+      for (const k of [-1, 0, 1]) level = Math.max(level, t.waterAt(f.x - s * d * k, f.y + c * d * k)?.level ?? -Infinity);
+      const g = this.rq.groundAt(f.x, f.y);
+      return level > -Infinity ? Math.max(g, level + 0.22) : g;
+    }
+    const w = t.waterAt(f.x, f.y);
+    if (!w || w.depth < 0.25) return this.rq.groundAt(f.x, f.y);
+    if (def?.vehicle || def?.id === 'rowboat') return w.level - 0.06;
+    if (def?.id === 'lake-reeds') return w.level - 0.25;
+    return w.level;
+  }
+
+  /**
+   * The water at a site point: a lake or stream of the open country, or a painted water area (a pond,
+   * a pool – its surface is the ground there). Null on dry land and on the streets.
+   */
+  private waterOf(x: number, y: number): { level: number; depth: number } | null {
+    const w = this.rq.terrain?.waterAt(x, y);
+    if (w) return w;
+    if (this.rq.onRoad(x, y)) return null;
+    return groundKindAt(useStore.getState().project.site, 0, x, y) === 'water' ? { level: this.rq.groundAt(x, y), depth: 1.5 } : null;
+  }
+
   /** Every lamp that currently exists in the scene, with its position in the world. */
   private collectLamps(): LampSource[] {
     const { project } = useStore.getState();
@@ -1340,7 +1469,7 @@ export class Engine {
         distance: l.distance * Math.sqrt(grow),
       });
     };
-    for (const f of project.site.props) add(f, { x: 0, y: 0, rotation: 0 }, this.rq.groundAt(f.x, f.y), 0, this.props.entries.get(f.id)?.holder);
+    for (const f of project.site.props) add(f, { x: 0, y: 0, rotation: 0 }, this.propFloor(f), 0, this.props.entries.get(f.id)?.holder);
     for (const b of project.buildings) {
       const bv = this.buildings.get(b.id);
       b.levels.forEach((lvl, i) => {
@@ -1361,6 +1490,7 @@ export class Engine {
     const roads = this.roads;
     const rq = this.rq;
     world.groundAt = (x, y) => rq.groundAt(x, y);
+    world.terrain = rq.terrain;
     world.half = project.site.size;
     world.items = [];
     // sidewalks are raised: props standing on them rest on these (physics)
@@ -1469,8 +1599,14 @@ export class Engine {
     const origin = { x: 0, y: 0, rotation: 0 };
     for (const f of project.site.props) {
       const entry = this.props.entries.get(f.id);
-      addItem(f, origin, rq.groundAt(f.x, f.y), null, entry?.holder, null);
+      const floorY = this.propFloor(f);
+      addItem(f, origin, floorY, null, entry?.holder, null);
       const def = getFurniture(f.catalogId);
+      if (def?.walkable && floorY > rq.groundAt(f.x, f.y) + 0.05) {
+        // a pier out over the water: its deck carries the walker
+        const sz = itemSize(def, f);
+        addSurfaces(world, [{ id: f.id, x: f.x, y: f.y, rotation: f.rotation, hw: sz.w / 2, hd: sz.d / 2, y0: floorY + f.elevation, top: 0.1 }]); // (the planks' top, PIER.deckY)
+      }
       // (an aircraft flown away is play state: it is back on its apron / pad next time)
       if (def?.vehicle && entry) world.vehicles.push({ id: f.id, def, holder: entry.holder, ...(def.vehicle.aircraft ? { park: () => {} } : {}) });
     }
