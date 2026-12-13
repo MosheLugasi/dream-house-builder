@@ -197,6 +197,26 @@ describe('automatic quality', () => {
     run(g, 0, 60, 30);
     expect(g.budget.view).toBe(MIN_VIEW);
     expect(g.budget.sim).toBe(MIN_SIM);
+    // the GPU is the cost (little page work): it draws less far but keeps simulating everything
+    const gpu = settled(QUALITY_STEPS.length - 1);
+    run(gpu, 0, 60, 30, [], { cpuMs: 5 });
+    expect(gpu.bottleneck).toBe('gpu');
+    expect(gpu.budget.view).toBe(MIN_VIEW);
+    expect(gpu.budget.sim).toBe(1);
+  });
+
+  it('does not take frames busy compiling or streaming for a slow main thread', () => {
+    const g = settled(1);
+    // a long main thread, but only while shaders compile and models arrive
+    run(g, 0, 50, 6, [], { cpuMs: 45, busy: true });
+    expect(g.budget.sim).toBe(1);
+    expect(g.budget.view).toBe(1);
+    expect(g.level).toBeGreaterThan(1);
+    // the same when the frames are calm: simulate less, draw less far first
+    const h = settled(1);
+    run(h, 0, 50, 3, [], { cpuMs: 45 });
+    expect(h.budget.sim).toBeLessThan(1);
+    expect(h.level).toBe(1);
   });
 
   it('counts 30 frames per second as slow when the device is plugged in', () => {

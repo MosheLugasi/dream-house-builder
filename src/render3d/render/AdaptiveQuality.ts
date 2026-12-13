@@ -323,8 +323,15 @@ export class FrameGovernor {
     const med = median(frames);
     const cpuMed = this.cpus.length >= frames.length / 2 ? median(this.cpus) : undefined;
     const gpuMed = this.gpus.length >= frames.length / 2 ? median(this.gpus) : undefined;
-    // the page's own work is most of the frame: fewer pixels would not help, less work would
-    const cpuBound = cpuMed !== undefined && cpuMed > med * 0.75;
+    // the page's own work is most of the frame: fewer pixels would not help, less work would. Judged on
+    // the calm frames only: shaders compiling or models arriving (the first seconds of a walk) are not
+    // what simulating less or drawing less far would fix
+    let cpuBound = cpuMed !== undefined && cpuMed > med * 0.75;
+    if (cpuBound && this.cpus.length === frames.length) {
+      const calmCpu = this.cpus.filter((_, i) => !this.busy[i]);
+      const calmDt = frames.filter((_, i) => !this.busy[i]);
+      cpuBound = calmCpu.length >= Math.max(2, frames.length / 2) && median(calmCpu) > median(calmDt) * 0.75;
+    }
     // the GPU is what is slow when it says so (timer queries), or when the frame's own main-thread work is
     // well below its interval – unless a lower resolution already failed to help at this level
     let gpuBound = gpuMed !== undefined ? gpuMed > med * 0.7 : cpuMed !== undefined && cpuMed < med * 0.6;
@@ -376,8 +383,8 @@ export class FrameGovernor {
         return true;
       }
       if (this.stepDown(now, very ? 2 : 1)) return true;
-      // at the bottom of the ladder and still slow: draw less far, simulate less
-      if (this.lowerBudget(very)) {
+      // at the bottom of the ladder and still slow: draw less far (and simulate less, unless the GPU is the cost)
+      if (this.lowerBudget(very, this.bottleneck !== 'gpu')) {
         this.pause(now);
         return true;
       }
@@ -438,10 +445,10 @@ export class FrameGovernor {
   }
 
   /** Lower the budget one notch (two when very slow); false when it is at its floor. */
-  private lowerBudget(very: boolean): boolean {
+  private lowerBudget(very: boolean, simToo = true): boolean {
     const n = very ? 2 : 1;
     const view = Math.max(MIN_VIEW, Math.round((this.extraView - 0.12 * n) * 100) / 100);
-    const sim = Math.max(MIN_SIM, Math.round((this.sim - 0.2 * n) * 100) / 100);
+    const sim = simToo ? Math.max(MIN_SIM, Math.round((this.sim - 0.2 * n) * 100) / 100) : this.sim;
     // (the step's own view counts too: the product never goes below the floor)
     const floor = MIN_VIEW / (this.step.view ?? 1);
     const v = Math.max(view, Math.min(1, floor));
