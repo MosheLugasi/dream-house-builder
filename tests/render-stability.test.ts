@@ -84,6 +84,46 @@ describe('static batches', () => {
     expect(batch.instanceCount).toBe(1);
   });
 
+  it('does not draw a batch whose instances are all hidden or too small on the screen', () => {
+    const { scene, item } = make();
+    const b = new StaticBatches();
+    scene.add(b.group);
+    const a = item(0);
+    const c = item(5);
+    scene.updateMatrixWorld();
+    b.add('a', a.holder);
+    b.add('c', c.holder);
+    const batch = b.group.children[0] as THREE.BatchedMesh;
+    const cam = new THREE.PerspectiveCamera();
+    b.sync(cam);
+    expect(batch.visible).toBe(true);
+    a.holder.visible = false;
+    b.sync(cam);
+    expect(batch.visible).toBe(true);
+    c.holder.visible = false;
+    b.sync(cam);
+    expect(batch.visible).toBe(false);
+    expect(b.stats.batches).toBe(0);
+    // one comes back
+    c.holder.visible = true;
+    b.sync(cam);
+    expect(batch.visible).toBe(true);
+    // far away, a few pixels on the screen: culled by size, the batch is skipped
+    b.minSize = 0.01;
+    cam.position.set(0, 0, 5000);
+    cam.updateMatrixWorld();
+    for (let i = 0; i < 40; i++) b.sync(cam);
+    expect(batch.visible).toBe(false);
+    cam.position.set(0, 0, 10);
+    cam.updateMatrixWorld();
+    for (let i = 0; i < 40; i++) b.sync(cam);
+    expect(batch.visible).toBe(true);
+    // a removed instance that was hidden does not count
+    b.remove('a');
+    b.sync(cam);
+    expect(batch.visible).toBe(true);
+  });
+
   it('follows a material swap and gives back meshes someone else shows', () => {
     const { scene, item } = make();
     const b = new StaticBatches();

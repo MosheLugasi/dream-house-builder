@@ -59,6 +59,8 @@ interface Entry extends CullEntry {
   /** the stand-in is shown instead of the object's own meshes */
   standIn: boolean;
   mesh: THREE.Mesh | null;
+  /** the stand-in was made (or could not be): not tried again until the object loses it */
+  made: boolean;
 }
 
 const MARK = 'farCulled';
@@ -94,7 +96,7 @@ export class FarCuller {
     const list: Entry[] = [];
     for (const c of entries) {
       const old = this.byObj.get(c.obj);
-      const e: Entry = old ? Object.assign(old, { r: c.r, minDist: c.minDist, center: c.center, proxy: c.proxy ?? old.proxy }) : { ...c, hidden: false, standIn: false, mesh: null };
+      const e: Entry = old ? Object.assign(old, { r: c.r, minDist: c.minDist, center: c.center, proxy: c.proxy ?? old.proxy }) : { ...c, hidden: false, standIn: false, mesh: null, made: false };
       if (next.has(c.obj)) continue;
       next.set(c.obj, e);
       list.push(e);
@@ -128,19 +130,25 @@ export class FarCuller {
     if (!e.standIn === on) return;
     e.standIn = !on;
     const mesh = e.mesh;
-    for (const c of e.obj.children) {
-      if (c === mesh) continue;
-      if (on) {
-        if (c.userData[DETAIL]) {
+    if (on) {
+      for (const c of e.obj.children) {
+        if (c !== mesh && c.userData[DETAIL]) {
           delete c.userData[DETAIL];
           c.visible = true;
         }
-      } else if (c.visible) {
+      }
+    } else FarCuller.hideDetail(e);
+    if (mesh) mesh.visible = !on;
+  }
+
+  /** Hide the object's own meshes behind its stand-in (also a model that arrived while it shows). */
+  private static hideDetail(e: Entry): void {
+    for (const c of e.obj.children) {
+      if (c !== e.mesh && c.visible) {
         c.visible = false;
         c.userData[DETAIL] = true;
       }
     }
-    if (mesh) mesh.visible = !on;
   }
 
   private recount(): void {
@@ -198,14 +206,24 @@ export class FarCuller {
         }
         changed = true;
       }
-      if (!e.proxy && !e.mesh) continue;
+      // (the object was rebuilt or lost its stand-in: its own meshes again, and a new stand-in when needed)
+      if (e.mesh && e.mesh.parent !== o) {
+        FarCuller.detail(e, true);
+        e.mesh = null;
+        e.made = false;
+        changed = true;
+      }
+      if (!e.mesh && (!e.proxy || e.made)) continue;
       const standIn = d > proxyLimit(e.r, theta, view, e.minDist) * (e.standIn ? 0.92 : 1);
-      if (standIn === e.standIn) continue;
+      if (standIn === e.standIn) {
+        if (standIn) FarCuller.hideDetail(e);
+        continue;
+      }
       if (standIn && !e.mesh) {
         if (built > 0 && now() - t0 > this.buildMs) continue;
         built++;
+        e.made = true;
         const g = e.proxy!();
-        e.proxy = undefined;
         if (!g || !this.material) continue;
         const mesh = new THREE.Mesh(g, this.material);
         mesh.name = 'far-proxy';

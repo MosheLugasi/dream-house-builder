@@ -169,6 +169,12 @@ const cache = new Map<string, THREE.BufferGeometry | null>();
 
 /** The stand-in geometry for a look (`key`: catalog id, colours, size), built from `root` the first time. */
 export function farProxyFor(key: string, root: THREE.Object3D): THREE.BufferGeometry | null {
+  // (by the meshes it has now too: a model that arrived later replaces the placeholder's look)
+  let meshes = 0;
+  root.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh && !o.userData.farProxy) meshes++;
+  });
+  key += '#' + meshes;
   if (cache.has(key)) return cache.get(key)!;
   let g: THREE.BufferGeometry | null = null;
   try {

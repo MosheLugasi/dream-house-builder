@@ -40,6 +40,12 @@ interface Batch {
   /** the colour of the batch's material when the instance colours were computed */
   rep: THREE.Color;
   insts: Set<Inst>;
+  /**
+   * instances shown (not hidden by their holders, not too small on the screen). A batch with none is not
+   * drawn at all: an empty multi-draw still costs its program, uniforms and state in every pass (in the
+   * open country hundreds of them drew nothing, main and shadow pass alike).
+   */
+  shown: number;
 }
 
 interface Inst {
@@ -315,7 +321,7 @@ export class StaticBatches {
       bm.sortObjects = false;
       bm.name = `batch:${material.name || material.type}`;
       const merged = mkey !== material.uuid;
-      b = { key, rest, mesh: bm, geos: new Map(), vcap: verts, icap: index, merged, rep: (material as THREE.MeshStandardMaterial).color?.clone() ?? new THREE.Color(1, 1, 1), insts: new Set() };
+      b = { key, rest, mesh: bm, geos: new Map(), vcap: verts, icap: index, merged, rep: (material as THREE.MeshStandardMaterial).color?.clone() ?? new THREE.Color(1, 1, 1), insts: new Set(), shown: 0 };
       this.batches.set(key, b);
       this.group.add(bm);
       this.onCreate?.(bm);
@@ -365,6 +371,7 @@ export class StaticBatches {
     // (a merged batch always has instance colours: its shader program never changes when one is set)
     if (b.merged) this.setColor(inst);
     b.insts.add(inst);
+    b.shown++;
     this.setMatrix(inst);
     mesh.visible = false;
     return inst;
@@ -380,6 +387,7 @@ export class StaticBatches {
     const b = inst.batch;
     b.mesh.deleteInstance(inst.id);
     b.insts.delete(inst);
+    if (inst.visible) b.shown--;
     const geo = b.geos.get(inst.geometry);
     if (geo && --geo.refs <= 0) {
       b.mesh.deleteGeometry(geo.id);
@@ -542,15 +550,22 @@ export class StaticBatches {
         if (visible !== inst.visible) {
           inst.visible = visible;
           inst.batch.mesh.setVisibleAt(inst.id, visible);
+          inst.batch.shown += visible ? 1 : -1;
         }
         if (visible) meshes++;
       }
       if (moved) this.measure(item);
     }
+    let drawn = 0;
+    for (const b of this.batches.values()) {
+      const on = b.shown > 0;
+      if (b.mesh.visible !== on) b.mesh.visible = on;
+      if (on) drawn++;
+    }
     this.stats.meshes = meshes;
     this.stats.culled = culled;
     this.stats.lodFar = lodFar;
-    this.stats.batches = this.batches.size;
+    this.stats.batches = drawn;
     this.stats.merged = merged;
     this.stats.followed = followed;
   }

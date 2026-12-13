@@ -214,4 +214,39 @@ describe('far stand-ins', () => {
     expect(body.visible).toBe(true);
     expect(made.length).toBe(1);
   });
+
+  it('keeps a model that arrives behind the stand-in hidden, and makes a new stand-in for a rebuilt object', () => {
+    const holder = new THREE.Group();
+    holder.add(new THREE.Mesh(new THREE.BoxGeometry(2, 1.5, 4.5), new THREE.MeshStandardMaterial({ color: '#2e86c1' })));
+    holder.updateMatrixWorld(true);
+    const c = new FarCuller();
+    c.material = farProxyMaterial;
+    const made: THREE.Mesh[] = [];
+    c.onCreate = (m) => made.push(m);
+    c.set([{ obj: holder, r: 2.5, minDist: 45, proxy: () => buildFarProxy(holder) }]);
+    const theta = cullTheta({ quality: 'high', view: 1, height: 2, speed: 0 });
+    const eye = new THREE.Vector3(proxyLimit(2.5, theta, 1, 45) * 1.2, 0, 0);
+    c.update(eye, theta, 1, 1);
+    expect(made.length).toBe(1);
+    // the real model swapped in while the stand-in shows: not drawn on top of it
+    const model = new THREE.Mesh(new THREE.BoxGeometry(2, 1.4, 4.4), new THREE.MeshStandardMaterial());
+    holder.add(model);
+    c.update(eye, theta, 1, 1);
+    expect(model.visible).toBe(false);
+    expect(made[0].visible).toBe(true);
+    // near: it is shown
+    c.update(new THREE.Vector3(10, 0, 0), theta, 1, 1);
+    expect(model.visible).toBe(true);
+    // the object rebuilt (its children replaced): a new stand-in from the new meshes
+    holder.clear();
+    const rebuilt = new THREE.Mesh(new THREE.BoxGeometry(2, 1.5, 4.5), new THREE.MeshStandardMaterial());
+    holder.add(rebuilt);
+    holder.updateMatrixWorld(true);
+    c.update(eye, theta, 1, 1);
+    c.update(eye, theta, 1, 1);
+    expect(made.length).toBe(2);
+    expect(made[1].parent).toBe(holder);
+    expect(made[1].visible).toBe(true);
+    expect(rebuilt.visible).toBe(false);
+  });
 });
