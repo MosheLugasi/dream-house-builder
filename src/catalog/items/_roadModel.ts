@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { hasDom, applySoon, loadGLB, placeOf } from '../../assets/loader';
+import { hasDom, applySoon, assetTier, loadGLB, placeOf } from '../../assets/loader';
 import { M } from '../kit';
 import type { WheelPart } from '../types';
 import { buildingForWarmup, tagVehicleParts } from './_vehicleModels';
@@ -83,7 +83,9 @@ export function fitRoadModel(root: T.Group, model: T.Object3D, seatColor: string
   root.userData.roadModel = 'glb';
 }
 export function loadRoadModel(root: T.Group, seatColor: string) {
-  if (!hasDom || buildingForWarmup()) return;
+  // (light downloads – a slow or metered line: the 2–3 MB studio model is not fetched, the car keeps its
+  // own full geometry, as other vehicles keep their light models)
+  if (!hasDom || buildingForWarmup() || assetTier() === 'lite') return;
   const path = 'vehicles/road/' + root.name + '.glb';
   const model = cached.get(path);
   if (model) {

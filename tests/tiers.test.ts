@@ -219,3 +219,18 @@ describe('aerial perspective', () => {
     expect(hazeAmount(far, 0, 2, near, far)).toBeCloseTo(1, 5);
   });
 });
+
+describe('downloads ahead of need', () => {
+  it('wait on anything but a clearly fast line', async () => {
+    const { parkAhead, AHEAD_MBPS } = await import('../src/assets/tiers');
+    expect(parkAhead('lite', 100)).toBe(true);
+    // a phone hotspot measured at 10 Mbit/s gets the sharp textures, but no idle-time preloads
+    expect(parkAhead('standard', 10)).toBe(true);
+    expect(parkAhead('full', AHEAD_MBPS - 1)).toBe(true);
+    expect(parkAhead('standard', AHEAD_MBPS + 5)).toBe(false);
+    expect(parkAhead('full', 50)).toBe(false);
+    // nothing measured yet: only a tier picked for a fast line preloads
+    expect(parkAhead('standard', null)).toBe(true);
+    expect(parkAhead('full', null)).toBe(false);
+  });
+});

@@ -100,6 +100,21 @@ export function pickAssetTier(net: NetInfo, measuredMbps: number | null, device:
   return tier;
 }
 
+/** measured Mbit/s from which downloads ahead of need (the catalog's models) are fetched in idle time */
+export const AHEAD_MBPS = 16;
+
+/**
+ * Should downloads fetched ahead of need wait until something needs them? On anything but a clearly fast
+ * line, yes: on a phone hotspot (often 8–15 Mbit/s, variable, maybe metered) idle-time preloads of every
+ * vehicle and plant model compete with what the player needs now and spend the data plan on models that
+ * may never be shown. `mbps`: measured (null: not known yet – then only the `full` tier preloads).
+ */
+export function parkAhead(tier: AssetTier, mbps: number | null): boolean {
+  if (tier === 'lite') return true;
+  if (mbps !== null) return mbps < AHEAD_MBPS;
+  return tier !== 'full';
+}
+
 /**
  * The file actually fetched for `path` at a tier: the light tier takes the half-resolution textures
  * (`*-lo.webp`, every set has them), the light car / plant / furniture models and the people's light

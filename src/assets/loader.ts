@@ -18,7 +18,7 @@
 import * as THREE from 'three';
 import type { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DeviceTier } from '../render3d/render/deviceTier';
-import { estimateThroughput, pickAssetTier, readDownloads, readNetInfo, tieredPath as tierPath, ASSET_TIERS, type AssetTier, type Download } from './tiers';
+import { estimateThroughput, parkAhead, pickAssetTier, readDownloads, readNetInfo, tieredPath as tierPath, ASSET_TIERS, type AssetTier, type Download } from './tiers';
 import { DOWNLOAD_LIMIT, DownloadQueue, PRIORITY, defaultPriority, type Priority } from './downloads';
 import { ApplyQueue } from './apply';
 
@@ -73,9 +73,10 @@ export function assetTier(): AssetTier {
 /** Change the asset tier (the engine, once it knows the device and the measured throughput). */
 export function setAssetTier(t: AssetTier): void {
   queue.limit = DOWNLOAD_LIMIT[t];
-  // (on a slow connection, downloads fetched ahead of need wait until something needs them)
-  queue.parkFrom = t === 'lite' ? PRIORITY.ahead : Infinity;
-  queue.bytesTarget = bytesTarget(measuredMbps() ?? rememberedMbps(), t);
+  const mbps = measuredMbps() ?? rememberedMbps();
+  // (unless the line is clearly fast, downloads fetched ahead of need wait until something needs them)
+  queue.parkFrom = parkAhead(t, mbps) && !offlineTier() ? PRIORITY.ahead : Infinity;
+  queue.bytesTarget = bytesTarget(mbps, t);
   if (t === tier) return;
   tier = t;
   for (const l of tierListeners) l(t);
@@ -98,7 +99,7 @@ export function tieredPath(path: string, t: AssetTier = tier): string {
 // ---- downloads -----------------------------------------------------------------------------------
 
 const queue = new DownloadQueue(DOWNLOAD_LIMIT[tier]);
-queue.parkFrom = tier === 'lite' ? PRIORITY.ahead : Infinity;
+queue.parkFrom = parkAhead(tier, hasDom ? rememberedMbps() : null) && !offlineTier() ? PRIORITY.ahead : Infinity;
 
 /**
  * Bytes to keep downloading at once: about two seconds of the line (see `DownloadQueue.bytesTarget`),
