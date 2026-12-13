@@ -39,6 +39,9 @@ export function takePrebuilt(key: string): Object3D | undefined {
  */
 export class Prebuilder {
   private queue: Job[] = [];
+  /** the vehicles' first builds (listVehicles), done before anything else */
+  private vehicles: Job[] = [];
+  private vehiclesListed = false;
   private seen = new Set<string>();
   private handle = 0;
   private project: Project | null = null;
@@ -109,15 +112,21 @@ export class Prebuilder {
     // the building being edited first, then the neighborhood
     for (const b of project.buildings) for (const lvl of b.levels) lvl.furniture.forEach(item);
     project.site.props.forEach(item);
-    // and FIRST, every vehicle once (walk mode builds them all for their shaders, render3d/vehicleWarmup.ts): the
-    // detailed cars' first build lays out their bodies (200–500 ms each), later builds reuse that – done in
-    // the editor's first idle seconds, it is no hitch while walking or driving (an item not prebuilt is only
-    // built when the 3D view opens, behind its loading screen)
-    const vehicles: Job[] = [];
+    this.schedule();
+  }
+
+  /**
+   * List every vehicle once, ahead of the project's items: walk mode builds them all for their shaders
+   * (render3d/vehicleWarmup.ts), and the detailed cars' first build lays out their bodies (200–500 ms
+   * each; later builds reuse that). Done in the editor's first idle seconds – or, if walk mode comes first,
+   * while it prepares (`buildVehicles`) – it is no hitch while walking, driving or flying.
+   */
+  listVehicles(): void {
+    if (this.vehiclesListed) return;
+    this.vehiclesListed = true;
     for (const def of FURNITURE) {
-      if (!def.vehicle || this.seen.has(`v:${def.id}`)) continue;
-      this.seen.add(`v:${def.id}`);
-      vehicles.push(() => {
+      if (!def.vehicle) continue;
+      this.vehicles.push(() => {
         try {
           buildForWarmup(() => def.build({ colors: resolveColors(def) }));
         } catch {
@@ -125,22 +134,43 @@ export class Prebuilder {
         }
       });
     }
-    this.queue.unshift(...vehicles);
     this.schedule();
+  }
+
+  /**
+   * Walk mode is preparing: run the vehicles' first builds not done yet, for about `budgetMs` (at least
+   * one). Returns whether some are left (the engine keeps preparing until none are).
+   */
+  buildVehicles(budgetMs: number): boolean {
+    const t0 = performance.now();
+    while (this.vehicles.length) {
+      this.vehicles.shift()!();
+      this.done++;
+      if (performance.now() - t0 >= budgetMs) break;
+    }
+    return this.vehicles.length > 0;
+  }
+
+  private next(): Job | undefined {
+    return this.vehicles.shift() ?? this.queue.shift();
+  }
+
+  private get left(): number {
+    return this.vehicles.length + this.queue.length;
   }
 
   /** Run jobs for at most `budgetMs` (or until the queue is empty); returns the jobs left. */
   runFor(budgetMs: number): number {
     const t0 = performance.now();
-    while (this.queue.length && performance.now() - t0 < budgetMs) {
-      this.queue.shift()!();
+    while (this.left && performance.now() - t0 < budgetMs) {
+      this.next()!();
       this.done++;
     }
-    return this.queue.length;
+    return this.left;
   }
 
   private schedule(): void {
-    if (this.handle || !this.queue.length || typeof requestIdleCallback !== 'function') return;
+    if (this.handle || !this.left || typeof requestIdleCallback !== 'function') return;
     this.handle = requestIdleCallback((deadline) => {
       this.handle = 0;
       // the player is drawing / dragging: a job (up to ~100 ms) now would make it stutter – wait
@@ -154,9 +184,9 @@ export class Prebuilder {
       }
       // at least one job per slot; another only while a good part of the slot is left
       do {
-        this.queue.shift()!();
+        this.next()!();
         this.done++;
-      } while (this.queue.length && deadline.timeRemaining() > 8);
+      } while (this.left && deadline.timeRemaining() > 8);
       this.schedule();
     });
   }
@@ -192,4 +222,6 @@ export function startPrebuilding(store: { getState(): { project: Project; mode?:
       .then(() => requestIdleCallback(() => holdDownloadsFor(preloadPhysics()), { timeout: 4000 }))
       .catch(() => undefined);
   });
+  // (after the engine's code is asked for: the first idle slot goes to that)
+  prebuilder.listVehicles();
 }

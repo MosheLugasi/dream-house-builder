@@ -3,6 +3,7 @@ import { FrameGovernor, MIN_SIM, MIN_VIEW, QUALITY_STEPS, START_LEVEL, startLeve
 import { Prebuilder } from '../src/render3d/prebuild';
 import { loadQualityChoice } from '../src/store/quality';
 import { sampleProject } from '../src/model/neighborhood';
+import { FURNITURE } from '../src/catalog';
 
 /** feed `seconds` of frames `ms` apart, from `t`; returns the time after the last one */
 function run(g: FrameGovernor, t: number, ms: number, seconds: number, changes: number[] = [], info: FrameInfo = {}): number {
@@ -321,5 +322,22 @@ describe('prebuilding the 3D view', () => {
     p.plan({ ...project });
     expect(p.runFor(0)).toBe(left);
     // (running them needs a browser: the finishes draw their textures on canvases)
+  });
+
+  it('builds every vehicle once, first – or on demand while walk mode prepares', () => {
+    const p = new Prebuilder();
+    p.listVehicles();
+    p.listVehicles();
+    const vehicles = FURNITURE.filter((d) => d.vehicle).length;
+    expect(p.runFor(0)).toBe(vehicles);
+    // at least one per call, whatever the budget
+    expect(p.buildVehicles(0)).toBe(true);
+    expect(p.done).toBe(1);
+    while (p.buildVehicles(1e9));
+    expect(p.done).toBe(vehicles);
+    expect(p.buildVehicles(40)).toBe(false);
+    // the project's items queue behind them as before
+    p.plan(sampleProject());
+    expect(p.runFor(0)).toBeGreaterThan(10);
   });
 });

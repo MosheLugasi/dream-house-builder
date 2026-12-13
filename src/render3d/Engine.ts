@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Realism, snapToShadowTexels } from './render/Realism';
 import { needsUpload, ShaderWarmup } from './render/ShaderWarmup';
 import { warmVehicles } from './vehicleWarmup';
+import { prebuilder } from './prebuild';
 import { FrameGovernor, NEUTRAL_STEP, startLevelFor } from './render/AdaptiveQuality';
 import { benchmarkGpu, collectDeviceInfo, deviceTier, type DeviceInfo, type DeviceTier } from './render/deviceTier';
 import { budget, setBudget } from './render/budget';
@@ -888,8 +889,10 @@ export class Engine {
       this.vehiclesWarm = true;
       warmVehicles(this.warm);
     }
+    // (entering walk mode before the editor's idle time built the vehicles: their first builds, up to half a
+    // second each, are part of the preparing – not hitches once driving: prebuild.ts#buildVehicles)
+    const holding = this.warm.holding || (walking && prebuilder.buildVehicles(40));
     ts = lap('warmup', ts);
-    const holding = this.warm.holding;
     if (holding !== this.preparing) {
       this.preparing = holding;
       this.onPreparing?.(holding);
