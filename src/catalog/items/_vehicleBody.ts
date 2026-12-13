@@ -35,6 +35,13 @@ export interface BodySpec {
   /** how far the bottom of the body side tucks in / how much the shoulder rounds in */
   tuck?: number;
   shoulder?: number;
+  /**
+   * Optional inset of the body side from the full half width at height fraction u (0 underbody, 1 belt). Replaces
+   * tuck / shoulder (and the swept-body crease) for a rounder, barrel-shaped section.
+   */
+  sideInset?: (u: number) => number;
+  /** Optional height fractions (0..1, ascending, 0 first and 1 last) of the body-side rows of a swept body. */
+  sideRows?: number[];
   /** wheel arches: axle z, arch radius, arch centre height */
   wells: Array<{ z: number; r: number; yc: number }>;
   wellDepth: number;
@@ -164,6 +171,7 @@ export function loftBody(spec: BodySpec): BodyGeo {
   };
   const sideProfile = (W: number, yu: number, yb: number, y: number): number => {
     const u = Math.min(1, Math.max(0, (y - yu) / Math.max(0.05, yb - yu)));
+    if (spec.sideInset) return W - spec.sideInset(u);
     const crease = spec.sweep ? 0.013 * Math.exp(-(((u - 0.81) / 0.045) ** 2)) - 0.014 * Math.exp(-(((u - 0.31) / 0.11) ** 2)) : 0;
     return W - tuck * (1 - u) ** 3 - shoulder * u ** 7 + crease;
   };
@@ -178,7 +186,7 @@ export function loftBody(spec: BodySpec): BodyGeo {
     // rows sit at fixed heights (so stripes and lamps stay level); over a wheel arch the lower
     // rows are pushed up and row 0 becomes a narrow lip that follows the arch
     const side: Pt[] = [];
-    const rows = spec.sweep ? [0, 0.07, 0.14, 0.21, 0.245, 0.31, 0.4, 0.55, 0.64, 0.71, 0.755, 0.79, 0.813, 0.88, 0.965, 1] : SIDE_T;
+    const rows = spec.sideRows ?? (spec.sweep ? [0, 0.07, 0.14, 0.21, 0.245, 0.31, 0.4, 0.55, 0.64, 0.71, 0.755, 0.79, 0.813, 0.88, 0.965, 1] : SIDE_T);
     let yPrev = ysb;
     rows.forEach((t, j) => {
       let y = yu + (yb - yu) * t;

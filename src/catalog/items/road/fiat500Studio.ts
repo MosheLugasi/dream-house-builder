@@ -7,7 +7,7 @@ import * as T from 'three';
 import { Kit } from '../../kit';
 import type { BodyGeo } from '../_vehicleBody';
 import type { FiatStudio } from './fiat500';
-import { FIAT } from './fiat500Shape';
+import { COCKPIT, FIAT } from './fiat500Shape';
 
 type XYZ = [number, number, number];
 const TAU = Math.PI * 2;
@@ -261,7 +261,7 @@ function roundVent(f: Kit, r: number) {
   disk(f, r * 0.26, 0.012, m.satin, 0, 0, 0.005, 20);
 }
 
-function dashboard(k: Kit, body: BodyGeo, paint: T.Material) {
+function dashboard(k: Kit, body: BodyGeo, fascia: T.Material) {
   const m = mats();
   const ceil = ceiling(body);
   const { driverX: dx } = FIAT;
@@ -279,14 +279,14 @@ function dashboard(k: Kit, body: BodyGeo, paint: T.Material) {
     [0.7, 0.53, 0.05],
   ]);
   k.geo(pressUnder(moulding(main, -0.69, 0.69, 0.035), ceil, 0.012), m.soft);
-  // the body-colour fascia across the whole dash (rounded ends, thin shadow gap above and below)
+  // the body-colour fascia across the whole dash (smooth solid finish, rounded ends, thin shadow gap above and below)
   const band = roundedSection([
     [faceZ(FASCIA.top) + 0.014, FASCIA.top, 0.004],
     [faceZ(FASCIA.top), FASCIA.top - 0.002, 0.006],
     [faceZ(FASCIA.bottom), FASCIA.bottom + 0.002, 0.006],
     [faceZ(FASCIA.bottom) + 0.014, FASCIA.bottom, 0.004],
   ]);
-  k.geo(moulding(band, -0.655, 0.655, 0.03, 4, 0.006), paint);
+  k.geo(moulding(band, -0.655, 0.655, 0.03, 4, 0.006), fascia);
   // the glovebox lid outlined in the fascia, with its latch
   const lid = roundedSection(
     [
@@ -357,17 +357,18 @@ function dashboard(k: Kit, body: BodyGeo, paint: T.Material) {
   );
   hood.geo(new T.CircleGeometry(0.09, 48).rotateY(Math.PI), m.piano, 0, 0, 0.004);
   ring(hood, 0.081, 0.0032, m.bright, 0, 0, -0.004);
-  const binnacle = k.add(hood.g, dx, 1.0, 0.377);
-  binnacle.rotation.x = 0.2;
+  const binnacle = k.add(hood.g, dx, COCKPIT.dialY, COCKPIT.dialZ);
+  binnacle.rotation.x = COCKPIT.dialTilt;
   // the hood's base blends into the dash top
-  k.rbox(0.2, 0.1, 0.14, 0.03, m.soft, dx, 0.885, 0.45);
+  k.rbox(0.2, 0.1, 0.14, 0.03, m.soft, dx, COCKPIT.dialY - 0.115, 0.45);
 
-  // steering column shroud and stalks (the wheel pivot: (dx, 0.895, 0.25), axis tilted 0.43 rad)
-  const axis = new T.Vector3(0, -Math.sin(0.43), Math.cos(0.43));
-  const hub = new T.Vector3(dx, FIAT.seatY + 0.33, FIAT.hipZ + 0.505);
+  // steering column shroud and stalks (from the wheel pivot along its raked axis)
+  const tilt = COCKPIT.wheelTilt;
+  const axis = new T.Vector3(0, -Math.sin(tilt), Math.cos(tilt));
+  const hub = new T.Vector3(dx, COCKPIT.wheelY, COCKPIT.wheelZ);
   const along = (t: number, up = 0, side = 0): XYZ => {
     const p = hub.clone().addScaledVector(axis, t);
-    return [p.x + side, p.y + up * Math.cos(0.43), p.z + up * Math.sin(0.43)];
+    return [p.x + side, p.y + up * Math.cos(tilt), p.z + up * Math.sin(tilt)];
   };
   k.rod(along(0.07), along(0.3), 0.047, m.soft, 0.06, 24);
   for (const s of [-1, 1]) {
@@ -680,8 +681,11 @@ export function doorTrim(k: Kit, s: number, z0: number, z1: number, front: boole
   }
 }
 
-function cabinTrim(k: Kit) {
+function cabinTrim(k: Kit, body: BodyGeo) {
   const m = mats();
+  const ceil = ceiling(body);
+  // x (side s) a gap inside the body side at (y, z), never further out than `x`
+  const inside = (x: number, y: number, z: number, gap: number) => Math.sign(x) * Math.min(Math.abs(x), body.sideX(z, y) - gap);
   // passenger door card (the driver's rides on the door leaf)
   doorTrim(k, -1, FIAT.door[0] + 0.04, FIAT.door[1] - 0.1, true);
   // rear side trims over the arches, with a small speaker
@@ -690,14 +694,14 @@ function cabinTrim(k: Kit) {
     k.geo(new T.CylinderGeometry(0.05, 0.05, 0.01, 32).rotateZ(Math.PI / 2), m.vent, s * 0.662, 0.79, -0.98);
     ring(k, 0.051, 0.003, m.satin, s * 0.657, 0.79, -0.98).rotation.y = Math.PI / 2;
     // belts from the B-pillar: upper anchor, webbing down to the floor beside the seat, the buckle on the tunnel
-    const top: XYZ = [s * 0.668, 1.2, -0.46];
+    const top: XYZ = [inside(s, 1.2, -0.46, 0.038), 1.2, -0.46];
     k.rbox(0.03, 0.06, 0.045, 0.012, m.soft, ...top);
-    k.rbox(0.012, 0.022, 0.038, 0.004, m.satin, s * 0.655, 1.215, -0.46);
+    k.rbox(0.012, 0.022, 0.038, 0.004, m.satin, top[0] - s * 0.013, 1.215, -0.46);
     ribbon(
       k,
       [
-        [s * 0.65, 1.225, -0.46],
-        [s * 0.655, 0.9, -0.5],
+        [top[0] - s * 0.018, 1.225, -0.46],
+        [inside(s * 0.655, 0.9, -0.5, 0.06), 0.9, -0.5],
         [s * 0.665, 0.55, -0.52],
         [s * 0.665, 0.32, -0.42],
       ],
@@ -707,9 +711,14 @@ function cabinTrim(k: Kit) {
     );
     k.rbox(0.03, 0.1, 0.03, 0.01, m.shell, s * 0.085, 0.43, -0.33).rotation.x = 0.3;
     // sun visors folded against the headliner, a vanity mirror on the passenger's
-    const v = k.rbox(0.34, 0.02, 0.15, 0.01, m.visor, s * 0.33, 1.392, 0.105);
-    v.rotation.x = -0.1;
-    k.rod([s * 0.5, 1.405, 0.17], [s * 0.15, 1.405, 0.17], 0.006, m.visor, 0.006, 8);
+    // (under the headliner, following the roof's crown)
+    const vz = 0.085,
+      yIn = ceil(s * 0.17, vz) - 0.034,
+      yOut = ceil(s * 0.42, vz) - 0.034,
+      lean = (yOut - yIn) / 0.25;
+    const v = k.rbox(0.32, 0.02, 0.15, 0.01, m.visor, s * 0.315, yIn + lean * 0.145 - 0.01, vz);
+    v.rotation.set(-0.1, 0, s * Math.atan(lean), 'ZXY');
+    k.rod([s * 0.47, yIn + lean * 0.3 + 0.012, vz + 0.06], [s * 0.15, yIn + 0.012, vz + 0.06], 0.006, m.visor, 0.006, 8);
   }
   // handbrake between the seats, cup holders ahead of it
   k.rbox(0.2, 0.1, 0.95, 0.04, m.soft, 0, 0.23, -0.075);
@@ -717,15 +726,17 @@ function cabinTrim(k: Kit) {
   k.sphere(0.017, m.piano, 0, 0.425, 0.19, 1, 1, 1.3, 12);
   for (const z of [0.22, 0.3]) k.geo(new T.CylinderGeometry(0.035, 0.03, 0.05, 24, 1, true), m.piano, 0, 0.31, z);
   // dome light and grab handle over the passenger door
-  k.rbox(0.12, 0.012, 0.07, 0.006, m.visor, 0, 1.425, -0.05);
-  k.rbox(0.07, 0.004, 0.035, 0.003, m.ivory, 0, 1.421, -0.05);
+  const dome = ceil(0, -0.05) - 0.03;
+  k.rbox(0.12, 0.012, 0.07, 0.006, m.visor, 0, dome, -0.05);
+  k.rbox(0.07, 0.004, 0.035, 0.003, m.ivory, 0, dome - 0.004, -0.05);
+  // (on the roof rail over the door glass)
   tube(
     k,
     [
-      [-0.64, 1.26, -0.22],
-      [-0.6, 1.23, -0.17],
-      [-0.6, 1.23, -0.02],
-      [-0.64, 1.26, 0.03],
+      [inside(-1, 1.33, -0.22, 0.035), 1.345, -0.22],
+      [inside(-1, 1.33, -0.17, 0.065), 1.32, -0.17],
+      [inside(-1, 1.33, -0.02, 0.065), 1.32, -0.02],
+      [inside(-1, 1.33, 0.03, 0.035), 1.345, 0.03],
     ],
     0.011,
     m.soft,
@@ -766,9 +777,9 @@ export function fiatHandwheel(k: Kit) {
   // padded hub (airbag): a soft rounded block, plain centre
   const hubShape = new T.Shape();
   hubShape.moveTo(-0.06, -0.052);
-  hubShape.bezierCurveTo(-0.075, -0.05, -0.078, 0.03, -0.068, 0.042);
-  hubShape.bezierCurveTo(-0.04, 0.062, 0.04, 0.062, 0.068, 0.042);
-  hubShape.bezierCurveTo(0.078, 0.03, 0.075, -0.05, 0.06, -0.052);
+  hubShape.bezierCurveTo(-0.075, -0.05, -0.078, 0.024, -0.068, 0.034);
+  hubShape.bezierCurveTo(-0.04, 0.05, 0.04, 0.05, 0.068, 0.034);
+  hubShape.bezierCurveTo(0.078, 0.024, 0.075, -0.05, 0.06, -0.052);
   hubShape.bezierCurveTo(0.03, -0.06, -0.03, -0.06, -0.06, -0.052);
   const hub = new T.ExtrudeGeometry(hubShape, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.012, bevelSegments: 5, curveSegments: 16 });
   hub.translate(0, 0, -0.045);
@@ -782,11 +793,11 @@ export function fiatHandwheel(k: Kit) {
 /* ------------------------------------------------------------------ studio */
 
 export const fiatStudio: FiatStudio = {
-  shell(k, body, paint) {
-    dashboard(k, body, paint);
+  shell(k, body, _paint, fascia) {
+    dashboard(k, body, fascia);
     for (const s of [-1, 1]) frontSeat(k, s * FIAT.driverX);
     rearBench(k);
-    cabinTrim(k);
+    cabinTrim(k, body);
   },
   door(k) {
     doorTrim(k, 1, FIAT.door[0] + 0.04, FIAT.door[1] - 0.1, true);

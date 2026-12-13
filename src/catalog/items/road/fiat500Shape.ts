@@ -3,7 +3,7 @@
 // (left), +Y up, origin on the ground under the middle of the body.
 import * as T from 'three';
 import { Kit } from '../../kit';
-import type { BodySpec, Key } from '../_vehicleBody';
+import type { BodyGeo, BodySpec, Key } from '../_vehicleBody';
 import { memo } from '../_vehicleParts';
 
 /**
@@ -31,6 +31,18 @@ export const FIAT = {
   /** driver's door: rear and front (hinge) stations */
   door: [-0.4, 0.705] as [number, number],
 };
+/**
+ * Driver's controls: the wheel hub and its rake, and the round binnacle. The wheel's rim passes just over the
+ * binnacle from the driver's eye, so the whole dial reads through the wheel's upper opening.
+ */
+export const COCKPIT = {
+  wheelY: FIAT.seatY + 0.35,
+  wheelZ: FIAT.hipZ + 0.505,
+  wheelTilt: 0.43,
+  dialY: 0.96,
+  dialZ: FIAT.hipZ + 0.632,
+  dialTilt: 0.2,
+};
 export const F = FIAT.d / 2 - 0.012;
 export const ZF = FIAT.d / 2 - FIAT.overhangF;
 export const ZR = ZF - FIAT.wheelbase;
@@ -57,8 +69,16 @@ export function fiatSweep(x: number, y: number, z: number): number {
   // front: the face stays full down from the clamshell's round leading edge, then tucks under the bumper
   const depth = front
     ? (0.14 * smooth(y, 0.6, 0.9) ** 1.6 + 0.07 * (1 - smooth(y, 0.17, 0.37))) * (1 - 0.45 * u * u)
-    : 0.068 * smooth(y, 0.5, 0.98) + 0.052 * (1 - smooth(y, 0.2, 0.4)) - 0.006 * Math.exp(-(((y - 0.47) / 0.07) ** 2));
+    : tailDepth(y);
   return z - Math.sign(z) * (corner + depth) * t ** 1.38;
+}
+/**
+ * Side view of the tail: the tailgate rolls forward on a 1.75 m radius above the bumper (on into the forward-leaning
+ * rear window), the bumper is fullest at 0.47 m and rounds under on a 0.45 m radius.
+ */
+function tailDepth(y: number): number {
+  const arc = (r: number, d: number) => r - Math.sqrt(Math.max(0, r * r - d * d));
+  return (y > 0.5 ? arc(1.75, y - 0.5) : 0) + (y < 0.47 ? arc(0.45, 0.47 - y) : 0) - 0.006 * Math.exp(-(((y - 0.47) / 0.07) ** 2));
 }
 
 /** A soft dome over the middle of the short bonnet. */
@@ -76,25 +96,42 @@ export function fiatQuarter(z: number): number {
 
 const b = -F,
   f = F;
+/**
+ * Centre line: the roof is one arch from the windscreen header (highest over the front seats) down to the spoiler,
+ * the rear window leans forward about 35° and the tail rolls under; the windscreen is raked about 60° and runs on
+ * into a short bonnet that falls away to the round nose. Stations in the swept ends are placed so that the swept
+ * skin lands on that outline (the sweep pulls them in).
+ */
 export const TOP: Key[] = [
   [b, 0.955],
-  [-1.735, 0.966],
-  [-1.672, 0.995],
-  [-1.575, 1.215],
-  [-1.468, 1.384],
-  [-1.3, 1.447],
-  [-0.85, 1.479],
-  [-0.36, FIAT.h],
-  [0.02, 1.477],
-  [0.215, 1.441],
-  [0.45, 1.292],
-  [0.7, 1.111],
-  [0.905, 0.962],
-  [1.15, 0.93],
-  [1.4, 0.905],
-  [1.6, 0.875],
-  [1.7, 0.845],
-  [f, 0.8],
+  [-1.755, 0.974],
+  [-1.734, 0.995],
+  [-1.7105, 1.035],
+  [-1.6785, 1.08],
+  [-1.615, 1.155],
+  [-1.54, 1.228],
+  [-1.47, 1.3],
+  [-1.42, 1.37],
+  [-1.3, 1.413],
+  [-1.15, 1.444],
+  [-0.95, 1.468],
+  [-0.7, 1.484],
+  [-0.45, FIAT.h],
+  [-0.2, 1.475],
+  [0, 1.457],
+  [0.18, 1.43],
+  [0.45, 1.2725],
+  [0.7, 1.1267],
+  [0.96, 0.975],
+  [1.1, 0.962],
+  [1.25, 0.94],
+  [1.35, 0.918],
+  [1.475, 0.89],
+  [1.603, 0.86],
+  [1.692, 0.83],
+  [1.743, 0.8],
+  [1.766, 0.765],
+  [f, 0.725],
 ];
 export const BELT: Key[] = [
   [b, 0.925],
@@ -104,10 +141,11 @@ export const BELT: Key[] = [
   [-0.4, 0.984],
   [0.4, 0.965],
   [0.66, 0.957],
-  [0.905, 0.908],
-  [1.15, 0.85],
-  [1.45, 0.792],
-  [f, 0.69],
+  [0.96, 0.9],
+  [1.15, 0.855],
+  [1.45, 0.79],
+  [1.65, 0.73],
+  [f, 0.66],
 ];
 /** the LED day lamp ring high on each corner of the clamshell, and the side repeater on the wing */
 export const DRL = { x: 0.556, y: 0.777, rx: 0.058, ry: 0.049 };
@@ -115,12 +153,43 @@ export const REPEATER = { z: 0.84, y: 0.715 };
 /** the clamshell bonnet's front edge across the nose (between the day lamps and the headlamps) and along the wings */
 export const SHUT = { front: 0.712, side: 0.8 };
 /** windscreen base / roof header and rear window top / bottom (stations) */
-export const GLASS = { cowl: 0.905, header: 0.215, rearTop: -1.468, rearLow: -1.672 };
+export const GLASS = { cowl: 0.96, header: 0.18, rearTop: -1.42, rearLow: -1.734 };
+/** greenhouse section: side-glass lean (m per m), roof-rail radius and roof crown */
+export const RAIL = { tumble: 0.4, r: 0.085, crown: 0.045 };
+/**
+ * Body side inset from the full half width by height (0 sill, 1 belt): a barrel section, fullest just above the
+ * wheel centres, tucking under to the sill and rolling in over a round shoulder to the window line.
+ */
+export function fiatSideInset(u: number): number {
+  const um = 0.52;
+  if (u > um) {
+    const q = (u - um) / (1 - um);
+    return 0.056 * q * q + 0.022 * q ** 4;
+  }
+  return 0.062 * ((um - u) / um) ** 2.4;
+}
 /** side glass: door window (front, B-pillar) and the rear quarter window */
 export const SIDE_GLASS: Array<[number, number]> = [
   [0.66, -0.362],
   [-0.452, -1.2],
 ];
+
+/** Inner edge of the roof rail at station z on the +X side (where the windscreen, roof or rear window begins), swept. */
+export function railEdge(body: BodyGeo, z: number): XYZ {
+  const yb = body.beltAt(z),
+    yt = body.topAt(z),
+    hG = yt - yb;
+  const c = Math.min(RAIL.crown, hG * 0.3),
+    rr = Math.min(RAIL.r, hG * 0.45);
+  const x = Math.max(0.01, body.sideX(z, yb) - RAIL.tumble * (hG - c - rr) - rr),
+    y = yt - c;
+  return [x, y, fiatSweep(x, y, z)];
+}
+/** Height of the side glass's top edge above the belt at station z (under the roof rail). */
+export function sideGlassTop(body: BodyGeo, z: number): number {
+  const h = body.topAt(z) - body.beltAt(z);
+  return h - Math.min(RAIL.crown, h * 0.3) - Math.min(RAIL.r, h * 0.45);
+}
 
 export function fiatSpec(): BodySpec {
   const { r } = FIAT.wheel;
@@ -129,7 +198,7 @@ export function fiatSpec(): BodySpec {
     quarter: fiatQuarter,
     sweep: fiatSweep,
     bonnet: fiatBonnet,
-    extraStations: [...FIAT.door, -1.745, -1.715, -1.6, 1.4, 1.44, 1.47, 1.53, 1.58, 1.66, 1.7, 1.735, 1.755, 0.55, 0.8],
+    extraStations: [...FIAT.door, -1.765, -1.745, -1.722, -1.695, -1.65, -1.58, -1.5, 1.4, 1.44, 1.53, 1.58, 1.65, 1.72, 1.755, 0.55, 0.8],
     halfW: HALF,
     zRear: b,
     zFront: f,
@@ -155,11 +224,11 @@ export function fiatSpec(): BodySpec {
     ],
     belt: BELT,
     top: TOP,
-    tumble: 0.3,
-    railR: 0.074,
-    crown: 0.04,
-    shoulder: 0.072,
-    tuck: 0.082,
+    tumble: RAIL.tumble,
+    railR: RAIL.r,
+    crown: RAIL.crown,
+    sideInset: fiatSideInset,
+    sideRows: [0, 0.06, 0.13, 0.21, 0.3, 0.4, 0.5, 0.6, 0.68, 0.75, 0.81, 0.86, 0.905, 0.94, 0.97, 1],
     wells: [ZF, ZR].map((z) => ({ z, r: r + 0.034, yc: r })),
     wellDepth: 0.3,
     liner: [-1.6, 0.95],

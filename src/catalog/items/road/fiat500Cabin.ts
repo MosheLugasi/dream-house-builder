@@ -8,7 +8,7 @@ import type { BodyGeo } from '../_vehicleBody';
 import { VM, latheX, memo, roadWheel, staticPart, type WheelSpec } from '../_vehicleParts';
 import { registerRoadRig, roadGlass, roadPaint, type RoadRig } from '../_roadDetails';
 import { doorDetails, fiatMats, sideWindow, wingMirror } from './fiat500Coach';
-import { DRL, FIAT, REPEATER, SIDE_GLASS, endField, onSurface } from './fiat500Shape';
+import { COCKPIT, DRL, FIAT, REPEATER, SIDE_GLASS, endField, onSurface } from './fiat500Shape';
 
 const TAU = Math.PI * 2;
 export const WHEEL: WheelSpec = { ...FIAT.wheel, style: 'alloy10' };
@@ -174,7 +174,7 @@ export function fiatDoor(root: T.Group, body: BodyGeo, color: string, studio: bo
     doorDetails(k, body, 1, paint);
     wingMirror(k, 1, paint, body);
     if (trim) trim(k, paint);
-    else doorCard(k, 1, (d0 + d1) / 2, d1 - d0 - 0.1, paint);
+    else doorCard(k, 1, (d0 + d1) / 2, d1 - d0 - 0.1, fiatFascia(color));
     return k.g;
   });
   leaf.position.copy(hinge.position).negate();
@@ -196,8 +196,20 @@ function lowSeat(k: Kit, x: number, z: number, y: number, centre: T.Material, fr
   k.box(0.36, y - 0.11 - 0.24, 0.38, VM.cabin('#1b1c1f'), x, 0.24, z + 0.08);
 }
 
+/**
+ * The dash fascia and the door-card panels: body colour, but a smooth solid finish (painted plastic, no metallic
+ * flake). One material per colour; the GLB's `fiat|fascia` slot resolves to it.
+ */
+export function fiatFascia(color: string) {
+  return memo('fiat:fascia|' + color, () => {
+    const m = new T.MeshPhysicalMaterial({ color, roughness: 0.3, metalness: 0.04, clearcoat: 0.7, clearcoatRoughness: 0.07 });
+    m.name = 'fiat|fascia';
+    return m;
+  });
+}
+
 /** The light cabin of the in-game car (studio parts replace it in the GLB). */
-export function lowCabin(k: Kit, paint: T.Material, seats: string) {
+export function lowCabin(k: Kit, fascia: T.Material, seats: string) {
   const { driverX: dx, hipZ: z, seatY: y } = FIAT;
   const dark = VM.cabin('#1c1d21'),
     soft = VM.cabin('#2a2b30');
@@ -207,9 +219,9 @@ export function lowCabin(k: Kit, paint: T.Material, seats: string) {
   // dash top, body-colour fascia spanning the dash, the round binnacle and the centre stack
   k.rbox(1.38, 0.13, 0.24, 0.05, soft, 0, 0.87, z + 0.86);
   k.rbox(1.3, 0.1, 0.2, 0.04, soft, 0, 0.82, z + 1.07);
-  k.rbox(1.3, 0.15, 0.05, 0.03, paint, 0, 0.79, z + 0.75);
-  k.geo(new T.CylinderGeometry(0.1, 0.105, 0.12, 32).rotateX(Math.PI / 2 - 0.2), soft, dx, 1.005, z + 0.69);
-  k.geo(new T.CircleGeometry(0.086, 32).rotateY(Math.PI).rotateX(0.2), VM.cabin('#06080b'), dx, 1.0, z + 0.63);
+  k.rbox(1.3, 0.15, 0.05, 0.03, fascia, 0, 0.79, z + 0.75);
+  k.geo(new T.CylinderGeometry(0.1, 0.105, 0.12, 32).rotateX(Math.PI / 2 - COCKPIT.dialTilt), soft, dx, COCKPIT.dialY + 0.005, z + 0.69);
+  k.geo(new T.CircleGeometry(0.086, 32).rotateY(Math.PI).rotateX(COCKPIT.dialTilt), VM.cabin('#06080b'), dx, COCKPIT.dialY, z + 0.63);
   k.rbox(0.25, 0.4, 0.2, 0.04, dark, 0, 0.5, z + 0.72);
   k.rbox(0.15, 0.09, 0.02, 0.01, VM.cabin('#06080b'), 0, 0.875, z + 0.735);
   for (const s of [-1, 1]) {
@@ -221,11 +233,11 @@ export function lowCabin(k: Kit, paint: T.Material, seats: string) {
   k.sphere(0.028, VM.brushed(), 0, 0.71, z + 0.55, 1, 1, 1, 14);
   k.rbox(0.18, 0.1, 0.4, 0.03, dark, 0, 0.24, z + 0.26);
   // steering column shroud
-  k.rod([dx, y + 0.24, z + 0.62], [dx, y + 0.3, z + 0.5], 0.04, dark, 0.035, 12);
+  k.rod([dx, COCKPIT.wheelY - 0.09, z + 0.62], [dx, COCKPIT.wheelY - 0.03, z + 0.5], 0.04, dark, 0.035, 12);
   for (const s of [-1, 1]) {
     lowSeat(k, s * dx, z, y, centre, frame);
-    doorCard(k, s, -0.45, 0.4, paint);
-    if (s < 0) doorCard(k, s, 0.15, 0.95, paint);
+    doorCard(k, s, -0.45, 0.4, fascia);
+    if (s < 0) doorCard(k, s, 0.15, 0.95, fascia);
   }
   // rear bench with two shaped places
   k.rbox(1.1, 0.12, 0.46, 0.05, frame, 0, y - 0.15, -1.04);
@@ -369,16 +381,16 @@ export function installFiatCabin(root: T.Group, hinge: T.Group, body: BodyGeo) {
     k.geo(new T.TorusGeometry(0.183, 0.016, 12, 64), dark);
     for (const s of [-1, 1]) k.rbox(0.13, 0.04, 0.02, 0.01, dark, s * 0.1, -0.03, 0.005);
     k.rbox(0.04, 0.12, 0.02, 0.01, dark, 0, -0.16, 0.005);
-    k.geo(new T.CylinderGeometry(0.068, 0.07, 0.05, 32).rotateX(Math.PI / 2), dark, 0, -0.01, -0.012);
+    k.geo(new T.CylinderGeometry(0.06, 0.062, 0.05, 32).rotateX(Math.PI / 2), dark, 0, -0.008, -0.012);
     return k.g;
   });
   wheel.rotation.order = 'XYZ';
-  wheel.rotation.x = 0.43;
-  wheel.position.set(dx, y + 0.33, z + 0.505);
+  wheel.rotation.x = COCKPIT.wheelTilt;
+  wheel.position.set(dx, COCKPIT.wheelY, COCKPIT.wheelZ);
   root.add(wheel);
   const panel = new T.Mesh(new T.CircleGeometry(0.078, 48), VM.cabin('#080d12'));
-  panel.position.set(dx, 1.0, z + 0.632);
-  panel.rotation.set(0.2, Math.PI, 0);
+  panel.position.set(dx, COCKPIT.dialY, COCKPIT.dialZ);
+  panel.rotation.set(COCKPIT.dialTilt, Math.PI, 0);
   const consoleScreen = new T.Mesh(new T.PlaneGeometry(0.128, 0.072), VM.cabin('#080d12'));
   consoleScreen.position.set(0, 0.905, z + 0.744);
   consoleScreen.rotation.set(0.18, Math.PI, 0);
@@ -399,10 +411,13 @@ export function installFiatCabin(root: T.Group, hinge: T.Group, body: BodyGeo) {
     m.rotation.y = Math.PI;
     if (side) m.position.set(side * mirrorX, 1.002, mirrorZ - 0.001);
     else {
-      m.position.set(0.02, 1.322, 0.322);
-      const k = new Kit();
-      k.rbox(0.235, 0.072, 0.03, 0.02, VM.cabin('#1c1d20'), 0.02, 1.285, 0.336);
-      k.rod([0.02, 1.33, 0.345], [0.02, 1.4, 0.39], 0.009, VM.cabin('#1c1d20'), 0.013, 10);
+      // glued high on the windscreen by a short stem
+      m.position.set(0.02, 1.29, 0.287);
+      const k = new Kit(),
+        dark = VM.cabin('#1c1d20');
+      k.rbox(0.235, 0.072, 0.03, 0.02, dark, 0.02, 1.254, 0.304);
+      k.rod([0.02, 1.31, 0.312], [0.02, 1.328, 0.343], 0.009, dark, 0.012, 10);
+      k.rbox(0.05, 0.008, 0.035, 0.003, dark, 0.02, 1.326, 0.352).rotation.x = -0.53;
       root.add(k.g);
     }
     if (side === 1) {

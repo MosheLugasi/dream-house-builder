@@ -5,7 +5,24 @@ import * as T from 'three';
 import { Kit } from '../../kit';
 import type { BodyGeo } from '../_vehicleBody';
 import { VM, memo, plate } from '../_vehicleParts';
-import { DRL, FIAT, GLASS, REPEATER, SHUT, SIDE_GLASS, ZF, ZR, endField, fiatQuarter, fiatSweep, onSurface, type XY, type XYZ } from './fiat500Shape';
+import {
+  DRL,
+  FIAT,
+  GLASS,
+  REPEATER,
+  SHUT,
+  SIDE_GLASS,
+  ZF,
+  ZR,
+  endField,
+  fiatQuarter,
+  fiatSweep,
+  onSurface,
+  railEdge,
+  sideGlassTop,
+  type XY,
+  type XYZ,
+} from './fiat500Shape';
 
 const mix = T.MathUtils.lerp,
   smoothstep = T.MathUtils.smoothstep;
@@ -180,7 +197,7 @@ function nose(k: Kit, body: BodyGeo, s: number) {
   }
   k.geo(new T.TubeGeometry(new T.CatmullRomCurve3(shut.map((p) => new T.Vector3(...p))), 120, 0.0034, 5), VM.cabin('#1a1c1f'));
   // washer jets on the bonnet
-  const jz = 1.02;
+  const jz = GLASS.cowl + 0.08;
   k.sphere(0.008, m.grain, s * 0.2, top(0.2, jz) + 0.002, jz, 1.4, 0.6, 1.8, 10);
 }
 
@@ -192,26 +209,38 @@ function tail(k: Kit, body: BodyGeo, s: number, paint: T.Material) {
   // ---- the rear window sits in a body-colour frame (the tailgate's) with a black border
   const glassField = endField('fiat500-rear', [body.paint, body.glass], -1);
   const frame = onSurface(k, glassField, s);
+  // the opening: a rounded trapezoid, its top under the spoiler
+  const low = body.topAt(GLASS.rearLow),
+    high = body.topAt(GLASS.rearTop);
+  const y0 = low + 0.026,
+    y1 = high - 0.062;
   const hole: XY[] = [];
   for (let i = 0; i <= 12; i++) {
     const a = -Math.PI / 2 + (i / 12) * Math.PI;
-    hole.push([0.39 + 0.075 * Math.cos(a) * (a > 0 ? 1 : 1.25), (a > 0 ? 1.27 : 1.075) + 0.075 * Math.sin(a) * (a > 0 ? 1 : 0.75)]);
+    hole.push([(a > 0 ? 0.36 : 0.39) + 0.075 * Math.cos(a) * (a > 0 ? 1 : 1.25), (a > 0 ? y1 - 0.075 : y0 + 0.056) + 0.075 * Math.sin(a) * (a > 0 ? 1 : 0.75)]);
   }
-  const window: XY[] = [[0, 1.02], ...hole.filter((p) => p[1] < 1.17), ...hole.filter((p) => p[1] >= 1.17), [0, 1.345]];
-  // outer edge just past the glass (which narrows as the tailgate rounds into the roof)
-  const edge: XY[] = [[0.705, 0.985], [0.69, 1.05], [0.648, 1.11], [0.627, 1.17], [0.612, 1.23], [0.597, 1.29], [0.58, 1.35], [0.56, 1.382]];
-  frame.face([[0, 0.985], ...edge, [0, 1.382], [0, 1.345], ...[...window].reverse().slice(1, -1), [0, 1.02]], paint, 0.0035, 0.018);
+  const split = (y0 + y1) / 2;
+  const window: XY[] = [[0, y0], ...hole.filter((p) => p[1] < split), ...hole.filter((p) => p[1] >= split), [0, y1]];
+  // outer edge just past the glass: up the roof rail's inner edge, then over the roof's crown above the glass
+  const edge: XY[] = [];
+  for (let i = 0; i <= 14; i++) {
+    const [x, y] = railEdge(body, mix(GLASS.rearLow, GLASS.rearTop, i / 14));
+    edge.push([x + 0.014, i ? y : y - 0.03]);
+  }
+  const [xt, yt] = railEdge(body, GLASS.rearTop);
+  edge.push([xt * 0.6, yt + 0.035], [0.2, high + 0.006]);
+  frame.face([[0, low - 0.03], ...edge, [0, high + 0.012], [0, y1], ...[...window].reverse().slice(1, -1), [0, y0]], paint, 0.0035, 0.018);
   frame.line(window.slice(1, -1), m.gloss, 0.012, 0.0015);
   // ---- the tall rear lamp: red ring around a body-colour centre
-  const outer = rounded(0.588, 0.618, 0.785, 0.93, 0.052, 7);
+  const outer = rounded(0.588, 0.618, 0.77, 0.945, 0.055, 7);
   face(outer, m.gloss, 0.003, 0.012);
-  face(rounded(0.594, 0.624, 0.779, 0.924, 0.048, 7), VM.tailUnit(), 0.0075, 0.01);
+  face(rounded(0.594, 0.624, 0.764, 0.939, 0.05, 7), VM.tailUnit(), 0.0075, 0.01);
   line(outer, m.rubber, 0.004, 0.004, true);
-  const inner = rounded(0.628, 0.676, 0.745, 0.88, 0.03, 6);
+  const inner = rounded(0.628, 0.676, 0.732, 0.893, 0.03, 6);
   face(inner, paint, 0.012, 0.01);
   line(inner, m.chrome, 0.0035, 0.012, true);
-  line(rounded(0.606, 0.636, 0.767, 0.912, 0.04, 7), VM.tail(), 0.0032, 0.011, true);
-  face(rounded(0.632, 0.632, 0.742, 0.663, 0.012, 4), m.amberLens, 0.0095, 0.008);
+  line(rounded(0.606, 0.636, 0.753, 0.926, 0.04, 7), VM.tail(), 0.0032, 0.011, true);
+  face(rounded(0.632, 0.632, 0.73, 0.663, 0.012, 4), m.amberLens, 0.0095, 0.008);
   // ---- tailgate: chrome strip over the number plate, plate recess and its lamp
   face(strip(0.268, 0.778, 0.806, 0.012, 4), m.chrome, 0.006, 0.012);
   face(strip(0.272, 0.582, 0.722, 0.03, 5), m.grain, 0.002, 0.02);
@@ -225,15 +254,15 @@ function tail(k: Kit, body: BodyGeo, s: number, paint: T.Material) {
     0.004,
   );
   face(rounded(0.05, 0.712, 0.1, 0.72, 0.003, 2), m.lens, 0.004, 0.01);
-  // ---- tailgate shut lines (the lamps stay on the body)
-  line(
-    [
-      [0.573, 0.955],
-      [0.574, 0.75],
-      [0.566, 0.6],
-      [0.52, 0.548],
-      [0, 0.545],
-    ],
+  // ---- tailgate shut line (the lamps stay on the body): from under the spoiler down the C-pillar beside the
+  // window frame, in over the lamp, down beside it and across over the bumper
+  const pillar: XY[] = [];
+  for (let i = 0; i <= 10; i++) {
+    const [x, y] = railEdge(body, mix(GLASS.rearTop + 0.02, GLASS.rearLow, i / 10));
+    pillar.push([x + 0.03, y]);
+  }
+  frame.line(
+    [...pillar, [0.6, 0.972], [0.577, 0.955], [0.574, 0.75], [0.566, 0.6], [0.52, 0.548], [0, 0.545]],
     VM.cabin('#24272b'),
     0.0026,
     0.0012,
@@ -269,10 +298,7 @@ function tail(k: Kit, body: BodyGeo, s: number, paint: T.Material) {
 
 /** Window edge on the body side: base (belt) or top (under the roof rail) at station z. */
 export function windowEdge(body: BodyGeo, z: number, top: boolean, s: number, out = 0.003): XYZ {
-  const base = body.beltAt(z),
-    height = body.topAt(z) - base;
-  const rail = height - Math.min(0.04, height * 0.3) - Math.min(0.074, height * 0.45);
-  const y = base + (top ? rail * fiatQuarter(z) : 0);
+  const y = body.beltAt(z) + (top ? sideGlassTop(body, z) * fiatQuarter(z) : 0);
   return [s * (body.sideX(z, y) + out), y, z];
 }
 function tube(k: Kit, pts: XYZ[], r: number, mat: T.Material, radial = 6) {
@@ -341,7 +367,7 @@ export function sideTrim(k: Kit, body: BodyGeo, paint: T.Material) {
           y = Math.sin(t) * R + FIAT.wheel.r,
           dz = Math.cos(t) * R;
         const zz = z + dz;
-        lip.push([s * (body.sideX(zz, y) - 0.003), y, fiatSweep(body.sideX(zz, y), y, zz)]);
+        lip.push([s * (body.sideX(zz, y) - 0.0105), y, fiatSweep(body.sideX(zz, y), y, zz)]);
       }
       tube(k, lip, 0.011, paint);
     }
@@ -360,18 +386,11 @@ export function sideTrim(k: Kit, body: BodyGeo, paint: T.Material) {
       tube(k, ring, 0.0022, VM.cabin('#2a2c30'), 4);
     }
     // windscreen and rear window seals along the A- and C-pillars
-    for (const [from, to] of [
-      [GLASS.header + 0.02, GLASS.cowl - 0.005],
-      [GLASS.rearTop, GLASS.rearLow],
-    ]) {
+    for (const [from, to] of [[GLASS.header + 0.02, GLASS.cowl - 0.005]]) {
       const edge: XYZ[] = [];
       for (let i = 0; i <= 22; i++) {
-        const z = mix(from, to, i / 22);
-        const h = body.topAt(z) - body.beltAt(z);
-        const yb = body.beltAt(z);
-        const rail = yb + h - Math.min(0.04, h * 0.3) - Math.min(0.074, h * 0.45) * 0.4;
-        const x = body.sideX(z, Math.min(rail, yb + h)) - Math.min(0.074, h * 0.45) * 0.9;
-        edge.push([s * Math.max(0.05, x), body.topAt(z) - 0.04 * Math.min(1, (x / 0.6) ** 2) + 0.004, z]);
+        const [x, y, z] = railEdge(body, mix(from, to, i / 22));
+        edge.push([s * (x + 0.002), y + 0.003, z]);
       }
       tube(k, edge, 0.0075, m.seal);
     }
@@ -414,32 +433,36 @@ export function doorDetails(k: Kit, body: BodyGeo, s: number, paint: T.Material)
 function roof(k: Kit, body: BodyGeo, paint: T.Material) {
   const m = fiatMats();
   const top = topProbe(body);
-  const z0 = GLASS.rearTop + 0.04,
-    z1 = GLASS.rearTop - 0.075;
+  const z0 = GLASS.rearTop + 0.04;
   // the spoiler: a body-colour lip that carries the roof on over the rear window
+  // profile (along, up): flush with the roof at its root, thin trailing edge rolled under
+  const L = 0.1;
   const shape = new T.Shape();
-  shape.moveTo(0, 0);
-  shape.bezierCurveTo(0.03, 0.012, 0.075, 0.016, 0.115, 0.004);
-  shape.lineTo(0.112, -0.016);
-  shape.bezierCurveTo(0.07, -0.022, 0.03, -0.018, 0, -0.012);
+  shape.moveTo(0, 0.0015);
+  shape.bezierCurveTo(0.035, 0.003, 0.07, 0.002, L - 0.008, -0.003);
+  shape.quadraticCurveTo(L + 0.002, -0.006, L - 0.002, -0.014);
+  shape.quadraticCurveTo(L - 0.006, -0.02, L - 0.02, -0.02);
+  shape.bezierCurveTo(0.06, -0.021, 0.03, -0.024, 0, -0.03);
   shape.closePath();
-  const half = 0.5;
-  const g = new T.ExtrudeGeometry(shape, { depth: 2 * half, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.03, bevelSegments: 4, curveSegments: 8 });
+  const half = 0.47;
+  const g = new T.ExtrudeGeometry(shape, { depth: 2 * half, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.028, bevelSegments: 4, curveSegments: 8 });
   g.translate(0, 0, -half);
-  // bend it to the roof's crown
+  // bend it to the roof: across on the crown, along on the roof's own slope, curving down a little more
+  const slope = (top(0, z0 + 0.03) - top(0, z0 - 0.03)) / 0.06;
+  const drop = (along: number) => along * slope + 0.6 * along * along;
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const along = p.getX(i),
       across = p.getZ(i);
-    const z = z0 - along;
-    const y = top(0, z0) + p.getY(i) - 0.048 * (across / 0.56) ** 2 - along * 0.18;
-    p.setXYZ(i, across, y, z);
+    p.setXYZ(i, across, top(across, z0) + p.getY(i) - drop(along), z0 - along);
   }
   g.computeVertexNormals();
   k.geo(g, paint);
-  k.rbox(0.36, 0.012, 0.012, 0.004, VM.tail(), 0, top(0, z0) - 0.03, z1 + 0.012);
+  // the third brake lamp set into the spoiler's rolled trailing edge, facing back
+  const lamp = k.rbox(0.28, 0.008, 0.006, 0.003, VM.tail(), 0, top(0, z0) - drop(L) - 0.0135, z0 - L - 0.0005);
+  lamp.rotation.x = -0.5;
   // rear wiper parked on the rear window
-  const wz = GLASS.rearLow + 0.035;
+  const wz = fiatSweep(0, body.topAt(GLASS.rearLow), GLASS.rearLow) + 0.03;
   const hub: XYZ = [0, top(0, wz) + 0.006, wz - 0.01];
   k.sphere(0.016, m.gloss, ...hub, 1, 0.8, 1, 12);
   const arm: XYZ[] = [];
@@ -450,10 +473,10 @@ function roof(k: Kit, body: BodyGeo, paint: T.Material) {
   }
   tube(k, arm, 0.005, m.rubber);
   // short aerial raked back at the rear of the roof
-  const az = -1.2,
+  const az = -1.25,
     ay = top(0, az);
   k.sphere(0.022, m.gloss, 0, ay, az, 1, 0.5, 1.6, 14);
-  k.rod([0, ay + 0.008, az + 0.01], [0, FIAT.h - 0.006, az - 0.2], 0.0045, m.gloss, 0.0025, 6);
+  k.rod([0, ay + 0.008, az + 0.01], [0, FIAT.h - 0.006, az - 0.17], 0.0045, m.gloss, 0.0025, 6);
 }
 
 /** All exterior detail of the shell (the driver's door carries its own: `doorDetails`, `sideWindow`, mirror). */

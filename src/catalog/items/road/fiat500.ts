@@ -11,14 +11,14 @@ import { loftBody, type BodyGeo } from '../_vehicleBody';
 import { driveLamps, ownLamps, vehicleLamps } from '../_vehicleModels';
 import { VM, memo, mountWheel, staticPart } from '../_vehicleParts';
 import { coachwork } from './fiat500Coach';
-import { WHEEL, fiatBrakes, fiatDoor, fiatWheel, installFiatCabin, lowCabin } from './fiat500Cabin';
-import { FIAT, ZF, ZR, fiatSpec } from './fiat500Shape';
+import { WHEEL, fiatBrakes, fiatDoor, fiatFascia, fiatWheel, installFiatCabin, lowCabin } from './fiat500Cabin';
+import { FIAT, GLASS, ZF, ZR, fiatSpec } from './fiat500Shape';
 
 export const fiatLoft = (): BodyGeo => memo('loft|' + FIAT.id, () => loftBody(fiatSpec()));
 
 /** Close-range parts that only live in the GLB (`tools/assets/road/fiat500.mjs`). */
 export interface FiatStudio {
-  shell(k: Kit, body: BodyGeo, paint: T.Material): void;
+  shell(k: Kit, body: BodyGeo, paint: T.Material, fascia: T.Material): void;
   door(k: Kit, paint: T.Material): void;
 }
 
@@ -40,8 +40,9 @@ export function fiat500Car(studio?: FiatStudio): FurnitureDef {
     k.geo(body.dark, VM.trim());
     k.geo(body.liner, VM.liner('#d9d5cc'));
     coachwork(k, body, paint);
-    if (studio) studio.shell(k, body, paint);
-    else lowCabin(k, paint, c.seats);
+    const fascia = fiatFascia(c.body);
+    if (studio) studio.shell(k, body, paint, fascia);
+    else lowCabin(k, fascia, c.seats);
     return k.g;
   }
   return {
@@ -66,7 +67,7 @@ export function fiat500Car(studio?: FiatStudio): FurnitureDef {
       radius: 1,
       cameraDistance: 6.4,
       prompt: 'לנהוג בפיאט',
-      rider: { x: driverX, y: seatY, z: hipZ, pose: 'sit', hands: { x: 0.16, y: seatY + 0.37, z: hipZ + 0.52 } },
+      rider: { x: driverX, y: seatY, z: hipZ, pose: 'sit', hands: { x: 0.16, y: seatY + 0.39, z: hipZ + 0.52 } },
     },
     build: ({ colors }) => {
       const root = new T.Group();
@@ -92,10 +93,10 @@ export function fiat500Car(studio?: FiatStudio): FurnitureDef {
     draw2d: (ctx, c) =>
       sym(ctx, () =>
         carPlan(ctx, c.body, w, d, {
-          cowl: 0.9,
-          roofF: 0.21,
-          roofR: -1.46,
-          tail: -1.68,
+          cowl: GLASS.cowl,
+          roofF: GLASS.header,
+          roofR: GLASS.rearTop,
+          tail: -1.675,
           zf: ZF,
           zr: ZR,
           wheelR: WHEEL.r,
