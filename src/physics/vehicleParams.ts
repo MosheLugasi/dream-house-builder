@@ -195,6 +195,20 @@ const TUNE: Record<VehicleClass, ClassTune> = {
 export const MODEL_TUNE: Readonly<Record<string, Partial<ClassTune> & { track?: number }>> = {
   'car-mustang-gt-2022': { wheel: 0.35, track: 1.6, front: 0.54, gears: 10, redline: 7500, area: 2.19, cd: 0.35, cg: 0.52 },
   'car-superb-2021': { wheel: 0.331, track: 1.58, gears: 7, redline: 6500, shift: 0.12, area: 2.27, cd: 0.27 },
+  // Fiat 500 1.2 8V 69 hp (2016): 185/55 R15 (r 0.292 m), track 1.413 / 1.407 m, ~62 % on the front axle, tall body
+  // (CG ~0.55 m), 5-speed manual C514 (3.909 … 0.897: spread 4.36), 6250 rpm cut, manual shifts ~0.3 s,
+  // Cd 0.33 (Fiat: 0.325–0.332) on ~2.04 m²; MacPherson / torsion beam: soft, pitches and leans, mild understeer.
+  'car-fiat500-2016': { wheel: 0.292, track: 1.413, front: 0.62, cg: 0.55, gears: 5, spread: 4.36, redline: 6250, shift: 0.3, area: 2.04, cd: 0.33, mu: 0.97, rollFront: 0.63, steerRate: 2.6, pitchGain: 0.011, rollGain: 0.0135 },
+  // Mazda MX-5 ND2 2.0 Skyactiv-G (2019+): 184 PS / 205 Nm, 1060 kg, 52 : 48 empty (Mazda: 50 : 50 with driver),
+  // 205/45 R17 (r 0.308 m), track 1.495 / 1.505 m, CG ~0.44 m (estimate: lower than the NC's ~0.47), 6-speed manual
+  // 3.709 … 0.832 (spread 4.46), 7500 rpm, manual shifts ~0.25 s, Cd 0.33 on ~1.8 m²; double wishbone / multi-link
+  // with soft springs: quick turn-in, noticeable roll, a light tail that steps out on throttle (LSD).
+  'car-mx5-2019': { wheel: 0.308, track: 1.5, front: 0.52, cg: 0.44, gears: 6, spread: 4.46, idle: 750, redline: 7500, shift: 0.25, area: 1.8, cd: 0.33, mu: 1.1, rollFront: 0.56, steerRate: 3.2, pitchGain: 0.0075, rollGain: 0.0095, yaw: 0.88 },
+  // Defender 110 D300 (LR MY2021 spec): 255/60 R20 (r 0.407), track 1704 (front 1706 / rear 1702), ~51 % front,
+  // Ingenium 3.0 I6 diesel 300 PS @ 4000, 650 Nm @ 1500–2500, limiter ~4600 (assumed), ZF 8-speed (the model pins top
+  // gear to the top speed, so first / top = 4.7 puts first at ~42 km/h like the real 4.71 ratio), Cd 0.38, A ≈ 3.2 m²
+  // (1996 × 1967 less the gaps under it), CG ~0.74 m (estimated), air springs, low range and locking diffs: offroad 0.8.
+  'car-defender110-2020': { wheel: 0.407, track: 1.704, front: 0.51, cg: 0.74, gears: 8, spread: 4.7, idle: 750, redline: 4600, shift: 0.2, area: 3.2, cd: 0.38, offroad: 0.8, springHz: 1.15, rollGain: 0.019, pitchGain: 0.013 },
 };
 
 /** petrol engine: torque builds to a plateau in the mid range, falls off towards the limiter */
@@ -264,6 +278,9 @@ export const PERF: Readonly<Record<string, VehiclePerf>> = {
   'car-compact': { top: 170, to: [100, 12] },
   'car-mustang-gt-2022': { top: 250, to: [100, 4.6] },
   'car-superb-2021': { top: 242, to: [100, 7.7] },
+  'car-fiat500-2016': { top: 160, to: [100, 12.9] }, // Fiat: 1.2 8V 69 hp manual
+  'car-mx5-2019': { top: 219, to: [100, 6.5] }, // Mazda: ND2 2.0 184 PS, 6-speed manual
+  'car-defender110-2020': { top: 191, to: [100, 7.0] }, // LR MY2021 D300 110: 0–100 km/h 7.0 s (0–60 mph 6.7 s), 191 km/h
   'car-family': { top: 180, to: [100, 10.5] },
   'car-taxi': { top: 180, to: [100, 10.8] },
   'car-police': { top: 200, to: [100, 8.8] },

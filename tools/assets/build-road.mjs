@@ -53,10 +53,15 @@ try {
       handwheel: (k) => handwheel(k, gt),
       plate: gt ? [0.412, 0.562] : [0.461, 0.627],
     })),
+    ...(await import('./road/fiat500.mjs')).recipes(load),
+    ...(await (await import('./road/mx5.mjs')).recipes(load)),
+    ...(await (await import('./road/defender.mjs')).recipes(load)),
   ];
   // `npm run cars -- fiat` rebuilds only the cars whose id contains "fiat".
   const only = process.argv[2];
-  for (const recipe of recipes) {
+  for (const entry of recipes) {
+    // a recipe may arrive as a promise when it loads its car's modules through `load`
+    const recipe = await entry;
     const car = recipe.car(true);
     if (only && !car.id.includes(only)) continue;
     const obj = car.build({ colors: recipe.colors });

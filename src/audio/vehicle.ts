@@ -31,7 +31,7 @@ function wobble(p: Patch, target: GainNode, cutoff: number, depth: number): void
 }
 
 /** Combustion engine voices (`VehicleSound.engine`, or the default of a kind). */
-type Voice = 'v8' | 'tsi' | 'car' | 'bus' | 'truck' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad';
+type Voice = 'v8' | 'tsi' | 'car' | 'bus' | 'truck' | 'moped' | 'sport' | 'vtwin' | 'dirt' | 'kart' | 'quad' | ModelVoice;
 
 interface EngineCfg {
   /** firing frequency at idle / at the redline, Hz */
@@ -64,7 +64,30 @@ interface EngineCfg {
   vmax?: number;
 }
 
+// ---- Fiat 500 1.2 8V (FIRE 1242 cc, two valves per cylinder): a small, buzzy, slightly raspy four with little bass.
+// Combustion frequency 4 × rpm / 120: ~26 Hz at its 780 rpm idle, 208 Hz at the 6250 rpm cut.
+const FIRE: EngineCfg = {
+  idle: 26, top: 208, lp0: 470, lpT: 860, lpR: 640, sub: 0.09, hp: 96, gears: [8, 15, 23, 32, 42], tyre: 600, body: 610, level: 0.16, clatter: 0.17, detune: 7, tame: 2700, clatterF: 2050,
+  pulse: { gain: 0.3, hp: 170, res: [[360, 3, 0.5], [880, 3, 0.42], [1700, 3, 0.18]] },
+};
+
+/* ---- voices of single detailed road car models (followed by the simulation's revs, like 'v8' / 'tsi') ---- */
+type ModelVoice = 'skyactiv' | 'fire' | 'd6';
+const MODEL_ENGINES: Record<ModelVoice, EngineCfg> = {
+  fire: FIRE,
+  // Mazda MX-5 ND2: naturally aspirated 2.0 in-line four, 750 – 7500 rpm (25 – 250 Hz firing): a clean, rising
+  // intake howl with a light raspy edge near the redline
+  skyactiv: { idle: 25, top: 250, lp0: 520, lpT: 1150, lpR: 1050, sub: 0.14, hp: 70, gears: [8, 16, 25, 37, 49], tyre: 600, body: 640, level: 0.18, clatter: 0.07, detune: 6, tame: 3600, clatterF: 2300, saw: 0.62,
+    pulse: { gain: 0.28, hp: 140, res: [[300, 3, 0.55], [720, 3, 0.42], [1550, 3, 0.18]] } },
+  // Land Rover Defender D300: 3.0 inline-six diesel, firing rate rpm × 6 / 120 (idle 750 rpm = 37.5 Hz, 4600 rpm
+  // limiter = 230 Hz): a smooth six-cylinder hum, the diesel knock in the clatter band, eight close gears
+  d6: { idle: 37.5, top: 230, lp0: 330, lpT: 640, lpR: 420, sub: 0.38, hp: 45, gears: [7, 13, 19, 26, 34, 43, 53], tyre: 520, body: 300, level: 0.19, clatter: 0.34, detune: 7, tame: 1900, clatterF: 1250, saw: 0.6,
+    pulse: { gain: 0.3, hp: 70, res: [[180, 3, 0.6], [420, 3, 0.45], [1100, 3, 0.2]] } },
+};
+const SIM_VOICES: ReadonlySet<string> = new Set(['v8', 'tsi', ...Object.keys(MODEL_ENGINES)]);
+
 const ENGINES: Record<Voice, EngineCfg> = {
+  ...MODEL_ENGINES,
   // Four-stroke combustion frequency = rpm × cylinders / 120.
   v8: { idle: 63, top: 500, lp0: 380, lpT: 1350, lpR: 880, sub: 0.63, hp: 38, gears: [8, 16, 25, 37, 49], tyre: 680, body: 320, level: 0.21, clatter: 0.14, detune: 11, tame: 3450, clatterF: 1330, saw: 0.72,
     pulse: { gain: 0.42, hp: 90, res: [[135, 3, 0.68], [350, 4, 0.44], [870, 3, 0.24]] } },
@@ -204,7 +227,7 @@ function engine(g: Graph, voice: Voice, out: AudioNode): Model {
         rpm = Math.max(rpm, throttle * 0.38) + throttle * 0.06;
         rpm = clamp(rpm, 0, 1.1);
       }
-      const f = simRpm !== undefined && (voice === 'v8' || voice === 'tsi') ? Math.max(16, C.top * simRpm) : C.idle + (C.top - C.idle) * rpm;
+      const f = simRpm !== undefined && SIM_VOICES.has(voice) ? Math.max(16, C.top * simRpm) : C.idle + (C.top - C.idle) * rpm;
       sF[0].set(f, now);
       sF[1].set(f, now);
       sF[2].set(f / 2, now);
@@ -402,6 +425,9 @@ function scooter(g: Graph, out: AudioNode): Model {
 export const MODEL_VOICE: Readonly<Record<string, string>> = {
   'car-mustang-gt-2022': 'v8',
   'car-superb-2021': 'tsi',
+  'car-fiat500-2016': 'fire',
+  'car-mx5-2019': 'skyactiv',
+  'car-defender110-2020': 'd6',
 };
 
 /** Which synthesized voice plays a vehicle sound. */

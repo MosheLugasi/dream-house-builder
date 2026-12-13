@@ -55,6 +55,18 @@ export function isRepairSpot(def: FurnitureDef): boolean {
   return /garage|gas-station|petrol|fuel|car-wash|mechanic/.test(def.id) || (def.tags ?? []).some((t) => t === 'מוסך' || t === 'תחנת דלק');
 }
 
+/**
+ * The door mirror heads of the detailed road cars (vehicle-local centre height and z; one row per car), so a side hit
+ * can knock one off. The cut box spans the outer 0.19 m of `def.size.w` (the width over the mirrors).
+ */
+export const DOOR_MIRRORS: Readonly<Record<string, { y: number; z: number }>> = {
+  'car-mustang-gt-2022': { y: 1, z: 0.565 },
+  'car-superb-2021': { y: 1, z: 0.884 },
+  'car-fiat500-2016': { y: 1.002, z: 0.61 },
+  'car-mx5-2019': { y: 0.923, z: 0.375 },
+  'car-defender110-2020': { y: 1.3, z: 0.93 },
+};
+
 export class DriveSystem {
   readonly group = new THREE.Group();
   readonly skids = new SkidMarks();
@@ -92,12 +104,13 @@ export class DriveSystem {
     const opts = optionsOf(w.cls);
     const hit = applyImpact(w.state, view.dims, { x: tmp.x, y: tmp.y - view.bottom, z: tmp.z, dv: e.dv, otherMaterial: e.otherMaterial }, opts);
     if (hit.amount > 0.3 && (hit.zone === 'left' || hit.zone === 'right')) {
-      const id = w.v.def.id;
-      if (id === 'car-mustang-gt-2022' || id === 'car-superb-2021') {
-        const z = id === 'car-mustang-gt-2022' ? 0.565 : 0.884;
-        if (Math.abs(tmp.z - z) < 0.28 + hit.amount * 0.5 && Math.abs(tmp.y - 1) < 0.55) {
+      const mirror = DOOR_MIRRORS[w.v.def.id];
+      if (mirror) {
+        const { y, z } = mirror,
+          width = w.v.def.size.w;
+        if (Math.abs(tmp.z - z) < 0.28 + hit.amount * 0.5 && Math.abs(tmp.y - y) < 0.55) {
           const velocity = this.walk.currentVehicle === w.v ? this.walk.motorDriver?.vel : null;
-          view.dropMirror(tmp.x > 0 ? 1 : -1, z, w.v.def.size.w, velocity?.vx ?? 0, velocity?.vz ?? 0);
+          view.dropMirror(tmp.x > 0 ? 1 : -1, z, width, velocity?.vx ?? 0, velocity?.vz ?? 0, y);
         }
       }
     }

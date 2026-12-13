@@ -3,6 +3,7 @@ import { Mesh, Vector3, Raycaster, Group, LOD, PerspectiveCamera } from 'three';
 import { getFurniture, resolveColors } from '../src/catalog';
 import { cars } from '../src/dev/driveCourse';
 import { roadRig } from '../src/catalog/items/_roadDetails';
+import { vehicleParams } from '../src/physics/vehicleParams';
 
 describe.each(cars)('%s exterior', (id) => {
   const def = getFurniture(id)!;
@@ -20,10 +21,13 @@ describe.each(cars)('%s exterior', (id) => {
       return hit.point;
     };
     for (const s of [-1, 1]) {
-      const depth = (x: number) => s * ray(new Vector3(x, 0.634, s * 4), new Vector3(0, 0, -s)).z;
+      // at bumper / lamp height (lower on a low roadster)
+      const y = Math.min(0.634, 0.46 * def.size.h);
+      const depth = (x: number) => s * ray(new Vector3(x, y, s * 4), new Vector3(0, 0, -s)).z;
       expect(depth(0) - depth(0.8)).toBeGreaterThan(0.076);
       const side = ray(new Vector3(2 * s, 0.59, 0.25), new Vector3(-s, 0, 0));
-      expect(s * side.x).toBeGreaterThan(0.84);
+      // the body side stands well outside the tyres (narrow cars included)
+      expect(s * side.x).toBeGreaterThan(vehicleParams(def)!.track / 2 + 0.08);
     }
     const rig = roadRig(root)!;
     rig.key('KeyO', 0);

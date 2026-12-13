@@ -2228,7 +2228,8 @@ export class WalkController {
     else if (this.vehicle) {
       const hand = this.motor?.handbrake ? (this.motor.p.twoWheels ? ' · רווח בלם אחורי' : ' · רווח בלם יד') : '';
       // (the repair is offered as an action button: "🔧 תיקון", also X)
-      hint = `W/S גז ובלם · A/D היגוי${hand} · H צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q מנגינה' : ' · Q סירנה') : ''} · R ייצוב · E לרדת`;
+      const extra = roadRig(this.vehicle.holder)?.hint;
+      hint = `W/S גז ובלם · A/D היגוי${hand} · H צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q מנגינה' : ' · Q סירנה') : ''}${extra ? ' · ' + extra : ''} · R ייצוב · E לרדת`;
     }
     else if (this.seat) hint = 'לחצו E כדי לקום';
     else {

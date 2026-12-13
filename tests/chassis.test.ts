@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { getFurniture } from '../src/catalog';
 import { cars, driveCourse } from '../src/dev/driveCourse';
+import { perfOf } from '../src/physics/vehicleParams';
 
 const gas = { gas: 1, turn: 0, hand: false },
   coast = { ...gas, gas: 0 };
@@ -8,8 +10,10 @@ describe.each(cars)('%s • sprung body', (id) => {
     const r = await driveCourse(id);
     try {
       r.reset();
+      // the published 0–100 km/h time (physics/vehicleParams PERF), on the full sprung chassis
+      const real = perfOf(getFurniture(id)!).to[1];
       let t = 0;
-      for (; t < 600 && r.state.vz < 100 / 3.6; t++) {
+      for (; t < 60 * real * 1.3 && r.state.vz < 100 / 3.6; t++) {
         r.tick(gas);
         if (t === 29) {
           expect(r.holder.rotation.x).toBeLessThan(-0.001);
@@ -18,8 +22,8 @@ describe.each(cars)('%s • sprung body', (id) => {
           );
         }
       }
-      expect(t / 60).toBeLessThan(id === cars[0] ? 5.2 : 8.6);
-      expect(t / 60).toBeGreaterThan(id === cars[0] ? 4.1 : 6.9);
+      expect(t / 60).toBeLessThan(real * 1.13);
+      expect(t / 60).toBeGreaterThan(real * 0.89);
       for (let i = 0; i < 35; i++) r.tick({ ...gas, gas: -1 });
       expect(r.holder.rotation.x).toBeGreaterThan(0.003);
       expect(r.state.vz).toBeLessThan(25);

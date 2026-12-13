@@ -738,9 +738,13 @@ export class Interactions {
         case 'snack':
           if (near) mk('snack', this.snackLabel(inst), ICON.snack!, () => this.snack(inst));
           break;
-        case 'open':
-          if (near) mk('open', inst.st.openTarget > 0.5 ? 'לסגור' : `לפתוח · ${name}`, ICON.open!, () => this.toggleOpen(inst));
+        case 'open': {
+          // a label "to open|to close" names both directions (e.g. a car's soft top)
+          const both = inst.act.get('open')?.label;
+          const [toOpen, toClose] = both?.includes('|') ? both.split('|') : [];
+          if (near) mk('open', inst.st.openTarget > 0.5 ? toClose || 'לסגור' : toOpen || `לפתוח · ${name}`, ICON.open!, () => this.toggleOpen(inst));
           break;
+        }
         case 'sleep':
           if (d < 0.8) mk('sleep', 'ללכת לישון', ICON.sleep!, () => this.sleep(inst));
           break;
