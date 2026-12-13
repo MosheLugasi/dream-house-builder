@@ -18,6 +18,8 @@ export interface DeviceInfo {
   memoryGB: number;
   /** a phone or tablet */
   mobile: boolean;
+  /** a Chromebook (ChromeOS): mostly modest integrated GPUs, often a high-DPI screen */
+  chromebook?: boolean;
   /** CSS pixels of the screen (width × height): what the 3D view may have to fill */
   screenPixels: number;
   /** GPU micro-benchmark, ms for the fixed workload (only measured when the GPU string says little) */
@@ -120,16 +122,21 @@ export function deviceTier(info: DeviceInfo): TierChoice {
   }
   let tier: DeviceTier = gpu.kind === 'software' ? 'low' : score >= 75 ? 'top' : score >= 45 ? 'high' : score >= 25 ? 'mid' : 'low';
   reasons.push(`gpu ${gpu.kind} ${Math.round(score)}`);
+  // weak devices start lower (automatic quality steps up again when there is headroom)
   if (info.mobile) {
-    tier = cap(tier, 'high');
+    tier = cap(tier, 'mid');
     reasons.push('mobile');
   }
-  if (info.memoryGB > 0 && info.memoryGB <= 2) {
-    tier = cap(tier, info.memoryGB <= 1 ? 'low' : 'mid');
+  if (info.chromebook) {
+    tier = cap(tier, 'mid');
+    reasons.push('chromebook');
+  }
+  if (info.memoryGB > 0 && info.memoryGB <= 4) {
+    tier = cap(tier, info.memoryGB <= 2 ? 'low' : 'mid');
     reasons.push(`memory ${info.memoryGB} GB`);
   } else if (info.memoryGB > 0 && info.memoryGB < 8) tier = cap(tier, 'high');
-  if (info.cores > 0 && info.cores <= 2) {
-    tier = cap(tier, 'mid');
+  if (info.cores > 0 && info.cores <= 4) {
+    tier = cap(tier, info.cores <= 2 ? 'low' : 'mid');
     reasons.push(`${info.cores} cores`);
   } else if (info.cores > 0 && info.cores < 6) tier = cap(tier, 'high');
   if (info.maxTextureSize > 0 && info.maxTextureSize < 4096) {
@@ -171,6 +178,7 @@ export function collectDeviceInfo(gl: WebGLRenderingContext | WebGL2RenderingCon
     cores: nav.hardwareConcurrency ?? 0,
     memoryGB: nav.deviceMemory ?? 0,
     mobile: looksMobile(nav.userAgent ?? '', coarseOnly),
+    chromebook: /\bCrOS\b/.test(nav.userAgent ?? ''),
     screenPixels: scr.width * scr.height,
   };
   const kind = classifyGpu(gpu).kind;

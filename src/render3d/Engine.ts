@@ -6,7 +6,14 @@ import { Realism, snapToShadowTexels } from './render/Realism';
 import { needsUpload, ShaderWarmup } from './render/ShaderWarmup';
 import { warmVehicles } from './vehicleWarmup';
 import { FrameGovernor, NEUTRAL_STEP, startLevelFor } from './render/AdaptiveQuality';
-import { benchmarkGpu, collectDeviceInfo, deviceTier, type DeviceTier } from './render/deviceTier';
+import { benchmarkGpu, collectDeviceInfo, deviceTier, type DeviceInfo, type DeviceTier } from './render/deviceTier';
+import { budget, setBudget } from './render/budget';
+import { addTime, endFrame, systemTimes } from './render/frameStats';
+import { PerfMonitor, type PerfSnapshot } from './render/perfMonitor';
+import { GpuTimer } from './render/gpuTimer';
+import { cullTheta, FarCuller, type CullEntry } from './render/farCull';
+import { farProxyFor, farProxyMaterial } from './render/farProxy';
+import { QUALITY_STEPS } from './render/AdaptiveQuality';
 import { loadAutoLevel, saveAutoLevel, useQualityInfo, type Quality } from '../store/quality';
 import { applySoon, holdDownloadsFor, onAssetApplied, onAssetTierRefresh, pumpAssets, refreshAssetTier, setAssetDevice, setTextureUploader } from '../assets/loader';
 import { getFurniture, itemSize, type ItemAnchors } from '../catalog';
@@ -209,6 +216,20 @@ export class Engine {
   readonly governor: FrameGovernor;
   private readonly gpu: string;
   readonly deviceTier: DeviceTier;
+  private readonly deviceInfo: DeviceInfo;
+  private readonly tierReasons: string[];
+  /** frame times, draw calls and GPU time for the performance overlay (render/perfMonitor.ts) */
+  readonly perf = new PerfMonitor();
+  private gpuTimer: GpuTimer;
+  /** placed vehicles, rides, pets and stars far away are not drawn (render/farCull.ts) */
+  private farCull = new FarCuller();
+  private farDirty = true;
+  /** the device is plugged in (no energy-saving 30 fps cap), null = unknown */
+  private plugged: boolean | null = null;
+  private lastRenderAt = 0;
+  /** where the camera was a frame ago and how fast it moves (m/s, smoothed) */
+  private camLast = new THREE.Vector3();
+  private camSpeed = 0;
   private assetTimers: number[] = [];
   private unsubTier: () => void = () => undefined;
   private autoQuality = false;
@@ -216,6 +237,8 @@ export class Engine {
   private lastDrawAt = 0;
   /** main-thread time of the last drawn frame and whether this frame is loading something (automatic quality) */
   private lastCpuMs: number | undefined = undefined;
+  /** GPU time of a recent frame (timer queries; −1 = not measured) */
+  private lastGpuMs = -1;
   private frameBusy = false;
   /** smoothed time between frames (ms): the per-frame asset budget is a share of it */
   private frameMs = 16;
@@ -242,10 +265,20 @@ export class Engine {
     const device = collectDeviceInfo(gl, () => benchmarkGpu(gl));
     renderer.resetState();
     this.gpu = device.gpu;
-    this.deviceTier = deviceTier(device).tier;
+    this.deviceInfo = device;
+    const choice = deviceTier(device);
+    this.deviceTier = choice.tier;
+    this.tierReasons = choice.reasons;
+    // every pass of a frame counts (shadow map, scene, post-processing): reset once per frame in `frame`
+    renderer.info.autoReset = false;
+    this.gpuTimer = new GpuTimer(gl);
+    this.watchPower();
+    this.farCull.material = farProxyMaterial;
     this.governor = new FrameGovernor(startLevelFor(this.deviceTier, loadAutoLevel(this.gpu)));
     useQualityInfo.setState({ device: this.deviceTier });
     this.warm = new ShaderWarmup(renderer);
+    // (a far stand-in's shader is prepared before it is drawn, like any new object)
+    this.farCull.onCreate = (m) => this.warm.hold(m);
     // (what appears near the camera – the walker, a summoned car – is prepared before the rest)
     this.warm.focus = this.camera.position;
     // a finish got its full-resolution or photographic textures (in an idle slot / when the pictures
@@ -514,6 +547,8 @@ export class Engine {
     if (itemBatches.current === this.batches) itemBatches.current = null;
     this.batches.dispose();
     this.realism.dispose();
+    this.farCull.clear();
+    this.gpuTimer.dispose();
     this.renderer.dispose();
     el.remove();
   }
@@ -532,11 +567,9 @@ export class Engine {
   private applyQuality(q: Quality): void {
     this.quality = q;
     this.realism.setQuality(q, this.width, this.height, this.autoQuality ? this.governor.effectiveStep : NEUTRAL_STEP);
-    // far levels of detail sooner and small far items skipped on weaker presets
-    this.batches.lodScale = this.realism.preset.lodScale ?? 1;
-    this.batches.minSize = this.realism.preset.minItemSize ?? 0.0018;
     this.terrainView.setQuality(q === 'low' ? 'low' : 'normal');
     useQualityInfo.setState({ preset: q });
+    this.applyBudget();
   }
 
   /** The automatic quality stepped down: a lower resolution / fewer effects, or another preset. */
@@ -545,6 +578,133 @@ export class Engine {
     saveAutoLevel(this.gpu, this.governor.level);
     if ((step.preset ?? useStore.getState().view.quality) !== this.quality) this.dirty = true;
     else this.realism.setStep(step);
+    this.applyBudget();
+  }
+
+  /**
+   * The frame budget (render/budget.ts): automatic quality's, or the full budget for a preset the player
+   * chose. The view part moves the draw distances: far levels of detail sooner and small far items skipped
+   * (weaker presets and lower budgets).
+   */
+  private applyBudget(): void {
+    const b = this.autoQuality ? this.governor.budget : { view: 1, sim: 1 };
+    setBudget(b);
+    const v = b.view;
+    this.batches.lodScale = (this.realism.preset.lodScale ?? 1) * (0.5 + 0.5 * v);
+    this.batches.minSize = (this.realism.preset.minItemSize ?? 0.0018) / Math.pow(v, 1.5);
+  }
+
+  /** Plugged in (or no battery): the browser does not cap the page at 30 fps to save energy. */
+  private watchPower(): void {
+    type Battery = { charging: boolean; addEventListener(type: string, f: () => void): void };
+    const nav = (typeof navigator !== 'undefined' ? navigator : {}) as Navigator & { getBattery?: () => Promise<Battery> };
+    if (typeof nav.getBattery !== 'function') return;
+    nav
+      .getBattery()
+      .then((b) => {
+        const f = (): void => {
+          this.plugged = !!b.charging;
+          this.governor.setFrameCap(!b.charging);
+        };
+        f();
+        b.addEventListener('chargingchange', f);
+      })
+      .catch(() => undefined);
+  }
+
+  /** What the performance overlay shows and its report copies (render/perfMonitor.ts). */
+  perfSnapshot(): PerfSnapshot {
+    const info = this.renderer.info;
+    const g = this.governor;
+    const st = useStore.getState();
+    const walking = this.mode === 'walk';
+    const flying = walking && this.flight.active;
+    const vehicle = walking ? this.walk.currentVehicle : null;
+    const ground = flying ? (this.flight.state?.groundY ?? 0) : walking ? this.walk.y : 0;
+    const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+    const step = this.autoQuality ? g.effectiveStep : NEUTRAL_STEP;
+    const scr = typeof screen !== 'undefined' ? `${screen.width}×${screen.height}` : '?';
+    return {
+      frame: this.perf.stats(),
+      gpu: this.gpu,
+      tier: this.deviceTier,
+      tierReasons: this.tierReasons,
+      auto: this.autoQuality,
+      level: g.level,
+      levels: QUALITY_STEPS.length,
+      preset: this.quality,
+      pixelRatio: this.renderer.getPixelRatio(),
+      width: Math.round(this.width * this.renderer.getPixelRatio()),
+      height: Math.round(this.height * this.renderer.getPixelRatio()),
+      devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+      resScale: this.autoQuality ? step.scale : 1,
+      bottleneck: this.autoQuality ? g.bottleneck : '-',
+      slowMs: g.slowMs,
+      plugged: this.plugged,
+      budget: this.autoQuality ? g.budget : { view: 1, sim: 1 },
+      calls: this.perf.calls,
+      triangles: this.perf.triangles,
+      programs: info.programs?.length ?? 0,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      heapMB: mem ? Math.round(mem.usedJSHeapSize / 1e6) : 0,
+      systems: systemTimes(),
+      mode: st.mode,
+      activity: flying ? 'flying' : vehicle ? `driving ${vehicle.def.id}` : walking ? (this.walk.indoors ? 'indoors' : 'walking') : 'editor',
+      cameraHeight: this.camera.position.y - ground,
+      speedKmh: this.camSpeed * 3.6,
+      cores: this.deviceInfo.cores,
+      memoryGB: this.deviceInfo.memoryGB,
+      screen: scr,
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+      farCulled: this.farCull.hidden,
+      farStandIns: this.farCull.standIns,
+    };
+  }
+
+  /** Hide / show far-away vehicles, rides, pets and stars (a slice per frame; render/farCull.ts). */
+  private updateFarCull(dt: number, walking: boolean): void {
+    if (this.farDirty) this.refreshFarCull();
+    const cam = this.camera.position;
+    if (dt > 0 && dt < 0.5) {
+      const v = Math.min(120, cam.distanceTo(this.camLast) / dt);
+      this.camSpeed += (v - this.camSpeed) * Math.min(1, dt * 3);
+    }
+    this.camLast.copy(cam);
+    // (walking: the height above the feet / the ground under the aircraft; in the editor the overview keeps its cars)
+    const ground = walking && this.flight.active ? (this.flight.state?.groundY ?? 0) : this.walk.y;
+    const theta = cullTheta({ quality: this.quality, view: budget.view, height: walking ? cam.y - ground : 0, speed: walking ? this.camSpeed : 0 });
+    this.farCull.update(cam, theta, 0.34, 150, budget.view);
+  }
+
+  /** The far-away vehicles, rides, pets (placed props the batches do not draw) and the walk-mode stars. */
+  private refreshFarCull(): void {
+    this.farDirty = false;
+    const list: CullEntry[] = [];
+    for (const e of this.props.entries.values()) {
+      const def = getFurniture(e.item.catalogId);
+      if (!def || !(def.vehicle || def.ride || def.pet)) continue;
+      const s = itemSize(def, e.item);
+      // (vehicles and rides: one merged draw call from a distance instead of 10–40; pets just hide)
+      const holder = e.holder;
+      const key = e.key;
+      list.push({ obj: holder, r: 0.5 * Math.hypot(s.w, s.d, s.h), minDist: 45, proxy: def.pet ? undefined : () => farProxyFor(key, holder) });
+    }
+    // window glass of the buildings: transparent, drawn pane by pane (hundreds of draw calls seen from the
+    // streets around); from afar a pane is a few pixels of faint reflection
+    this.buildingsGroup.updateMatrixWorld(true);
+    this.buildingsGroup.traverse((o) => {
+      const m = o as THREE.Mesh;
+      const mat = m.material as THREE.MeshPhysicalMaterial | undefined;
+      if (!m.isMesh || !mat || Array.isArray(mat) || !mat.transparent || !mat.isMeshPhysicalMaterial) return;
+      const g = m.geometry;
+      if (!g.boundingSphere) g.computeBoundingSphere();
+      const sphere = g.boundingSphere!.clone().applyMatrix4(m.matrixWorld);
+      list.push({ obj: m, r: Math.max(0.4, sphere.radius), minDist: 50, center: sphere.center });
+    });
+    // (stars are small but should be seen from a distance: never hidden nearer than 110 m)
+    if (this.mode === 'walk') for (const o of this.stars.group.children) list.push({ obj: o, r: 0.35, minDist: 110 });
+    this.farCull.set(list);
   }
 
   // ---- run loop ------------------------------------------------------------------------------
@@ -563,6 +723,8 @@ export class Engine {
       const still = this.stillFor(now);
       if (still > 2000 && now < this.nextFrameAt) return;
       this.frame();
+      // (per-system main-thread times: render/frameStats.ts)
+      endFrame();
       if (still > 2000) {
         const away = typeof document !== 'undefined' && !document.hasFocus();
         const [gap, rest] = away ? [95, 6] : still > 15000 ? [62, 3] : [29, 1];
@@ -586,6 +748,7 @@ export class Engine {
   private frame(): void {
     const frameStart = performance.now();
     this.frameBusy = false;
+    this.renderer.info.reset();
     this.clock.update();
     const dt = this.clock.getDelta();
     this.frameMs += (Math.min(dt * 1000, 1000) - this.frameMs) * 0.1;
@@ -605,6 +768,7 @@ export class Engine {
       const res = this.sync();
       big = res.big;
       changed = res.changed;
+      if (changed || big) this.farDirty = true;
       this.realism.invalidate();
       this.sunShadowKey = '';
     }
@@ -687,6 +851,7 @@ export class Engine {
     // the terrain's chunks and woods near the camera (a few milliseconds a frame, more while preparing)
     this.terrainView.update(this.camera.position, this.groundFinish, this.warm.holding ? 14 : Math.min(10, Math.max(2, this.frameMs * 0.08)));
     if (this.terrainView.changed) this.frameBusy = true;
+    this.updateFarCull(dt, walking);
     // shaders: after a big change everything visible is prepared while the last image stays on screen;
     // anything that appears later waits (hidden) until its shaders are ready
     this.warmTimer -= dt;
@@ -711,7 +876,7 @@ export class Engine {
     if (holding || big) this.governor.pause(now);
     else if (this.autoQuality && this.lastDrawAt > 0 && now - this.calmSince < 2000) {
       // (not while the editor stands still: those frames are drawn less often on purpose)
-      if (this.governor.frame(now - this.lastDrawAt, now, { cpuMs: this.lastCpuMs, busy: this.frameBusy })) this.applyStep();
+      if (this.governor.frame(now - this.lastDrawAt, now, { cpuMs: this.lastCpuMs, busy: this.frameBusy, gpuMs: this.lastGpuMs >= 0 ? this.lastGpuMs : undefined })) this.applyStep();
     }
     this.lastDrawAt = holding ? 0 : now;
     if (holding) {
@@ -727,9 +892,21 @@ export class Engine {
       return;
     }
     if (this.warm.busy) this.frameBusy = true;
+    const r0 = performance.now();
+    this.gpuTimer.begin();
     this.cockpitView.render(this.renderer, this.scene, this.walk.currentVehicle?.holder, this.walk.motorDriver, this.walk.vehicleSpeed, this.walk.firstPerson, now);
     this.realism.render();
-    this.lastCpuMs = performance.now() - frameStart;
+    this.gpuTimer.end();
+    const r1 = performance.now();
+    addTime('render', r1 - r0);
+    this.lastCpuMs = r1 - frameStart;
+    const info = this.renderer.info.render;
+    this.perf.record(this.lastRenderAt > 0 ? now - this.lastRenderAt : 0, this.lastCpuMs, info.calls, info.triangles);
+    this.lastRenderAt = now;
+    this.gpuTimer.poll((ms) => {
+      this.perf.recordGpu(ms);
+      this.lastGpuMs = ms;
+    });
     if (this.photoPending) {
       this.photoPending = false;
       this.savePhoto();
@@ -1352,6 +1529,7 @@ export class Engine {
     }
     if (this.props.sync(project.site.props, { levelHeight: 2.7, rise: 3, lights: false }) || terrainMoved) {
       changed = true;
+      this.farDirty = true;
       // props stand on the ground (a little higher on sidewalks, up on the hills), boats float on the lakes
       for (const e of this.props.entries.values()) {
         e.holder.position.y = e.item.elevation + this.propFloor(e.item);
@@ -1617,6 +1795,7 @@ export class Engine {
       collideCircle(world, at, 0.35, h);
       return Math.hypot(at.x - x, at.y - y) < 0.3;
     });
+    this.farDirty = true;
     this.traffic.setRoads(project.site.roads, world.groundAt, randomLook, rq);
     world.boxes.push(...this.traffic.boxes);
     // every car on the street can be borrowed (its driver gets out), and the summoned vehicle joins in
@@ -1792,6 +1971,9 @@ export class Engine {
   private applyMode(): void {
     this.stars.group.visible = this.mode === 'walk';
     this.traffic.group.visible = this.mode === 'walk';
+    this.farDirty = true;
+    // a new scene: automatic quality measures in short windows for a while
+    this.governor.quickStart(performance.now());
     if (this.mode === 'walk') {
       this.controls.enabled = false;
       this.walk.character.root.visible = true;

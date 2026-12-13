@@ -7,6 +7,8 @@ import { holdDownloadsFor } from '../assets/loader';
 import { Icon } from './icons';
 import { TimeOfDayChips, WalkHUD } from './WalkHUD';
 import { VehiclesButton } from './VehiclePicker';
+import { PerfChip, PerfOverlay } from './PerfOverlay';
+import { usePerfOverlay } from '../store/perfOverlay';
 
 const clock = (h: number) => `${String(Math.floor(h) % 24).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
 
@@ -140,6 +142,18 @@ export function View3D({ active, onAvatar }: { active: boolean; onAvatar: () => 
     [],
   );
 
+  // F8: the performance overlay
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code !== 'F8' || e.repeat) return;
+      e.preventDefault();
+      usePerfOverlay.getState().toggle();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active]);
+
   return (
     <div className="viewport" style={{ display: active ? 'block' : 'none' }}>
       <div ref={hostRef} className="three-host" />
@@ -171,8 +185,10 @@ export function View3D({ active, onAvatar }: { active: boolean; onAvatar: () => 
           {scope === 'site' && <VehiclesButton />}
           <TimeOfDayChips />
           <QualityChips />
+          <PerfChip />
         </div>
       )}
+      {active && <PerfOverlay engine={engine} />}
       {mode === 'walk' && (
         <>
           <WalkHUD engine={engine} onAvatar={onAvatar} />

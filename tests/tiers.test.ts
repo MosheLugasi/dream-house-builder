@@ -37,10 +37,17 @@ describe('device tier', () => {
     expect(deviceTier(desktop('Intel(R) UHD Graphics 620')).tier).toBe('low');
     expect(deviceTier(desktop('Intel(R) Iris(R) Xe Graphics')).tier).toBe('mid');
     expect(deviceTier(desktop('Apple M1')).tier).toBe('high');
-    // a phone never starts above high; little memory or few cores cap it further
-    expect(deviceTier(desktop('Adreno (TM) 750', { mobile: true, memoryGB: 8 })).tier).toBe('high');
-    expect(deviceTier(desktop('NVIDIA GeForce RTX 4070', { memoryGB: 2 })).tier).toBe('mid');
-    expect(deviceTier(desktop('NVIDIA GeForce RTX 4070', { cores: 4 })).tier).toBe('high');
+    // a phone or a Chromebook never starts above mid; little memory or few cores cap it further
+    expect(deviceTier(desktop('Adreno (TM) 750', { mobile: true, memoryGB: 8 })).tier).toBe('mid');
+    expect(deviceTier(desktop('Intel(R) Iris(R) Xe Graphics', { chromebook: true })).tier).toBe('mid');
+    expect(deviceTier(desktop('NVIDIA GeForce RTX 4070', { memoryGB: 4 })).tier).toBe('mid');
+    expect(deviceTier(desktop('NVIDIA GeForce RTX 4070', { memoryGB: 2 })).tier).toBe('low');
+    expect(deviceTier(desktop('NVIDIA GeForce RTX 4070', { cores: 4 })).tier).toBe('mid');
+    expect(deviceTier(desktop('NVIDIA GeForce RTX 4070', { cores: 2 })).tier).toBe('low');
+    // a Ryzen APU's Radeon graphics (Chrome / ANGLE on Windows) at 1080p: integrated, mid
+    const apu = deviceTier(desktop('ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001681) Direct3D11 vs_5_0 ps_5_0, D3D11)', { cores: 12, memoryGB: 8, screenPixels: 1920 * 1080 }));
+    expect(apu.gpu.kind).toBe('integrated');
+    expect(apu.tier).toBe('mid');
     expect(deviceTier(desktop('NVIDIA GeForce RTX 4070', { maxTextureSize: 2048 })).tier).toBe('low');
     // a 4K screen on a modest GPU: one step less
     expect(deviceTier(desktop('Intel(R) Iris(R) Xe Graphics', { screenPixels: 3840 * 2160 })).tier).toBe('low');

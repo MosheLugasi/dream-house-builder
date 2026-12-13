@@ -1,0 +1,227 @@
+import * as THREE from 'three';
+import type { Quality } from '../../store/quality';
+
+/**
+ * Distance culling of the things the static batches do not draw: placed vehicles, rides and pets (each
+ * mesh its own draw call: a parked car is 10–40 of them) and the walk-mode stars. Seen from far away they
+ * are a few pixels, but drawn one by one they were most of the draw calls while driving and flying
+ * (≈1 300 of 3 000 in the city). An object is hidden when its bounding radius over its distance is below
+ * `theta` (its size on the screen), which grows with a lower view budget (render/budget.ts), a high
+ * camera (flying: the whole town is in view) and speed (driving: the eye is on the road).
+ *
+ * Hiding uses `visible` with a mark of its own: an object something else hid (a mini-game, the physics)
+ * is never shown by the culler, and one the culler hid is shown again when it comes near.
+ */
+
+/** Screen size (bounding radius / distance) below which an object is not drawn, per preset at full budget. */
+export const CULL_THETA: Record<Quality, number> = { low: 0.0075, high: 0.0042, ultra: 0.0028 };
+
+export interface CullView {
+  quality: Quality;
+  /** the frame budget's view (0.4 … 1) */
+  view: number;
+  /** camera height above the ground (m) */
+  height: number;
+  /** speed of the camera (m/s) */
+  speed: number;
+}
+
+/** The screen-size threshold for a view (pure). */
+export function cullTheta(v: CullView): number {
+  const base = CULL_THETA[v.quality] ?? CULL_THETA.high;
+  const view = Math.max(0.4, Math.min(1, v.view));
+  // (from 30 m up the view widens fast: at 150 m the threshold doubles)
+  const high = 1 + Math.max(0, v.height - 30) / 120;
+  const fast = 1 + Math.min(1, Math.max(0, v.speed) / 40) * 0.5;
+  return (base / Math.pow(view, 1.5)) * high * fast;
+}
+
+/** Farthest distance an object of radius `r` is drawn at (never nearer than `minDist`). */
+export function farLimit(r: number, theta: number, minDist = 0): number {
+  return Math.max(minDist, r / Math.max(1e-6, theta));
+}
+
+export interface CullEntry {
+  obj: THREE.Object3D;
+  /** bounding radius (m) */
+  r: number;
+  /** never hidden nearer than this (m) */
+  minDist: number;
+  /** where it is, for an object that never moves and whose origin is not its middle (world; else its matrixWorld) */
+  center?: THREE.Vector3;
+  /** makes the merged one-draw-call stand-in shown between the near and the far distance (render/farProxy.ts) */
+  proxy?: () => THREE.BufferGeometry | null;
+}
+
+interface Entry extends CullEntry {
+  /** the culler hid the object */
+  hidden: boolean;
+  /** the stand-in is shown instead of the object's own meshes */
+  standIn: boolean;
+  mesh: THREE.Mesh | null;
+}
+
+const MARK = 'farCulled';
+const now: () => number = typeof performance !== 'undefined' ? () => performance.now() : () => Date.now();
+const DETAIL = 'farDetail';
+
+/** the stand-in replaces the object's own meshes when it is this many times the cull size on screen */
+export const PROXY_FACTOR = 5;
+/** … and always beyond this distance at full view budget (m) */
+export const PROXY_MAX = 240;
+
+/** Distance from which an object with a stand-in shows it instead of its own meshes (pure). */
+export function proxyLimit(r: number, theta: number, view: number, minDist = 0): number {
+  return Math.min(PROXY_MAX * Math.max(0.4, Math.min(1, view)), Math.max(minDist, r / Math.max(1e-6, theta * PROXY_FACTOR)));
+}
+
+/** Keeps a list of objects and hides / shows them (or their stand-ins) by distance, a slice per frame. */
+export class FarCuller {
+  private list: Entry[] = [];
+  private byObj = new Map<THREE.Object3D, Entry>();
+  private at = 0;
+  /** objects hidden now / shown as stand-ins now (diagnostics) */
+  hidden = 0;
+  standIns = 0;
+  /** a stand-in mesh was made (the engine prepares its shader before it is drawn) */
+  onCreate: ((mesh: THREE.Mesh) => void) | null = null;
+  /** the stand-in material */
+  material: THREE.Material | null = null;
+
+  /** Replace the list (objects that left it are restored if the culler changed them). */
+  set(entries: CullEntry[]): void {
+    const next = new Map<THREE.Object3D, Entry>();
+    const list: Entry[] = [];
+    for (const c of entries) {
+      const old = this.byObj.get(c.obj);
+      const e: Entry = old ? Object.assign(old, { r: c.r, minDist: c.minDist, center: c.center, proxy: c.proxy ?? old.proxy }) : { ...c, hidden: false, standIn: false, mesh: null };
+      if (next.has(c.obj)) continue;
+      next.set(c.obj, e);
+      list.push(e);
+    }
+    for (const [o, e] of this.byObj) if (!next.has(o)) FarCuller.restore(e);
+    this.byObj = next;
+    this.list = list;
+    this.at = 0;
+    this.recount();
+  }
+
+  /** Restore everything the culler changed (culling off). */
+  clear(): void {
+    for (const e of this.list) FarCuller.restore(e);
+    this.list = [];
+    this.byObj.clear();
+    this.hidden = this.standIns = 0;
+  }
+
+  private static restore(e: Entry): void {
+    FarCuller.detail(e, true);
+    if (e.obj.userData[MARK]) {
+      delete e.obj.userData[MARK];
+      e.obj.visible = true;
+    }
+    e.hidden = false;
+  }
+
+  /** Show the object's own meshes (`on`) or its stand-in. */
+  private static detail(e: Entry, on: boolean): void {
+    if (!e.standIn === on) return;
+    e.standIn = !on;
+    const mesh = e.mesh;
+    for (const c of e.obj.children) {
+      if (c === mesh) continue;
+      if (on) {
+        if (c.userData[DETAIL]) {
+          delete c.userData[DETAIL];
+          c.visible = true;
+        }
+      } else if (c.visible) {
+        c.visible = false;
+        c.userData[DETAIL] = true;
+      }
+    }
+    if (mesh) mesh.visible = !on;
+  }
+
+  private recount(): void {
+    let n = 0;
+    let p = 0;
+    for (const e of this.list) {
+      if (e.hidden) n++;
+      else if (e.standIn) p++;
+    }
+    this.hidden = n;
+    this.standIns = p;
+  }
+
+  /** time per call for building stand-ins (ms; at least one is built per call, the cached looks are free) */
+  buildMs = 2;
+
+  /**
+   * Check a slice of the list (`share` of it, at least `min` objects) against the eye position. Returns
+   * true when anything changed. Stand-ins are built within `buildMs` per call (cached per look).
+   */
+  update(eye: THREE.Vector3, theta: number, share = 0.34, min = 150, view = 1): boolean {
+    const list = this.list;
+    const n = list.length;
+    if (!n) return false;
+    const k = Math.min(n, Math.max(min, Math.ceil(n * share)));
+    let changed = false;
+    const t0 = now();
+    let built = 0;
+    for (let i = 0; i < k; i++) {
+      if (this.at >= n) this.at = 0;
+      const e = list[this.at++];
+      const o = e.obj;
+      let d: number;
+      if (e.center) d = e.center.distanceTo(eye);
+      else {
+        const m = o.matrixWorld.elements;
+        d = Math.hypot(m[12] - eye.x, m[13] - eye.y, m[14] - eye.z);
+      }
+      const far = d > farLimit(e.r, theta, e.minDist) * (e.hidden ? 0.92 : 1);
+      if (far) {
+        if (!e.hidden && o.visible && !o.userData[MARK]) {
+          o.visible = false;
+          o.userData[MARK] = true;
+          e.hidden = true;
+          changed = true;
+        }
+        continue;
+      }
+      if (e.hidden) {
+        e.hidden = false;
+        if (o.userData[MARK]) {
+          delete o.userData[MARK];
+          // (someone else may have shown it meanwhile: then it simply stays)
+          o.visible = true;
+        }
+        changed = true;
+      }
+      if (!e.proxy && !e.mesh) continue;
+      const standIn = d > proxyLimit(e.r, theta, view, e.minDist) * (e.standIn ? 0.92 : 1);
+      if (standIn === e.standIn) continue;
+      if (standIn && !e.mesh) {
+        if (built > 0 && now() - t0 > this.buildMs) continue;
+        built++;
+        const g = e.proxy!();
+        e.proxy = undefined;
+        if (!g || !this.material) continue;
+        const mesh = new THREE.Mesh(g, this.material);
+        mesh.name = 'far-proxy';
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+        mesh.visible = false;
+        mesh.userData.farProxy = true;
+        o.add(mesh);
+        mesh.updateMatrixWorld();
+        e.mesh = mesh;
+        this.onCreate?.(mesh);
+      }
+      FarCuller.detail(e, !standIn);
+      changed = true;
+    }
+    if (changed) this.recount();
+    return changed;
+  }
+}

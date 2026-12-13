@@ -22,6 +22,12 @@ export interface QualityStep {
   grass?: boolean;
   /** the preset of this step (automatic quality); none = the player's preset */
   preset?: Quality;
+  /**
+   * multiplies the frame budget's `view` (render/budget.ts): how far things are drawn in detail. The
+   * lower steps draw less far, so that they also help a frame that is slow for its draw calls (the
+   * browser's GPU process, the driver) and not only for its pixels. Default 1.
+   */
+  view?: number;
 }
 
 /** No reduction: a preset the player chose. */
@@ -33,16 +39,21 @@ export const QUALITY_STEPS: readonly QualityStep[] = [
   { ...NEUTRAL_STEP, preset: 'high' },
   { scale: 1, lightAo: false, bloom: true, shadow: 1, shadowEvery: 2, grass: false, preset: 'high' },
   { scale: 0.85, lightAo: false, bloom: true, shadow: 1, shadowEvery: 2, grass: false, preset: 'high' },
-  { scale: 0.75, lightAo: true, bloom: true, shadow: 1, shadowEvery: 2, grass: false, preset: 'high' },
-  { scale: 0.67, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'high' },
-  { scale: 0.55, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'high' },
-  { scale: 1, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'low' },
-  { scale: 0.8, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'low' },
-  { scale: 0.67, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'low' },
+  { scale: 0.75, lightAo: true, bloom: true, shadow: 1, shadowEvery: 2, grass: false, preset: 'high', view: 0.9 },
+  { scale: 0.67, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'high', view: 0.8 },
+  { scale: 0.55, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'high', view: 0.7 },
+  // (the low preset draws without post-processing, straight to the canvas: cheaper per pixel than high
+  // at 0.55, but not at its full resolution on a big screen)
+  { scale: 0.9, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'low', view: 0.75 },
+  { scale: 0.78, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'low', view: 0.62 },
+  { scale: 0.67, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'low', view: 0.5 },
 ];
 
-/** Where automatic quality starts for a device tier (see deviceTier.ts). */
-export const START_LEVEL: Record<DeviceTier, number> = { top: 0, high: 1, mid: 3, low: 7 };
+/**
+ * Where automatic quality starts for a device tier (see deviceTier.ts). `mid` (integrated GPUs such as
+ * Iris Xe and the Ryzen APUs' Radeon graphics) starts at high with three quarters of the resolution.
+ */
+export const START_LEVEL: Record<DeviceTier, number> = { top: 0, high: 1, mid: 4, low: 7 };
 
 export interface GovernorOptions {
   /**
@@ -73,6 +84,16 @@ export interface GovernorOptions {
   hitchShare: number;
   /** lowest resolution scale of the dynamic resolution (multiplies the step's own scale) */
   minRes: number;
+  /**
+   * `slowMs` when the browser cannot be capping the page at 30 frames per second to save energy (the
+   * device is plugged in, or has no battery): then 30 frames per second is just slow (ms)
+   */
+  uncappedSlowMs: number;
+  /** after the start (and `quickStart`) the governor measures in short windows for this long (ms) … */
+  quickMs: number;
+  /** … of this length (ms), settling this long after a change (ms) */
+  quickWindowMs: number;
+  quickSettleMs: number;
 }
 
 const DEFAULTS: GovernorOptions = {
@@ -86,7 +107,15 @@ const DEFAULTS: GovernorOptions = {
   probationMs: 25_000,
   hitchShare: 0.08,
   minRes: 0.7,
+  uncappedSlowMs: 26,
+  quickMs: 12_000,
+  quickWindowMs: 750,
+  quickSettleMs: 450,
 };
+
+/** The lowest frame budget automatic quality goes down to (render/budget.ts clamps to the same). */
+export const MIN_VIEW = 0.4;
+export const MIN_SIM = 0.25;
 
 /** What the engine knows about a drawn frame besides its interval. */
 export interface FrameInfo {
@@ -94,7 +123,12 @@ export interface FrameInfo {
   cpuMs?: number;
   /** the frame was loading something (a model swapped in, textures uploaded, shaders compiled) */
   busy?: boolean;
+  /** GPU time of the frame when the browser can measure it (EXT_disjoint_timer_query), ms */
+  gpuMs?: number;
 }
+
+/** What limits the frame rate in the last measured window (for the performance overlay). */
+export type Bottleneck = 'gpu' | 'cpu' | 'other' | 'none';
 
 const median = (xs: number[]): number => {
   if (!xs.length) return 0;
@@ -115,9 +149,21 @@ const median = (xs: number[]): number => {
  *    after two failed tries,
  *  - a step up that changes the preset (recompiling every shader) is only offered (`promotion`): the
  *    engine takes it at the next moment that prepares the view anyway (entering walk mode, another scope).
+ *
+ * Besides the GPU levers it keeps a frame budget (`budget`, see render/budget.ts) for what costs main-thread
+ * time: when the page's own work is most of a slow frame (CPU-bound), it lowers how much is simulated and
+ * how far things are drawn before it touches the ladder; the lower steps of the ladder also draw less far
+ * (their `view`), and a resolution drop that did not make the frame faster is undone (the pixels were not
+ * the cost: draw calls are) and the ladder steps instead. Plugged-in devices (`setFrameCap(false)`) count
+ * 30 frames per second as slow. In the first seconds (`quickStart`) it measures in short windows.
  */
 export class FrameGovernor {
   level: number;
+  /** what limited the last measured window */
+  bottleneck: Bottleneck = 'none';
+  /** median frame interval / main-thread time of the last measured window (ms; overlay) */
+  lastMedian = 0;
+  lastCpu = 0;
   /** a better preset is earned; the engine applies it with `takePromotion` */
   promotion = false;
   /** dynamic resolution: multiplies the step's pixel ratio (1 = the step's own) */
@@ -139,6 +185,21 @@ export class FrameGovernor {
   private fails: number[] = [];
   private enteredAt = 0;
   private enteredUp = false;
+  private gpus: number[] = [];
+  /** the browser may be capping the page at 30 fps (on battery, or unknown) */
+  private capPossible = true;
+  /** short windows until then (−1: from the first frame on) */
+  private quickUntil = -1;
+  /** budget of the main-thread work and draw distance (multiplied with the step's own `view`) */
+  private extraView = 1;
+  private sim = 1;
+  private budgetFast = 0;
+  private budgetUpAt = -Infinity;
+  private budgetBlockUntil = 0;
+  /** a resolution drop being judged: the level, the scale before and the median frame that made it */
+  private resTry: { level: number; from: number; med: number } | null = null;
+  /** lowering the resolution did not help (the pixels are not the cost): not tried again until then */
+  private resNoHelpUntil = 0;
   private readonly opts: GovernorOptions;
 
   constructor(
@@ -155,6 +216,34 @@ export class FrameGovernor {
     return QUALITY_STEPS[this.level];
   }
 
+  /** The frame budget automatic quality asks for (render/budget.ts): the step's draw distance and the budget's own. */
+  get budget(): { view: number; sim: number } {
+    const view = Math.max(MIN_VIEW, Math.min(1, (this.step.view ?? 1) * this.extraView));
+    return { view: Math.round(view * 100) / 100, sim: this.sim };
+  }
+
+  /** Can the browser be capping the page at 30 frames per second (on battery / unknown)? Plugged in: no. */
+  setFrameCap(possible: boolean): void {
+    this.capPossible = possible;
+  }
+
+  /** The `slowMs` in use. */
+  get slowMs(): number {
+    return this.capPossible ? this.opts.slowMs : Math.min(this.opts.slowMs, this.opts.uncappedSlowMs);
+  }
+
+  /** Measure in short windows for a while (a new start: walk mode began, the view changed as a whole). */
+  quickStart(now: number): void {
+    this.quickUntil = now + this.opts.quickMs;
+    // (another scene: the pixels may be the cost there)
+    this.resNoHelpUntil = 0;
+  }
+
+  private quick(now: number): boolean {
+    if (this.quickUntil < 0) this.quickUntil = now + this.opts.quickMs;
+    return now < this.quickUntil;
+  }
+
   /** The step with the dynamic resolution applied (what the engine draws with). */
   get effectiveStep(): QualityStep {
     const s = QUALITY_STEPS[this.level];
@@ -162,10 +251,12 @@ export class FrameGovernor {
   }
 
   /** Do not measure for a while (something big is being built or compiled). */
-  pause(now: number, ms = this.opts.settleMs): void {
-    this.pausedUntil = Math.max(this.pausedUntil, now + ms);
+  pause(now: number, ms?: number): void {
+    const settle = ms ?? (this.quickUntil >= 0 && now < this.quickUntil ? this.opts.quickSettleMs : this.opts.settleMs);
+    this.pausedUntil = Math.max(this.pausedUntil, now + settle);
     this.frames = [];
     this.cpus = [];
+    this.gpus = [];
     this.busy = [];
     this.windowStart = -1;
   }
@@ -179,6 +270,12 @@ export class FrameGovernor {
     this.resFast = this.stutterRun = 0;
     this.blockedUntil = [];
     this.fails = [];
+    this.extraView = this.sim = 1;
+    this.budgetFast = 0;
+    this.budgetBlockUntil = 0;
+    this.resTry = null;
+    this.resNoHelpUntil = 0;
+    this.quickUntil = now + this.opts.quickMs;
     this.pause(now);
   }
 
@@ -197,6 +294,7 @@ export class FrameGovernor {
 
   private move(level: number, now: number, up: boolean): void {
     this.level = level;
+    this.resTry = null;
     this.enteredAt = now;
     this.enteredUp = up;
     this.fastRun = 0;
@@ -209,28 +307,60 @@ export class FrameGovernor {
    */
   frame(dtMs: number, now: number, info: FrameInfo = {}): boolean {
     if (now < this.pausedUntil || !(dtMs > 0)) return false;
+    const quick = this.quick(now);
+    const windowMs = quick ? this.opts.quickWindowMs : this.opts.windowMs;
+    const minFrames = quick ? Math.min(6, this.opts.minFrames) : this.opts.minFrames;
     if (this.windowStart < 0) this.windowStart = now;
     // (a frame of a second – the tab was in the background, a long build – says little about the GPU)
     this.frames.push(Math.min(dtMs, 250));
     if (info.cpuMs !== undefined) this.cpus.push(info.cpuMs);
+    if (info.gpuMs !== undefined) this.gpus.push(info.gpuMs);
     this.busy.push(!!info.busy);
-    if (now - this.windowStart < this.opts.windowMs) return false;
-    const enough = this.frames.length >= this.opts.minFrames || now - this.windowStart >= this.opts.windowMs * 2;
+    if (now - this.windowStart < windowMs) return false;
+    const enough = this.frames.length >= minFrames || now - this.windowStart >= windowMs * 2;
     if (!enough) return false;
     const frames = this.frames;
     const med = median(frames);
-    // the GPU is what is slow when the frame's own main-thread work is well below its interval
-    const gpuBound = this.cpus.length >= frames.length / 2 && median(this.cpus) < med * 0.6;
+    const cpuMed = this.cpus.length >= frames.length / 2 ? median(this.cpus) : undefined;
+    const gpuMed = this.gpus.length >= frames.length / 2 ? median(this.gpus) : undefined;
+    // the page's own work is most of the frame: fewer pixels would not help, less work would
+    const cpuBound = cpuMed !== undefined && cpuMed > med * 0.75;
+    // the GPU is what is slow when it says so (timer queries), or when the frame's own main-thread work is
+    // well below its interval – unless a lower resolution already failed to help at this level
+    let gpuBound = gpuMed !== undefined ? gpuMed > med * 0.7 : cpuMed !== undefined && cpuMed < med * 0.6;
     const calm = frames.filter((_, i) => !this.busy[i]);
     const hitchAt = Math.max(med * 2.2, 50);
-    const hitches = calm.length >= this.opts.minFrames ? calm.filter((d) => d > hitchAt).length / calm.length : 0;
+    const hitches = calm.length >= minFrames ? calm.filter((d) => d > hitchAt).length / calm.length : 0;
     this.frames = [];
     this.cpus = [];
+    this.gpus = [];
     this.busy = [];
     this.windowStart = -1;
-    if (med > this.opts.slowMs) {
-      this.fastRun = this.resFast = this.stutterRun = 0;
+    this.lastMedian = med;
+    this.lastCpu = cpuMed ?? 0;
+    const slowMs = this.slowMs;
+    this.bottleneck = med <= this.opts.fastMs ? 'none' : cpuBound ? 'cpu' : gpuBound ? 'gpu' : 'other';
+    // the last resolution drop: did it make the frames faster? if not, it is undone and not tried again here
+    const tried = this.resTry;
+    this.resTry = null;
+    let undone = false;
+    if (tried && tried.level === this.level && med > tried.med * 0.92 && med > slowMs) {
+      this.resNoHelpUntil = now + this.opts.blockMs;
+      this.resScale = tried.from;
+      undone = true;
+    }
+    const resHelps = now >= this.resNoHelpUntil;
+    if (!resHelps) gpuBound = false;
+    if (med > slowMs) {
+      this.fastRun = this.resFast = this.stutterRun = this.budgetFast = 0;
       this.promotion = false;
+      if (now - this.budgetUpAt < this.opts.probationMs / 3) this.budgetBlockUntil = now + this.opts.blockMs;
+      const very = med > slowMs * 2;
+      // the main thread is the cost: simulate less and draw less far (the budget) before the ladder
+      if (cpuBound && this.lowerBudget(very)) {
+        this.pause(now);
+        return true;
+      }
       // resolution first, where the pixels are the cost: about as much as the frame is too slow
       if (gpuBound && this.resScale > this.opts.minRes + 1e-3) {
         if (now - this.resUpAt < this.opts.probationMs / 3) {
@@ -238,26 +368,45 @@ export class FrameGovernor {
           this.resCeil = this.resUpFrom;
           this.resCeilUntil = now + this.opts.blockMs;
         }
-        const target = (this.opts.slowMs + this.opts.fastMs) / 2;
+        const target = (slowMs + this.opts.fastMs) / 2;
         const k = Math.min(0.95, Math.max(0.75, Math.sqrt(target / med)));
+        this.resTry = { level: this.level, from: this.resScale, med };
         this.resScale = Math.max(this.opts.minRes, Math.round(this.resScale * k * 100) / 100);
         this.pause(now);
         return true;
       }
-      return this.stepDown(now, med > this.opts.slowMs * 2 ? 2 : 1);
+      if (this.stepDown(now, very ? 2 : 1)) return true;
+      // at the bottom of the ladder and still slow: draw less far, simulate less
+      if (this.lowerBudget(very)) {
+        this.pause(now);
+        return true;
+      }
+      if (undone) this.pause(now);
+      return undone;
     }
     if (hitches > this.opts.hitchShare) {
       // stutter: fine on average, but the frames keep catching
-      this.fastRun = this.resFast = 0;
+      this.fastRun = this.resFast = this.budgetFast = 0;
       if (++this.stutterRun >= 2) {
         this.stutterRun = 0;
-        return this.stepDown(now, 1);
+        return this.stepDown(now, 1) || undone;
       }
-      return false;
+      return undone;
     }
     this.stutterRun = 0;
     if (med <= this.opts.fastMs) {
-      // headroom: the resolution comes back first
+      // headroom: the budget comes back first (things far away, simulation), then the resolution
+      if ((this.extraView < 1 || this.sim < 1) && now >= this.budgetBlockUntil) {
+        if (++this.budgetFast >= 3) {
+          this.budgetFast = 0;
+          this.budgetUpAt = now;
+          this.extraView = Math.min(1, Math.round((this.extraView + 0.1) * 100) / 100);
+          this.sim = Math.min(1, Math.round((this.sim + 0.15) * 100) / 100);
+          this.pause(now);
+          return true;
+        }
+        return undone;
+      }
       if (now >= this.resCeilUntil) this.resCeil = 1;
       if (this.resScale < this.resCeil) {
         if (++this.resFast >= 3) {
@@ -268,9 +417,9 @@ export class FrameGovernor {
           this.pause(now);
           return true;
         }
-        return false;
+        return undone;
       }
-      if (this.level === 0) return false;
+      if (this.level === 0) return undone;
       this.fastRun++;
       const next = this.level - 1;
       const presetChange = QUALITY_STEPS[next].preset !== this.step.preset;
@@ -278,13 +427,28 @@ export class FrameGovernor {
       if (this.fastRun >= need && this.allowed(next, now)) {
         if (presetChange) {
           this.promotion = true;
-          return false;
+          return undone;
         }
         this.move(next, now, true);
         return true;
       }
-    } else this.fastRun = this.resFast = 0;
-    return false;
+    } else this.fastRun = this.resFast = this.budgetFast = 0;
+    if (undone) this.pause(now);
+    return undone;
+  }
+
+  /** Lower the budget one notch (two when very slow); false when it is at its floor. */
+  private lowerBudget(very: boolean): boolean {
+    const n = very ? 2 : 1;
+    const view = Math.max(MIN_VIEW, Math.round((this.extraView - 0.12 * n) * 100) / 100);
+    const sim = Math.max(MIN_SIM, Math.round((this.sim - 0.2 * n) * 100) / 100);
+    // (the step's own view counts too: the product never goes below the floor)
+    const floor = MIN_VIEW / (this.step.view ?? 1);
+    const v = Math.max(view, Math.min(1, floor));
+    if (v >= this.extraView - 1e-6 && sim >= this.sim - 1e-6) return false;
+    this.extraView = Math.min(this.extraView, v);
+    this.sim = sim;
+    return true;
   }
 
   /** This level is too slow: keep away from it for a while (for good after failing twice right after stepping up to it). */

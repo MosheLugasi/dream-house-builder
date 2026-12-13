@@ -1,4 +1,5 @@
 import { CityMap } from './CityMap';
+import { PerfChip } from './PerfOverlay';
 import { useEffect, useState } from 'react';
 import type { Engine } from '../render3d/Engine';
 import { DAY_MOMENTS, momentOf } from '../render3d/dayMoments';
@@ -196,6 +197,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
         <button className="chip" onClick={() => setHelpOpen((v) => !v)}>
           ⌨️ מקשים
         </button>
+        <PerfChip />
         <button className="chip" onClick={() => setMode('view3d')}>
           סיום הסיור
         </button>
@@ -263,7 +265,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
             <kbd>E</kbd> <kbd>F</kbd> <kbd>G</kbd> <kbd>T</kbd> – הפעולות שליד הדמות · <kbd>רווח</kbd> – קפיצה
           </div>
           <div>
-            <kbd>1</kbd>–<kbd>5</kbd> – תנועות · <kbd>C</kbd> – לקרוא לחיות · <kbd>P</kbd> – צילום · <kbd>N</kbd> – יום/לילה · <kbd>M</kbd> – שקט
+            <kbd>1</kbd>–<kbd>5</kbd> – תנועות · <kbd>C</kbd> – לקרוא לחיות · <kbd>P</kbd> – צילום · <kbd>N</kbd> – יום/לילה · <kbd>M</kbd> – שקט · <kbd>F8</kbd> – ביצועים
           </div>
           <div>
             מעלית: <kbd>E</kbd> ליד הדלת – להזמין · בפנים <kbd>0</kbd>–<kbd>9</kbd> – לבחור קומה
