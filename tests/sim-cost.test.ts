@@ -4,6 +4,7 @@ import { OccluderCull, segmentNearSphere } from '../src/render3d/occluders';
 import { restingItem } from '../src/render3d/Interactions';
 import { surfaceHeightAt, surfaceSlopeAlong, surfaceTop, type WalkSurface } from '../src/render3d/walkSurfaces';
 import { addTime, endFrame, gaugeValues, lap, setGauge, stamp, systemTimes } from '../src/render3d/render/frameStats';
+import { staticPart } from '../src/catalog/items/_vehicleParts';
 
 describe('frame stats', () => {
   it('chains laps without closures and publishes per-frame averages', async () => {
@@ -116,5 +117,23 @@ describe('the camera wall check', () => {
     expect(a.length).toBeGreaterThan(0);
     // from far away, looking away from everything: nothing to cast against
     expect(cull.near([all], new THREE.Vector3(0, 1.5, 20), new THREE.Vector3(0, 0, 1), 6, 0)).toEqual([]);
+  });
+});
+
+describe('vehicle templates', () => {
+  it('a full cache lets quick templates go before the slow ones (a detailed car body)', () => {
+    const part = () => new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()));
+    let made = 0;
+    const slow = () => {
+      made++;
+      const t = performance.now();
+      while (performance.now() - t < 70);
+      return part();
+    };
+    staticPart('test-slow', slow);
+    // many more quick ones than the cache holds (other cars, other colours)
+    for (let i = 0; i < 300; i++) staticPart(`test-quick-${i}`, part);
+    staticPart('test-slow', slow);
+    expect(made).toBe(1);
   });
 });

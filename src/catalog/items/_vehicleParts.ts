@@ -34,6 +34,10 @@ export function memo<T>(key: string, make: () => T): T {
 
 const MAX_STATIC = 96;
 const staticCache = new Map<string, THREE.Group>();
+/** ms each template took to make (eviction keeps the slow ones) */
+const staticCost = new Map<string, number>();
+/** a template made faster than this is let go first when the cache is full */
+const CHEAP_STATIC_MS = 50;
 /**
  * Bake the non-moving parts of a vehicle once per (key) and hand out cheap clones that share
  * geometry and materials.
@@ -41,18 +45,36 @@ const staticCache = new Map<string, THREE.Group>();
 export function staticPart(key: string, make: () => THREE.Object3D): THREE.Group {
   let tpl = staticCache.get(key);
   if (!tpl) {
+    const t0 = performance.now();
     tpl = bake(make(), key);
     tpl.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh && (m.material as THREE.Material).userData?.flakes) paintUV(m.geometry);
     });
-    if (staticCache.size >= MAX_STATIC) {
-      const first = staticCache.keys().next().value;
-      if (first !== undefined) staticCache.delete(first);
-    }
+    if (staticCache.size >= MAX_STATIC) evictStatic();
     staticCache.set(key, tpl);
+    staticCost.set(key, performance.now() - t0);
   }
   return tpl.clone(true);
+}
+
+/**
+ * Make room for one template: the oldest one that is quick to make again. (All the vehicles' own
+ * colours alone fill the cache – the walk-mode shader warm-up builds each once – and the detailed cars'
+ * bodies take 100–500 ms to lay out: letting the oldest go first had them rebuilt, a hitch, mid-drive.)
+ */
+function evictStatic(): void {
+  let victim: string | undefined;
+  for (const k of staticCache.keys()) {
+    if ((staticCost.get(k) ?? 0) < CHEAP_STATIC_MS) {
+      victim = k;
+      break;
+    }
+  }
+  victim ??= staticCache.keys().next().value;
+  if (victim === undefined) return;
+  staticCache.delete(victim);
+  staticCost.delete(victim);
 }
 
 /* ------------------------------------------------------------------ materials */
