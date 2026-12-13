@@ -35,6 +35,8 @@ import type { ImpactEvent, ImpactKind, VehicleState, WalkerBody, WalkItem, WalkP
 /** longest physics sub-step (s) and how many sub-steps one frame may take */
 const STEP = 1 / 60;
 const MAX_SUBSTEPS = 4;
+/** steps between full passes over the fixed boxes (in between only their poses are followed: syncBoxes) */
+const FULL_BOX_SYNC = 60;
 /** a velocity change (m/s) of a vehicle body in one sub-step beyond what its tyres did = a hit */
 const HIT_DV = 0.9;
 /** displaced props far away from the player for this long (s) go back to their places */
@@ -157,6 +159,12 @@ export class PhysicsWorld implements WalkPhysics {
   private stamp = 0;
   /** ids whose walk-world boxes are simulated bodies (not fixed colliders) */
   private owned = new Set<string>();
+  /** bumped whenever a body is added or removed (which boxes are fixed colliders depends on it) */
+  private recsVersion = 0;
+  /** the walk world's boxes at the last full pass of syncBoxes, and their colliders (undefined: not fixed) */
+  private synced = { list: null as WalkBox[] | null, n: 0, version: -1, skip: null as Set<string> | null, skipN: 0, age: 0 };
+  private syncedBoxes: WalkBox[] = [];
+  private syncedEntries: (BoxEntry | undefined)[] = [];
   private walkWorld: WalkWorld | null = null;
   private walker: RigidBody;
   private walkerPrev = new THREE.Vector3();
@@ -221,6 +229,7 @@ export class PhysicsWorld implements WalkPhysics {
     this.boxPool.clear();
     for (const [b, e] of this.boxColliders) this.boxPool.set(boxKey(b), e);
     this.boxColliders.clear();
+    this.synced.list = null;
     const key = staticKey(w);
     if (key !== this.staticKey) this.buildStatic(w, key);
     // the hills under the placed items out in the open country (before their bodies are made: they
@@ -530,6 +539,7 @@ export class PhysicsWorld implements WalkPhysics {
       fromItem: false,
     };
     this.recs.set(id, rec);
+    this.recsVersion++;
     if (!anchored && role !== 'traffic') this.settle.push(rec);
     this.byCollider.set(collider.handle, rec);
     this.byBody.set(body.handle, rec);
@@ -546,6 +556,7 @@ export class PhysicsWorld implements WalkPhysics {
     this.byBody.delete(rec.body.handle);
     this.world.removeRigidBody(rec.body);
     this.recs.delete(rec.id);
+    this.recsVersion++;
     this.owned.delete(rec.id);
     this.pushable.delete(rec.id);
     const i = this.planar.indexOf(rec);
@@ -556,14 +567,38 @@ export class PhysicsWorld implements WalkPhysics {
     if (this.drivenId === rec.id) this.drivenId = null;
   }
 
-  /** fixed colliders for every solid box of the walk world that is not a simulated body */
+  /**
+   * Fixed colliders for every solid box of the walk world that is not a simulated body. Called on every
+   * step: as long as the box list, the bodies and the surfaces are the same as at the last full pass, only
+   * the boxes' poses are compared (a plain loop – the full pass looks every box up in several sets, ~5000
+   * boxes in a city); a full pass runs anyway every FULL_BOX_SYNC steps.
+   */
   private syncBoxes(): void {
     const w = this.walkWorld;
     if (!w) return;
-    const stamp = ++this.stamp;
     const skip = w.surfaceOwners;
+    const sy = this.synced;
+    if (
+      sy.list === w.boxes &&
+      sy.n === w.boxes.length &&
+      sy.version === this.recsVersion &&
+      sy.skip === (skip ?? null) &&
+      sy.skipN === (skip?.size ?? 0) &&
+      ++sy.age < FULL_BOX_SYNC &&
+      this.followBoxes(w.boxes)
+    )
+      return;
+    const stamp = ++this.stamp;
+    const seen = this.syncedBoxes;
+    const ents = this.syncedEntries;
+    seen.length = 0;
+    ents.length = 0;
     for (const b of w.boxes) {
-      if (b.id !== undefined && (this.owned.has(b.id) || this.recs.has(b.id) || skip?.has(b.id))) continue;
+      seen.push(b);
+      if (b.id !== undefined && (this.owned.has(b.id) || this.recs.has(b.id) || skip?.has(b.id))) {
+        ents.push(undefined);
+        continue;
+      }
       let e = this.boxColliders.get(b);
       if (!e && this.boxPool.size) {
         const k = boxKey(b);
@@ -582,20 +617,8 @@ export class PhysicsWorld implements WalkPhysics {
         if (b.id) this.colliderOwner.set(col.handle, b.id);
       }
       e.stamp = stamp;
-      if (e.x !== b.x || e.y !== b.y || e.r !== b.rotation) {
-        e.x = b.x;
-        e.y = b.y;
-        e.r = b.rotation;
-        this.tv.x = b.x;
-        this.tv.y = (b.y0 + b.y1) / 2;
-        this.tv.z = b.y;
-        e.col.setTranslation(this.tv);
-        this.tq.x = 0;
-        this.tq.y = Math.sin(-b.rotation / 2);
-        this.tq.z = 0;
-        this.tq.w = Math.cos(-b.rotation / 2);
-        e.col.setRotation(this.tq);
-      }
+      ents.push(e);
+      if (e.x !== b.x || e.y !== b.y || e.r !== b.rotation) this.placeBox(b, e);
     }
     for (const [b, e] of this.boxColliders) {
       if (e.stamp === stamp) continue;
@@ -603,6 +626,40 @@ export class PhysicsWorld implements WalkPhysics {
       this.world.removeCollider(e.col, false);
       this.boxColliders.delete(b);
     }
+    sy.list = w.boxes;
+    sy.n = w.boxes.length;
+    sy.version = this.recsVersion;
+    sy.skip = skip ?? null;
+    sy.skipN = skip?.size ?? 0;
+    sy.age = 0;
+  }
+
+  /** The boxes of the last full pass, in the same order: move the colliders of those that moved. False: the list changed. */
+  private followBoxes(boxes: WalkBox[]): boolean {
+    const seen = this.syncedBoxes;
+    const ents = this.syncedEntries;
+    for (let i = 0; i < boxes.length; i++) {
+      const b = boxes[i];
+      if (b !== seen[i]) return false;
+      const e = ents[i];
+      if (e && (e.x !== b.x || e.y !== b.y || e.r !== b.rotation)) this.placeBox(b, e);
+    }
+    return true;
+  }
+
+  private placeBox(b: WalkBox, e: BoxEntry): void {
+    e.x = b.x;
+    e.y = b.y;
+    e.r = b.rotation;
+    this.tv.x = b.x;
+    this.tv.y = (b.y0 + b.y1) / 2;
+    this.tv.z = b.y;
+    e.col.setTranslation(this.tv);
+    this.tq.x = 0;
+    this.tq.y = Math.sin(-b.rotation / 2);
+    this.tq.z = 0;
+    this.tq.w = Math.cos(-b.rotation / 2);
+    e.col.setRotation(this.tq);
   }
 
   /** bodies placed overlapping something would be shot apart: let those pairs pass through each other */
@@ -1535,6 +1592,8 @@ export class PhysicsWorld implements WalkPhysics {
   dispose(): void {
     for (const r of this.recs.values()) if (r.role !== 'traffic') this.restoreHolder(r);
     this.recs.clear();
+    this.recsVersion++;
+    this.synced.list = null;
     this.byBody.clear();
     this.byCollider.clear();
     this.planar = [];

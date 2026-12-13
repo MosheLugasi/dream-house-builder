@@ -69,6 +69,8 @@ interface PetState {
   /** resting behaviour of a pet that animates itself (see render3d/Pet.ts) */
   rest: 'idle' | 'sit' | 'lie';
   restT: number;
+  /** time not yet simulated while far from the walker (PET_FAR) */
+  farT?: number;
 }
 
 interface BallState {
@@ -239,6 +241,9 @@ export function restingItem(inst: Pick<Inst, 'parts' | 'fish' | 'pet' | 'ball' |
 
 /** a ball lying still this far (m) from the walker is not simulated until something comes near */
 const BALL_WAKE = 8;
+/** a pet pottering about this far (m) from the walker is simulated 5 times a second (PET_FAR_STEP) */
+const PET_FAR = 50;
+const PET_FAR_STEP = 0.2;
 const ballResting = (b: BallState): boolean => b.v.x * b.v.x + b.v.y * b.v.y + b.v.z * b.v.z < 1e-6 && b.p.y <= b.floor + b.r + 1e-4;
 const textOf = (def: FurnitureDef) => `${def.id} ${def.name} ${(def.tags ?? []).join(' ')}`;
 
@@ -246,6 +251,8 @@ export class Interactions {
   private insts = new Map<string, Inst>();
   /** the goals among the items (balls score in them); rebuilt when the items change */
   private goals: Inst[] | null = null;
+  /** the balls among the items (dogs chase them); rebuilt when the items change */
+  private balls: Inst[] | null = null;
   /**
    * The items that move, glow or sound by themselves (see `restingItem`): only these are animated each
    * tick. An item joins when an action turns something of it on (`wake`) and leaves once it rests again;
@@ -391,6 +398,7 @@ export class Interactions {
     }
     this.insts.set(item.id, inst);
     this.goals = null;
+    this.balls = null;
     this.awake.add(inst);
     this.applyLight(inst);
     if (this.walking) this.enterInst(inst);
@@ -412,6 +420,7 @@ export class Interactions {
     this.stopInst(inst);
     this.insts.delete(id);
     this.goals = null;
+    this.balls = null;
     this.awake.delete(inst);
     if (!keepState) this.states.delete(id);
   }
@@ -1651,6 +1660,14 @@ export class Interactions {
     const walk = this.walk!;
     const me = walk.pos;
     const dMe = Math.hypot(me.x - pet.pos.x, me.y - pet.pos.y);
+    // far from the walker (driving or flying past) a pet idling or strolling round its home is stepped
+    // less often, with the time gathered (short steps: it cannot slip through a wall)
+    if (dMe > PET_FAR && (pet.mode === 'idle' || pet.mode === 'wander')) {
+      pet.farT = (pet.farT ?? 0) + dt;
+      if (pet.farT < PET_FAR_STEP) return;
+      dt = Math.min(pet.farT, 0.25);
+      pet.farT = 0;
+    } else pet.farT = 0;
     const cat = pet.species === 'cat';
     const bird = pet.species === 'bird';
     const self = (inst.obj.userData.pet ?? inst.holder.userData.body?.userData.pet) as PetRuntime | undefined;
@@ -1662,7 +1679,7 @@ export class Interactions {
     // dogs chase moving balls
     let chase: Inst | null = null;
     if (!cat && !bird) {
-      for (const b of this.insts.values()) {
+      for (const b of (this.balls ??= [...this.insts.values()].filter((i) => !!i.ball))) {
         if (!b.ball) continue;
         const sp = Math.hypot(b.ball.v.x, b.ball.v.z);
         const db = Math.hypot(b.ball.p.x - pet.pos.x, b.ball.p.z - pet.pos.y);

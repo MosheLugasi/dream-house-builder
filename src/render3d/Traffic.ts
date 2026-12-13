@@ -55,6 +55,8 @@ interface Car {
   /** the player has the car (drives it, or left it parked somewhere) */
   borrowed: boolean;
   passing?: boolean;
+  /** seconds until it looks again for a street nearer to the player (none found: flying over the country) */
+  retry?: number;
   /** what the walk controller sees: every car can be borrowed */
   vehicle: WalkVehicle;
 }
@@ -70,6 +72,8 @@ const MAX_CARS = 12;
 const MAX_WALKERS = 10;
 /** cars / neighbours further from the player than this reappear nearer (a big city keeps its life around you) */
 const BUBBLE = 230;
+/** seconds between searches for a nearer street when none was found */
+const SPAWN_RETRY = 0.75;
 const WALK_BUBBLE = 140;
 /** comfortable braking and lateral acceleration (m/s²) */
 const BRAKE = 4.2;
@@ -723,12 +727,16 @@ export class Traffic {
         continue;
       }
       // far behind the player in a big city: it turns up again on a street nearer to them
-      if (toMe > BUBBLE && this.roadLength > BUBBLE * 4) {
+      // (no street in reach – the player flies over the open country –: the search, up to 40 tries over
+      // every lane, waits a moment before the next look instead of running for every car on every tick)
+      if (toMe > BUBBLE && this.roadLength > BUBBLE * 4 && (car.retry = (car.retry ?? 0) - dt) <= 0) {
         const spot = this.spawnSpot(this.random() * this.roadLength, me);
         if (spot) {
+          car.retry = 0;
           this.putOn(car, spot.lane, spot.s);
           continue;
         }
+        car.retry = SPAWN_RETRY;
       }
       this.track(car);
       // dead end without a way on (a one-way street ending): turn up somewhere else out of sight

@@ -431,6 +431,61 @@ describe('rigid-body world (Rapier)', () => {
     expect(physics.isDisplaced('bin')).toBe(false);
     physics.dispose();
   });
+
+  it('fixed boxes follow moves and list changes (most steps only compare their poses)', async () => {
+    const { physics, world, place } = await makeWorld();
+    interface Col {
+      parent(): unknown;
+      halfExtents(): { x: number; y: number; z: number } | null;
+      translation(): { x: number; y: number; z: number };
+      rotation(): { x: number; y: number; z: number; w: number };
+    }
+    const rapier = (physics as unknown as { world: { colliders: { forEach(f: (c: Col) => void): void } } }).world;
+    /** the fixed 2 × 1 × 2 m boxes: "x,z,yaw" sorted */
+    const fixed = (): string[] => {
+      const out: string[] = [];
+      rapier.colliders.forEach((c) => {
+        const he = c.parent() ? null : c.halfExtents();
+        if (!he || Math.abs(he.x - 1) > 1e-4 || Math.abs(he.y - 0.5) > 1e-4) return;
+        const t = c.translation();
+        const q = c.rotation();
+        out.push(`${t.x.toFixed(2)},${t.z.toFixed(2)},${(-2 * Math.atan2(q.y, q.w)).toFixed(2)}`);
+      });
+      return out.sort();
+    };
+    const box = (x: number, id?: string): WalkBox => ({ id, x, y: 5, hw: 1, hd: 1, rotation: 0, y0: 0, y1: 1 }) as WalkBox;
+    const walker = { x: 50, y: 0, z: 50, active: false };
+    const a = box(0);
+    world.boxes.push(a, box(10));
+    physics.setWorld(world);
+    physics.step(1 / 60, walker);
+    expect(fixed()).toEqual(['0.00,5.00,0.00', '10.00,5.00,0.00']);
+    // moved and turned in place (a door, a game's obstacle)
+    a.x = 3;
+    a.rotation = 0.5;
+    physics.step(1 / 60, walker);
+    expect(fixed()).toEqual(['10.00,5.00,0.00', '3.00,5.00,0.50']);
+    // one box swapped for another: the list keeps its length
+    world.boxes[1] = box(-10);
+    physics.step(1 / 60, walker);
+    expect(fixed()).toEqual(['-10.00,5.00,0.00', '3.00,5.00,0.50']);
+    world.boxes.push(box(20));
+    physics.step(1 / 60, walker);
+    expect(fixed()).toHaveLength(3);
+    world.boxes.splice(0, 1);
+    physics.step(1 / 60, walker);
+    expect(fixed()).toEqual(['-10.00,5.00,0.00', '20.00,5.00,0.00']);
+    // a box whose item becomes a body is no fixed collider any more (same list, a new record)
+    const bin = place('bin', 'trash-bin', 30, 0);
+    physics.setWorld(world);
+    physics.step(1 / 60, walker);
+    expect(fixed()).toEqual(['-10.00,5.00,0.00', '20.00,5.00,0.00']);
+    expect(bin.parent).toBeTruthy();
+    // many steps with nothing changed (the cheap path) and the full pass in between change nothing
+    for (let i = 0; i < 130; i++) physics.step(1 / 60, walker);
+    expect(fixed()).toEqual(['-10.00,5.00,0.00', '20.00,5.00,0.00']);
+    physics.dispose();
+  });
 });
 
 describe('street collisions across vehicle types', () => {

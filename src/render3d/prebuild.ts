@@ -44,6 +44,11 @@ export class Prebuilder {
   private project: Project | null = null;
   /** jobs done (diagnostics / tests) */
   done = 0;
+  /**
+   * Wait while this says so (walk mode: everything shown is built by then, and a job of up to a few hundred
+   * ms in an idle slot would be a hitch while driving or flying, when no key repeats to hold it back).
+   */
+  paused: () => boolean = () => false;
 
   /** Queue the work for a project (only what was not prepared before). */
   plan(project: Project): void {
@@ -104,13 +109,15 @@ export class Prebuilder {
     // the building being edited first, then the neighborhood
     for (const b of project.buildings) for (const lvl of b.levels) lvl.furniture.forEach(item);
     project.site.props.forEach(item);
-    // last, every vehicle once (walk mode builds them all for their shaders, render3d/vehicleWarmup.ts): the
-    // detailed cars' first build lays out their bodies (a few hundred ms each), later builds reuse that –
-    // done here it is no hitch in walk mode
+    // and FIRST, every vehicle once (walk mode builds them all for their shaders, render3d/vehicleWarmup.ts): the
+    // detailed cars' first build lays out their bodies (200–500 ms each), later builds reuse that – done in
+    // the editor's first idle seconds, it is no hitch while walking or driving (an item not prebuilt is only
+    // built when the 3D view opens, behind its loading screen)
+    const vehicles: Job[] = [];
     for (const def of FURNITURE) {
       if (!def.vehicle || this.seen.has(`v:${def.id}`)) continue;
       this.seen.add(`v:${def.id}`);
-      this.queue.push(() => {
+      vehicles.push(() => {
         try {
           buildForWarmup(() => def.build({ colors: resolveColors(def) }));
         } catch {
@@ -118,6 +125,7 @@ export class Prebuilder {
         }
       });
     }
+    this.queue.unshift(...vehicles);
     this.schedule();
   }
 
@@ -136,11 +144,12 @@ export class Prebuilder {
     this.handle = requestIdleCallback((deadline) => {
       this.handle = 0;
       // the player is drawing / dragging: a job (up to ~100 ms) now would make it stutter – wait
-      if (performance.now() - lastInput < 700) {
+      const paused = this.paused();
+      if (paused || performance.now() - lastInput < 700) {
         this.handle = window.setTimeout(() => {
           this.handle = 0;
           this.schedule();
-        }, 400);
+        }, paused ? 2000 : 400);
         return;
       }
       // at least one job per slot; another only while a good part of the slot is left
@@ -161,8 +170,9 @@ const onInput = (): void => {
 };
 
 /** Keep preparing the project in the store (a second after it last changed). */
-export function startPrebuilding(store: { getState(): { project: Project }; subscribe(fn: (s: { project: Project }, p: { project: Project }) => void): () => void }): void {
+export function startPrebuilding(store: { getState(): { project: Project; mode?: string }; subscribe(fn: (s: { project: Project }, p: { project: Project }) => void): () => void }): void {
   if (typeof requestIdleCallback !== 'function') return;
+  prebuilder.paused = () => store.getState().mode === 'walk';
   for (const type of ['pointerdown', 'pointermove', 'wheel', 'keydown']) window.addEventListener(type, onInput, { passive: true, capture: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const later = () => {
