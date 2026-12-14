@@ -43,8 +43,8 @@ let lastHeavy = -Infinity;
 export function setRealisticBuildGap(ms: number): void {
   heavyGapMs = ms;
 }
-/** a character swapped its mesh this frame (the engine prepares its shaders before drawing it) */
-let meshesChanged = false;
+/** characters that swapped their mesh this frame (the engine prepares their shaders before drawing them) */
+const remade = new Set<THREE.Object3D>();
 /** level of detail distances (m) for the realistic bodies, before the camera's zoom */
 const LOD_NEAR = 6;
 const LOD_FAR = 16;
@@ -317,14 +317,26 @@ export class Character {
 
   /** Some character swapped its mesh since the last call (the engine then prepares the new shaders at once). */
   static takeMeshChanges(): boolean {
-    const c = meshesChanged;
-    meshesChanged = false;
+    const c = remade.size > 0;
+    remade.clear();
     return c;
+  }
+
+  /**
+   * The roots of the characters that swapped their mesh since the last call: the engine prepares just
+   * their shaders at once (a look at each one's own few objects, not a walk over the whole city).
+   */
+  static takeRemade(): THREE.Object3D[] {
+    if (!remade.size) return [];
+    const r = [...remade];
+    remade.clear();
+    return r;
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    remade.delete(this.root);
     disposeProp(this.propParts);
     this.teardown();
     this.dropLeaving();
@@ -391,7 +403,7 @@ export class Character {
   private rebuild(hb: HumanBuild | null = null): void {
     const data = humanData();
     if (!data && hasDom) void preloadHumans();
-    meshesChanged = true;
+    remade.add(this.root);
     this.builtLook = this.look;
     hb ??= data ? takeHuman(this.look, this.canBuild()) : null;
     if (hb) {

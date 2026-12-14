@@ -199,4 +199,79 @@ describe('shader warm-up', () => {
     expect(far.layers.isEnabled(0)).toBe(true);
     expect(warm.busy).toBe(false);
   });
+
+  it('hands compile the lights it would find in the scene, without walking the whole scene each time', () => {
+    // a renderer that records the lights each compile pass gathers from the target scene
+    const gathered: string[][] = [];
+    const r = {
+      extensions: { get: () => null },
+      info: { programs: [] },
+      compile: (_proxy: THREE.Object3D, _cam: THREE.Camera, target: THREE.Object3D) => {
+        const names: string[] = [];
+        target.traverseVisible((o) => {
+          if ((o as THREE.Light).isLight) names.push(o.name);
+        });
+        gathered.push(names.sort());
+      },
+      getRenderTarget: () => null,
+      setRenderTarget: () => undefined,
+    } as unknown as THREE.WebGLRenderer;
+    const warm = new ShaderWarmup(r);
+    const cam = new THREE.PerspectiveCamera();
+    const scene = new THREE.Scene();
+    const light = (name: string, parent: THREE.Object3D) => {
+      const l = new THREE.PointLight();
+      l.name = name;
+      parent.add(l);
+      return l;
+    };
+    light('sun', scene);
+    const pool = new THREE.Group();
+    pool.visible = false;
+    light('window', pool);
+    scene.add(pool);
+    // a big house of meshes the light gathering should not visit (scene.traverseVisible is never called)
+    for (let i = 0; i < 50; i++) scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()));
+    warm.variants = [
+      () => {
+        pool.visible = !pool.visible;
+        return () => void (pool.visible = !pool.visible);
+      },
+    ];
+    const spy = vi.spyOn(scene, 'traverseVisible');
+    const own = scene.traverseVisible;
+    const add = () => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+      scene.add(m);
+      warm.hold(m);
+      warm.pump(scene, cam, null, 50);
+    };
+    add();
+    // as it is, and with the window lights in (the variant)
+    expect(gathered).toEqual([['sun'], ['sun', 'window']]);
+    expect(spy).not.toHaveBeenCalled();
+    expect(scene.traverseVisible).toBe(own);
+    // a lamp switched on (it appears visible: the scans pass it), the sun taken away
+    gathered.length = 0;
+    const lamp = light('lamp', new THREE.Group());
+    scene.add(lamp.parent!);
+    scene.remove(scene.getObjectByName('sun')!);
+    warm.scanSlice(scene, 1e6);
+    warm.pump(scene, cam, null, 50);
+    expect(new Set(gathered.map((g) => g.join()))).toEqual(new Set(['lamp', 'lamp,window']));
+    gathered.length = 0;
+    add();
+    expect(gathered).toEqual([['lamp'], ['lamp', 'window']]);
+    // a light added hidden is found by the next sweep of the whole scene
+    gathered.length = 0;
+    const late = new THREE.Group();
+    late.visible = false;
+    light('late', late);
+    scene.add(late);
+    (warm as unknown as { lightsAt: number }).lightsAt = -Infinity;
+    add(); // (starts the sweep)
+    late.visible = true;
+    add();
+    expect(gathered.at(-2)).toEqual(['lamp', 'late']);
+  });
 });

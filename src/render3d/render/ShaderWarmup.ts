@@ -86,12 +86,46 @@ export class ShaderWarmup {
   focus: THREE.Vector3 | null = null;
   private holdUntil = 0;
   private readonly parallel: boolean;
+  private lightStates: (() => () => void)[] = [];
   /** other light states the scene switches to by itself (e.g. the window lights joining it) */
-  variants: (() => () => void)[] = [];
+  get variants(): (() => () => void)[] {
+    return this.lightStates;
+  }
+  set variants(v: (() => () => void)[]) {
+    const old = this.lightStates;
+    // (other light states: their lights are collected again before the next compile)
+    if (v.length !== old.length || v.some((f, i) => f !== old[i])) this.lightsOf = null;
+    this.lightStates = v;
+  }
   /** programs compiled ahead of time / finished (diagnostics) */
   stats = { compiled: 0, scans: 0, held: 0 };
   private proxy = new THREE.Object3D();
   private list: THREE.Object3D[] = [];
+  /**
+   * The lights under the scene, visible or not (`compile` gathers the lights of the target scene with a
+   * `traverseVisible` over all of it – ~60 000 nodes in the city, 5–15 ms for every chunk compiled; here it
+   * gets this list, filtered by visibility at that moment, instead). Kept current by a background sweep
+   * (`sweepLights`) and by the scans (a light that appears visible is added when they pass it).
+   */
+  private lights: THREE.Object3D[] = [];
+  private lightSet = new Set<THREE.Object3D>();
+  private lightsOf: THREE.Object3D | null = null;
+  /** the light sweep's nodes still to visit and what it found so far; when the last sweep ended */
+  private lightSweep: THREE.Object3D[] = [];
+  private lightFound: THREE.Object3D[] = [];
+  private lightsAt = -Infinity;
+  /** the scene whose `traverseVisible` yields the known lights during `compile` */
+  private lightScene: THREE.Object3D | null = null;
+  private readonly visibleLights = (cb: (o: THREE.Object3D) => void): void => {
+    const scene = this.lightScene;
+    for (const l of this.lights) {
+      // (as traverseVisible: the light and every ancestor up to the scene visible; a light taken out of
+      // the scene meanwhile is skipped)
+      let o: THREE.Object3D | null = l;
+      while (o && o.visible && o !== scene) o = o.parent;
+      if (o && o === scene && o.visible) cb(l);
+    }
+  };
 
   constructor(private renderer: THREE.WebGLRenderer) {
     // (enabling the extension is what lets `isReady()` ask without blocking)
@@ -122,9 +156,14 @@ export class ShaderWarmup {
    */
   scan(scene: THREE.Object3D, opts: { all?: boolean; hold?: number } = {}): number {
     this.stats.scans++;
+    // (a big change: the lights are collected again, all at once, before the next compile)
+    if (opts.hold) this.lightsOf = null;
     const objects: THREE.Object3D[] = [];
     scene.traverseVisible((o) => {
-      if (!renderable(o)) return;
+      if (!renderable(o)) {
+        if ((o as THREE.Light).isLight) this.noteLight(o, scene);
+        return;
+      }
       const mask = this.waiting.get(o);
       if (mask !== undefined) {
         if (!opts.hold) return;
@@ -155,16 +194,21 @@ export class ShaderWarmup {
    * The background check for new objects, spread over the frames: visits up to `max` nodes of the scene
    * per call and carries on where it stopped (a sweep over the whole city takes about twenty frames).
    * Replaces a full `scan` every half second, which was a 10–20 ms spike on its own with ~60 000 nodes.
+   * Also stops after about `maxMs` (a slow device sweeps the city in more frames instead of spending
+   * several milliseconds of each one on it).
    */
-  scanSlice(scene: THREE.Object3D, max = 4000): number {
+  scanSlice(scene: THREE.Object3D, max = 4000, maxMs = 0.8): number {
     if (!this.sweep.length) this.sweep.push(scene);
     const objects: THREE.Object3D[] = [];
     let n = 0;
+    const t0 = performance.now();
     while (this.sweep.length && n < max) {
+      if ((n & 127) === 127 && performance.now() - t0 > maxMs) break;
       const o = this.sweep.pop()!;
       n++;
       if (!o.visible) continue;
-      if (renderable(o) && !this.waiting.has(o)) {
+      if ((o as THREE.Light).isLight) this.noteLight(o, scene);
+      else if (renderable(o) && !this.waiting.has(o)) {
         if (o.layers.mask >>> 0 === WAIT_MASK) o.layers.set(0);
         const mat = (o as THREE.Mesh).material;
         if (this.seen.get(o) !== mat) {
@@ -248,6 +292,7 @@ export class ShaderWarmup {
     const holding = this.holding;
     const r = this.renderer;
     const t0 = performance.now();
+    if (this.jobs.length || this.idle.length) this.sweepLights(scene, LIGHT_SWEEP_NODES);
     // 1. create programs (CPU side: building the source, handing it to the driver), a chunk at a time
     while (this.jobs.length && performance.now() - t0 < budgetMs) {
       const job = this.jobs[0];
@@ -327,14 +372,65 @@ export class ShaderWarmup {
     const undo = variant ? variant() : null;
     const prev = r.getRenderTarget();
     r.setRenderTarget(target);
+    // (the scene's lights from the list, not from a walk over the whole scene: see `lights`)
+    const own = Object.prototype.hasOwnProperty.call(scene, 'traverseVisible');
+    const walk = scene.traverseVisible;
+    if (this.lightsOf !== scene) this.sweepLights(scene, Infinity);
+    this.lightScene = scene;
+    scene.traverseVisible = this.visibleLights;
     try {
       r.compile(this.proxy, camera, scene);
     } catch (err) {
       console.warn('shader warm-up failed', err);
+    } finally {
+      if (own) scene.traverseVisible = walk;
+      else delete (scene as Partial<THREE.Object3D>).traverseVisible;
+      this.lightScene = null;
     }
     r.setRenderTarget(prev);
     undo?.();
     for (const p of programs(r)) if (p.id > before) out.push(p);
+  }
+
+  /** a light a scan passed (visible): known at once, not only after the next sweep */
+  private noteLight(o: THREE.Object3D, scene: THREE.Object3D): void {
+    if (this.lightsOf !== scene || this.lightSet.has(o)) return;
+    this.lightSet.add(o);
+    this.lights.push(o);
+  }
+
+  /**
+   * Collect the scene's lights (visible or not): all at once the first time (and after a big change), then
+   * again every `LIGHT_SWEEP_MS`, up to `max` nodes per call. A light that was known and is still in the
+   * scene stays known (it may have been added where the sweep had already passed).
+   */
+  private sweepLights(scene: THREE.Object3D, max: number): void {
+    if (this.lightsOf !== scene) {
+      this.lightsOf = scene;
+      this.lightSweep = [scene];
+      this.lightFound = [];
+      this.lights = [];
+      this.lightSet.clear();
+      max = Infinity;
+    } else if (!this.lightSweep.length) {
+      if (performance.now() - this.lightsAt < LIGHT_SWEEP_MS) return;
+      this.lightSweep.push(scene);
+      this.lightFound = [];
+    }
+    let n = 0;
+    while (this.lightSweep.length && n++ < max) {
+      const o = this.lightSweep.pop()!;
+      if ((o as THREE.Light).isLight) this.lightFound.push(o);
+      const ch = o.children;
+      for (let i = ch.length - 1; i >= 0; i--) this.lightSweep.push(ch[i]);
+    }
+    if (this.lightSweep.length) return;
+    const next = new Set(this.lightFound);
+    for (const l of this.lights) if (!next.has(l) && attached(l, scene)) next.add(l);
+    this.lightSet = next;
+    this.lights = [...next];
+    this.lightFound = [];
+    this.lightsAt = performance.now();
   }
 
   /** finish the programs of `list` the driver is done with; returns the running count of finished ones */
@@ -421,8 +517,25 @@ export class ShaderWarmup {
     this.idlePending = [];
     this.textures.clear();
     this.holdUntil = 0;
+    this.lightsOf = null;
+    this.lightSweep = [];
+    this.lightFound = [];
+    this.lights = [];
+    this.lightSet.clear();
     this.release();
   }
+}
+
+/** the scene's lights are collected again this often (ms) while there is something to compile … */
+const LIGHT_SWEEP_MS = 1000;
+/** … a few thousand nodes per frame */
+const LIGHT_SWEEP_NODES = 2500;
+
+/** `o` is (still) somewhere under `scene` */
+function attached(o: THREE.Object3D, scene: THREE.Object3D): boolean {
+  let p: THREE.Object3D | null = o;
+  while (p && p !== scene) p = p.parent;
+  return p === scene;
 }
 
 const TEXTURE_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'lightMap', 'specularMap'];

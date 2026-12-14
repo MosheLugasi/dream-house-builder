@@ -897,12 +897,14 @@ export class Engine {
     // anything that appears later waits (hidden) until its shaders are ready
     this.warmTimer -= dt;
     if (big) this.warm.scan(this.scene, { all: true, hold: 5000 });
-    else if (changed || Character.takeMeshChanges() || this.warmTimer <= 0) {
+    else if (changed || this.warmTimer <= 0) {
       this.warmTimer = Infinity;
       this.warm.scan(this.scene);
     }
     // (the background check for anything new: a slice of the scene per frame, not all of it at once)
     else this.warm.scanSlice(this.scene, 4000);
+    // (a character that swapped its mesh: its new body waits for its shaders – a look at its own objects)
+    for (const r of Character.takeRemade()) this.warm.scan(r);
     this.warm.pump(this.scene, this.camera, this.realism.sceneTarget(), this.warm.holding ? 14 : 5);
     if (walking && !this.vehiclesWarm && !this.warm.busy) {
       this.vehiclesWarm = true;
