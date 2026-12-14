@@ -645,7 +645,7 @@ export class SiteView {
     if (field) {
       const tm = terrainMap(field);
       const mid = this.toWorld(this.width / 2, this.height / 2);
-      tm.focus(mid.x, mid.y);
+      tm.focus(mid.x, mid.y, Math.max(this.width, this.height) / 2 / this.scale);
       tm.draw(ctx);
       tm.listen(this.requestDraw);
       drawTerrainLines(ctx, field, this.px(1));

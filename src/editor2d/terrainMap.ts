@@ -58,8 +58,14 @@ export class TerrainMap {
   private readonly lakes: Array<{ f: TerrainLake; bb: [number, number, number, number] }>;
   private listeners = new Set<() => void>();
   private timer = 0;
+  /** the waiting paint is for what is on screen (it may cut into busy frames, see `schedule`) */
+  private timerUrgent = false;
   private fx = 0;
   private fy = 0;
+  /** half the size of what is on screen round the focus (m) */
+  private fr = 0;
+  /** smoothed time to paint one chunk (ms) */
+  private cost = 4;
 
   constructor(private readonly field: TerrainField) {
     const C = TERRAIN_CHUNK;
@@ -101,14 +107,22 @@ export class TerrainMap {
     if (!this.done) this.listeners.add(fn);
   }
 
-  /** Paint the part round this plan point (what is on screen) first. */
-  focus(x: number, y: number): void {
-    if (this.done || Math.abs(x - this.fx) + Math.abs(y - this.fy) < TERRAIN_CHUNK) return;
-    this.fx = x;
-    this.fy = y;
-    const cx = x / TERRAIN_CHUNK - 0.5;
-    const cy = y / TERRAIN_CHUNK - 0.5;
-    this.todo.sort((a, b) => Math.hypot(b[0] - cx, b[1] - cy) - Math.hypot(a[0] - cx, a[1] - cy));
+  /**
+   * Paint the part round this plan point (what is on screen) first; `r` = half the size of what is on
+   * screen (m): that much round the point is painted without waiting for idle time.
+   */
+  focus(x: number, y: number, r = 0): void {
+    if (this.done) return;
+    const grew = r > this.fr;
+    this.fr = r;
+    if (Math.abs(x - this.fx) + Math.abs(y - this.fy) >= TERRAIN_CHUNK) {
+      this.fx = x;
+      this.fy = y;
+      const cx = x / TERRAIN_CHUNK - 0.5;
+      const cy = y / TERRAIN_CHUNK - 0.5;
+      this.todo.sort((a, b) => Math.hypot(b[0] - cx, b[1] - cy) - Math.hypot(a[0] - cx, a[1] - cy));
+    } else if (!grew) return;
+    this.hurry();
   }
 
   /** Draw the picture into a context whose transform maps plan metres. */
@@ -120,21 +134,66 @@ export class TerrainMap {
     g.imageSmoothingEnabled = smooth;
   }
 
+  /**
+   * The next chunk to paint is on screen (or next to it): its middle within the circle round the square on
+   * screen, plus half a chunk's diagonal. (The chunks are in order of that distance: these come first.)
+   */
+  private urgent(): boolean {
+    const t = this.todo[this.todo.length - 1];
+    if (!t) return false;
+    const C = TERRAIN_CHUNK;
+    return Math.hypot((t[0] + 0.5) * C - this.fx, (t[1] + 0.5) * C - this.fy) < this.fr * Math.SQRT2 + C * 0.71;
+  }
+
+  /**
+   * Paint the next few chunks while the browser is idle. What is on screen does not wait long for idle
+   * time (at most ~120 ms, then a few milliseconds of a busy frame). The rest of the country is painted
+   * in real idle time, a chunk only when it fits – and when there is none (a busy walk mode: driving on a
+   * slow machine) just one chunk every few seconds, so the big map still fills in without costing frames.
+   */
   private schedule(): void {
     if (this.timer || this.done) return;
+    const urgent = this.urgent();
     const run = (deadline?: { timeRemaining(): number }) => {
       this.timer = 0;
-      const until = performance.now() + Math.min(12, Math.max(4, deadline?.timeRemaining() ?? 10));
-      while (this.todo.length && performance.now() < until) {
+      const start = performance.now();
+      const free = deadline ? deadline.timeRemaining() : 10;
+      const until = start + Math.min(12, Math.max(4, free));
+      const idleEnd = start + Math.min(12, free);
+      // (no idle time at all, the wait ran out: one chunk of what is not on screen, unless this call
+      // painted what is)
+      let spare = free <= 0 ? 1 : 0;
+      while (this.todo.length) {
+        const now = performance.now();
+        if (this.urgent()) {
+          if (now >= until) break;
+          spare = 0;
+        } else if (now + this.cost > idleEnd && spare-- <= 0) break;
         const [ci, cj] = this.todo.pop()!;
         this.paint(ci, cj);
+        this.cost += (performance.now() - now - this.cost) * 0.2;
       }
       for (const fn of this.listeners) fn();
       if (this.done) this.listeners.clear();
       else this.schedule();
     };
-    const idle = (window as unknown as { requestIdleCallback?: (cb: (d: { timeRemaining(): number }) => void, o?: { timeout: number }) => number }).requestIdleCallback;
-    this.timer = idle ? idle(run, { timeout: 120 }) : window.setTimeout(run, 16);
+    const w = window as unknown as {
+      requestIdleCallback?: (cb: (d: { timeRemaining(): number }) => void, o?: { timeout: number }) => number;
+    };
+    this.timerUrgent = urgent;
+    this.timer = w.requestIdleCallback
+      ? w.requestIdleCallback(run, { timeout: urgent ? 120 : 3000 })
+      : window.setTimeout(run, urgent ? 16 : 250);
+  }
+
+  /** (the focus moved onto parts not painted yet: their paint need not wait for idle time) */
+  private hurry(): void {
+    if (!this.timer || this.timerUrgent || !this.urgent()) return;
+    const w = window as unknown as { cancelIdleCallback?: (id: number) => void; requestIdleCallback?: unknown };
+    if (w.requestIdleCallback && w.cancelIdleCallback) w.cancelIdleCallback(this.timer);
+    else window.clearTimeout(this.timer);
+    this.timer = 0;
+    this.schedule();
   }
 
   /** paint one chunk */

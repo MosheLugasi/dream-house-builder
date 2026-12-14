@@ -146,7 +146,7 @@ export function CityMap({ engine }: { engine: Engine }) {
         g.beginPath();
         g.rect(-half, -half, 2 * half, 2 * half);
         g.clip();
-        terrain.focus(center.x, center.y);
+        terrain.focus(center.x, center.y, h);
         terrain.draw(g);
         g.restore();
       }
