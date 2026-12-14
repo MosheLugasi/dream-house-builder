@@ -6,6 +6,12 @@
  *   cached with it); a new version installs in the background and waits until the player agrees to
  *   update (the page asks, see register.ts) or all tabs are closed. The previous shell stays cached
  *   for tabs that still run it.
+ * - a new version's code (a few MB on every deploy) is fetched only while the line is free: the open page
+ *   reports when it has nothing of its own to download, or a fast line (`{ type: 'line', free }`, see
+ *   register.ts); with no page open, at once. If the line stays busy the install gives up after a few
+ *   minutes – the files fetched so far stay cached – and the browser tries again at its next update check
+ *   (the next visit, or the page's own check every half hour). The new version only ever activates
+ *   complete.
  * - assets are cached as they are used (or all at once by "download for offline use", see offline.ts);
  *   a cached copy is used while its hash matches the build's, the network otherwise (the old copy
  *   when offline).
@@ -18,6 +24,8 @@ const SHELL_PREFIX = 'dhb-shell-';
 const ASSET_CACHE = 'dhb-assets';
 /** shell versions kept: this one and the one before (lazy code of tabs still running it) */
 const KEEP_SHELLS = 2;
+/** an update waits this long (ms) at most for a free line before it gives up for now (browsers end an install after 5 min) */
+const INSTALL_WAIT = 4 * 60_000;
 
 const scope = new URL(self.registration.scope);
 const pageUrl = scope.href;
@@ -35,16 +43,45 @@ function mark(res, how) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
+/** what the open page last said about the line (see register.ts#reportLine) */
+let lineFree = false;
+let lineWake = null;
+
+/**
+ * May the next file of an update be fetched? Yes once the page reports the line free, or when no page is
+ * open; false when the deadline passed first.
+ */
+async function lineReady(deadline) {
+  for (;;) {
+    if (lineFree) return true;
+    const pages = self.clients.matchAll ? await self.clients.matchAll({ type: 'window', includeUncontrolled: true }) : [];
+    if (!pages.length) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => {
+      const t = setTimeout(resolve, 1000);
+      lineWake = () => {
+        clearTimeout(t);
+        resolve();
+      };
+    });
+    lineWake = null;
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(SHELL_CACHE);
+      // (an update: an older version serves the open pages meanwhile, so there is no hurry)
+      const update = !!self.registration.active;
+      const deadline = Date.now() + INSTALL_WAIT;
       // one at a time: the page is probably still busy with its own downloads
       for (const p of SHELL) {
         const url = new URL(p, scope).href;
         if (await cache.match(url)) continue;
         let res = hashedName(p) ? await caches.match(url) : undefined;
         if (!res) {
+          if (update && !(await lineReady(deadline))) throw new Error('offline shell: the line stayed busy – later');
           res = await fetch(url, { cache: hashedName(p) ? 'default' : 'no-cache' });
           if (!res.ok) throw new Error(`offline shell: ${p} ${res.status}`);
         }
@@ -72,7 +109,12 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
-  if (event.data === 'skip-waiting') self.skipWaiting();
+  const d = event.data;
+  if (d === 'skip-waiting') self.skipWaiting();
+  else if (d && d.type === 'line') {
+    lineFree = !!d.free;
+    if (lineFree && lineWake) lineWake();
+  }
 });
 
 self.addEventListener('fetch', (event) => {

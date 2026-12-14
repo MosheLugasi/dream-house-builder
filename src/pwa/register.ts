@@ -7,7 +7,8 @@
  * projects and progress (localStorage) are never touched here.
  */
 import { create } from 'zustand';
-import { assetQueueStats } from '../assets/loader';
+import { assetQueueStats, measuredMbps } from '../assets/loader';
+import { AHEAD_MBPS } from '../assets/tiers';
 import { flushSave } from '../store/store';
 import { checkOfflineSet, offlineList, storedOfflineTier } from './offline';
 
@@ -44,6 +45,9 @@ let installPrompt: InstallPrompt | null = null;
 let registration: ServiceWorkerRegistration | null = null;
 let registering: Promise<ServiceWorkerRegistration | null> | null = null;
 let reloading = false;
+let lineTimer = 0;
+/** the page's own downloads have been quiet this long (ms): a new version's code may use the line */
+const LINE_QUIET_MS = 3000;
 
 const supported = (): boolean => typeof navigator !== 'undefined' && 'serviceWorker' in navigator && import.meta.env.PROD && location.protocol !== 'file:';
 
@@ -144,6 +148,34 @@ async function keepUsedAssets(): Promise<void> {
   }
 }
 
+/**
+ * While a new version installs, tell it (once a second) whether the line is free for its code: the page has
+ * had nothing of its own to download for a moment, the line is fast, or the page is in the background
+ * (sw-template.js#lineReady). On a phone hotspot the few MB of a deploy no longer compete with the
+ * textures and models of the street the player is in.
+ */
+function reportLine(reg: ServiceWorkerRegistration): void {
+  if (lineTimer) return;
+  let quietSince = 0;
+  const tick = () => {
+    const w = reg.installing;
+    if (!w) {
+      clearInterval(lineTimer);
+      lineTimer = 0;
+      return;
+    }
+    const q = assetQueueStats();
+    const now = performance.now();
+    if (q.downloads > 0 || q.running > 0 || q.held) quietSince = 0;
+    else if (!quietSince) quietSince = now;
+    const quiet = quietSince > 0 && now - quietSince >= LINE_QUIET_MS;
+    const fast = (measuredMbps() ?? 0) >= AHEAD_MBPS;
+    w.postMessage({ type: 'line', free: quiet || fast || document.visibilityState === 'hidden' });
+  };
+  tick();
+  lineTimer = window.setInterval(tick, 1000);
+}
+
 function watch(reg: ServiceWorkerRegistration): void {
   registration = reg;
   const waiting = () => {
@@ -151,7 +183,10 @@ function watch(reg: ServiceWorkerRegistration): void {
     if (reg.waiting && navigator.serviceWorker.controller) usePwa.setState({ update: true });
   };
   waiting();
+  // (an update the browser started when the page opened, before this code ran)
+  if (reg.installing) reportLine(reg);
   reg.addEventListener('updatefound', () => {
+    reportLine(reg);
     const w = reg.installing;
     w?.addEventListener('statechange', () => {
       if (w.state === 'installed') waiting();

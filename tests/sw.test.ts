@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { offlineManifest, serviceWorkerSource, type BuiltFile } from '../src/pwa/precache';
 import template from '../src/pwa/sw-template.js?raw';
 
@@ -44,14 +44,21 @@ class FakeCaches {
   }
 }
 
-function worker(files: BuiltFile[], assets: BuiltFile[], caches: FakeCaches, net: { online: boolean; body: (url: string) => string; fetched: string[] }) {
+/** `update`: an older version is active (pages it serves: `pages`) */
+function worker(
+  files: BuiltFile[],
+  assets: BuiltFile[],
+  caches: FakeCaches,
+  net: { online: boolean; body: (url: string) => string; fetched: string[] },
+  opts: { update?: boolean; pages?: () => number } = {},
+) {
   const src = serviceWorkerSource(offlineManifest(files, assets), template);
   const handlers = new Map<string, (e: unknown) => void>();
   const self = {
-    registration: { scope: SCOPE },
+    registration: { scope: SCOPE, active: opts.update ? {} : null },
     addEventListener: (type: string, fn: (e: unknown) => void) => handlers.set(type, fn),
     skipWaiting: () => undefined,
-    clients: { claim: async () => undefined },
+    clients: { claim: async () => undefined, matchAll: async () => Array.from({ length: opts.pages?.() ?? 0 }, () => ({})) },
   };
   const fetchFn = async (req: string | Request): Promise<Response> => {
     const url = typeof req === 'string' ? req : req.url;
@@ -75,7 +82,8 @@ function worker(files: BuiltFile[], assets: BuiltFile[], caches: FakeCaches, net
     await Promise.all(waits);
     return res;
   };
-  return { lifecycle, get };
+  const message = (data: unknown) => handlers.get('message')!({ data });
+  return { lifecycle, get, message };
 }
 
 const shell = (tag: string): BuiltFile[] => [
@@ -145,5 +153,68 @@ describe('service worker', () => {
     const sw = worker(shell('a'), assets, new FakeCaches(), net);
     expect(await sw.get('assets/plants/oak.glb', { 'x-dhb-offline': '1' })).toBeNull();
     expect(await sw.get('index.html?x=1')).toBeNull();
+  });
+
+  describe('an update', () => {
+    afterEach(() => void vi.useRealTimers());
+    const v1 = async (caches: FakeCaches, net: { online: boolean; body: (u: string) => string; fetched: string[] }) => {
+      const sw = worker(shell('a'), assets, caches, net);
+      await sw.lifecycle('install');
+      await sw.lifecycle('activate');
+      net.fetched.length = 0;
+    };
+
+    it("fetches the new version's code only while the open page says the line is free", async () => {
+      vi.useFakeTimers();
+      const caches = new FakeCaches();
+      const net = { online: true, body: (u: string) => u, fetched: [] as string[] };
+      await v1(caches, net);
+      const sw = worker(shell('b'), assets, caches, net, { update: true, pages: () => 1 });
+      let done = false;
+      const install = sw.lifecycle('install').then(() => void (done = true));
+      // (the page is busy with its own downloads: nothing is fetched, however long it takes)
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(net.fetched).toEqual([]);
+      sw.message({ type: 'line', free: true });
+      await vi.advanceTimersByTimeAsync(10);
+      await install;
+      expect(done).toBe(true);
+      expect(net.fetched).toEqual(['', 'assets/index-bxxxxxxx.js', 'index.html', 'manifest.webmanifest', 'offline-files.json']);
+    });
+
+    it('gives up for now when the line stays busy, keeping what it fetched, and goes on later', async () => {
+      vi.useFakeTimers();
+      const caches = new FakeCaches();
+      const net = { online: true, body: (u: string) => u, fetched: [] as string[] };
+      await v1(caches, net);
+      let sw = worker(shell('b'), assets, caches, net, { update: true, pages: () => 1 });
+      // free for the first two files, then busy (the page started downloading again)
+      let n = 0;
+      net.body = (u: string) => {
+        if (++n === 2) sw.message({ type: 'line', free: false });
+        return u;
+      };
+      sw.message({ type: 'line', free: true });
+      const failed = sw.lifecycle('install').then(
+        () => false,
+        () => true,
+      );
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(await failed).toBe(true);
+      const got = net.fetched.length;
+      expect(got).toBe(2);
+      // the browser's next try (a new worker of the same version): no page open now – at once, without the files it has
+      net.fetched.length = 0;
+      sw = worker(shell('b'), assets, caches, net, { update: true, pages: () => 0 });
+      await sw.lifecycle('install');
+      expect(net.fetched.length).toBe(5 - got);
+    });
+
+    it('a first install does not wait', async () => {
+      const net = { online: true, body: (u: string) => u, fetched: [] as string[] };
+      const sw = worker(shell('a'), assets, new FakeCaches(), net, { pages: () => 1 });
+      await sw.lifecycle('install');
+      expect(net.fetched).toHaveLength(5);
+    });
   });
 });
