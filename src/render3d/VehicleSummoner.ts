@@ -31,6 +31,8 @@ export class VehicleSummoner {
     const id = `summoned-${++this.seq}`;
     holder.name = id;
     holder.userData.itemId = id;
+    // (its look: the far stand-in is shared by every summon of the same vehicle in the same colours)
+    holder.userData.farKey = `summoned:${def.id}:${colors ? JSON.stringify(colors) : ''}`;
     holder.rotation.order = 'YXZ';
     holder.position.set(spot.x, spot.y, spot.z);
     holder.rotation.y = spot.heading;

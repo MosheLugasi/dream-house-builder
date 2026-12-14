@@ -11,6 +11,7 @@ import { BLOOM_KNEE, RenderPipeline } from './Pipeline';
 import { PRESETS, type RenderPreset } from './presets';
 import { NEUTRAL_STEP, type QualityStep } from './AdaptiveQuality';
 import { WindowLights } from './WindowLights';
+import { shadowLead, walkShadowRange } from './viewRange';
 
 /** What the renderer needs to know about the frame being drawn. */
 export interface RealismFrame {
@@ -126,6 +127,8 @@ export class Realism {
     sun.shadow.map = null;
     this.windows.setPoolSize(preset.windowLights);
     if (preset.grass) this.grass.setLevel(preset.grass);
+    // (the light count is part of every shader: only with a preset, which recompiles them anyway)
+    this.lamps.setPoolSize(preset.pointLights ?? 8);
     this.lamps.setShadowCasters(preset.lampShadows);
     sun.shadow.radius = preset.sharpShadows ? 1.4 : 2.5;
     this.pipeline.configure(preset, width, height, ratio);
@@ -150,7 +153,8 @@ export class Realism {
       ao.setQualityMode(aoMode);
       this.aoFor.mode = aoMode;
     }
-    if (this.pipeline.bloom) this.pipeline.bloom.enabled = this.step.bloom;
+    const st = this.step;
+    this.pipeline.setPasses({ ao: st.ao !== false, bloom: st.bloom, sanitize: st.sanitize !== false, aa: st.aa ?? 'smaa' });
     this.pipeline.invalidate();
   }
 
@@ -241,11 +245,23 @@ export class Realism {
    * tighter square pushed ahead of the camera (twice the texels where one looks); otherwise the square
    * is centred on the focus as before.
    */
-  sunShadowFit(walking: boolean, focus: THREE.Vector3, orbitDistance: number, center: THREE.Vector3): number {
+  sunShadowFit(walking: boolean, focus: THREE.Vector3, orbitDistance: number, center: THREE.Vector3, move: { speed: number; view: number } = { speed: 0, view: 1 }): number {
     // (at the focus's own height: up on a hill the square must be up there with it)
     center.set(focus.x, focus.y, focus.z);
     if (!walking) return Math.max(22, Math.min(170, orbitDistance * 0.9));
-    if (!this.preset.sharpShadows) return 26;
+    if (!this.preset.sharpShadows) {
+      // a lower view budget: a tighter square (fewer casters, the same texels); driving fast it is pushed
+      // ahead, where the eye is
+      const range = walkShadowRange(26, move.view);
+      const lead = shadowLead(move.speed, range);
+      if (lead > 0) {
+        const dir = this.camera.getWorldDirection(_dir);
+        const flat = Math.hypot(dir.x, dir.z) || 1;
+        center.x += (dir.x / flat) * lead;
+        center.z += (dir.z / flat) * lead;
+      }
+      return range;
+    }
     const dir = this.camera.getWorldDirection(_dir);
     const flat = Math.hypot(dir.x, dir.z) || 1;
     center.x += (dir.x / flat) * 7;

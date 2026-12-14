@@ -21,12 +21,28 @@ import * as THREE from 'three';
  *  - material swapped (a lamp switched on / off) or changed → the instance moves to the right batch,
  *  - recoloured → the instance colour follows,
  *  - made visible by someone else → the mesh is given back to normal rendering.
+ * Culling whole batches: each batch knows the sphere around its instances, so the renderer skips a
+ * batch out of view as a whole. Most materials are used all over the site, though, and the shadow maps see
+ * a small part of it (the sun's square around the walker, a lamp's reach): every batch with a shadow-casting
+ * instance anywhere was an empty draw there (its program, uniforms and state: ~200 per frame). So the
+ * instances are also counted in square cells of the ground (`SHADOW_CELL`), and before the shadow maps are
+ * drawn `cullShadows` lets only the batches with instances in the cells those maps see cast shadows.
+ * (Splitting the batches themselves by cell was tried: it halves the shadow draws as well, but every
+ * material is then drawn once per cell in view – driving down a long street, 2.5 × the main-pass draws.)
  * Tiny far-away instances (a few pixels) are skipped as well. Items near the camera are followed every
  * frame, far ones a slice per frame (round robin): ~4 400 items and ~28 000 instances in the city.
  */
 
 interface Batch {
   key: string;
+  /** around all instances it has had (the renderer culls the whole batch with it) */
+  sphere: THREE.Sphere;
+  /** the batch's own shadow flag (`mesh.castShadow` is switched off where no shadow map sees it) */
+  casts: boolean;
+  /** an instance too big for the cells: always casts */
+  huge: boolean;
+  /** `cullShadows` round in which a shadow map saw one of its cells */
+  seen: number;
   /** the key without the material part (shadow flags, attribute layout) */
   rest: string;
   mesh: THREE.BatchedMesh;
@@ -58,6 +74,8 @@ interface Inst {
   /** world-space bounding sphere of the instance */
   center: THREE.Vector3;
   radius: number;
+  /** the shadow cell it is counted in (NaN: none) */
+  cell: number;
   visible: boolean;
   far: boolean;
   /** merged batches: the member material's version and colour when placed */
@@ -113,6 +131,27 @@ const DEFAULT_ON_BEFORE_RENDER = THREE.Object3D.prototype.onBeforeRender;
 const DEFAULT_ON_AFTER_RENDER = THREE.Object3D.prototype.onAfterRender;
 const DEFAULT_CACHE_KEY = THREE.Material.prototype.customProgramCacheKey;
 const _sphere = new THREE.Sphere();
+const _box = new THREE.Box3();
+const _frustum = new THREE.Frustum();
+const _m4 = new THREE.Matrix4();
+const _corner = new THREE.Vector3();
+
+/** side of the ground cells the shadow casters are counted in (m) */
+export const SHADOW_CELL = 64;
+/** instances wider than this (bounding radius, m) are not counted in cells: their batch always casts */
+const CELL_REACH = 2 * SHADOW_CELL;
+const cellKey = (ix: number, iz: number): number => (ix + 32768) * 65536 + (iz + 32768);
+
+/** The instances in one shadow cell: per batch how many, and how far up, down and out they reach. */
+interface Cell {
+  batches: Map<Batch, number>;
+  lo: number;
+  hi: number;
+  reach: number;
+}
+
+/** What a shadow map sees: an (orthographic) shadow camera, or the sphere a point light reaches. */
+export type ShadowVolume = { camera: THREE.Camera } | { sphere: THREE.Sphere };
 const _v = new THREE.Vector3();
 const _c = new THREE.Color();
 
@@ -239,6 +278,11 @@ export class StaticBatches {
   /** … in this many slices */
   slices = 6;
   private frame = 0;
+  /** shadow cells (key → instances) and the current `cullShadows` round */
+  private cells = new Map<number, Cell>();
+  private round = 0;
+  /** batches allowed to cast in the last `cullShadows` round (diagnostics) */
+  shadowBatches = 0;
   private recount = 0;
   private shownMemo = new Map<THREE.Object3D, boolean>();
   /** instances and draw calls of the last frame (diagnostics) */
@@ -316,12 +360,15 @@ export class StaticBatches {
       const bm = new THREE.BatchedMesh(16, verts, index, material);
       bm.castShadow = mesh.castShadow;
       bm.receiveShadow = mesh.receiveShadow;
-      bm.frustumCulled = false; // (instances are culled one by one)
+      // (instances are culled one by one, the whole batch first by the sphere around them all)
+      const sphere = new THREE.Sphere();
+      bm.frustumCulled = true;
+      bm.boundingSphere = sphere;
       bm.perObjectFrustumCulled = true;
       bm.sortObjects = false;
       bm.name = `batch:${material.name || material.type}`;
       const merged = mkey !== material.uuid;
-      b = { key, rest, mesh: bm, geos: new Map(), vcap: verts, icap: index, merged, rep: (material as THREE.MeshStandardMaterial).color?.clone() ?? new THREE.Color(1, 1, 1), insts: new Set(), shown: 0 };
+      b = { key, sphere, casts: mesh.castShadow, huge: false, seen: 0, rest, mesh: bm, geos: new Map(), vcap: verts, icap: index, merged, rep: (material as THREE.MeshStandardMaterial).color?.clone() ?? new THREE.Color(1, 1, 1), insts: new Set(), shown: 0 };
       this.batches.set(key, b);
       this.group.add(bm);
       this.onCreate?.(bm);
@@ -367,7 +414,7 @@ export class StaticBatches {
     geo.refs++;
     if (!src.boundingSphere) src.computeBoundingSphere();
     const color = b.merged ? (material as THREE.MeshStandardMaterial).color.clone() : null;
-    const inst: Inst = { mesh, batch: b, id, material, geometry: src, matrix: new THREE.Matrix4(), center: new THREE.Vector3(), radius: 0, visible: true, far: false, version: material.version, color };
+    const inst: Inst = { mesh, batch: b, id, material, geometry: src, matrix: new THREE.Matrix4(), center: new THREE.Vector3(), radius: 0, cell: NaN, visible: true, far: false, version: material.version, color };
     // (a merged batch always has instance colours: its shader program never changes when one is set)
     if (b.merged) this.setColor(inst);
     b.insts.add(inst);
@@ -385,6 +432,7 @@ export class StaticBatches {
 
   private unplace(inst: Inst): void {
     const b = inst.batch;
+    this.leaveCell(inst);
     b.mesh.deleteInstance(inst.id);
     b.insts.delete(inst);
     if (inst.visible) b.shown--;
@@ -407,6 +455,106 @@ export class StaticBatches {
     _sphere.copy(inst.geometry.boundingSphere!).applyMatrix4(w);
     inst.center.copy(_sphere.center);
     inst.radius = _sphere.radius;
+    inst.batch.sphere.union(_sphere);
+    this.enterCell(inst);
+  }
+
+  /** Count the instance in the shadow cell of its middle (after it moved: in the new one). */
+  private enterCell(inst: Inst): void {
+    const c = inst.center;
+    const r = inst.radius;
+    if (r > CELL_REACH) {
+      this.leaveCell(inst);
+      inst.batch.huge = true;
+      return;
+    }
+    const key = cellKey(Math.floor(c.x / SHADOW_CELL), Math.floor(c.z / SHADOW_CELL));
+    let cell = this.cells.get(key);
+    if (key !== inst.cell) {
+      this.leaveCell(inst);
+      if (!cell) this.cells.set(key, (cell = { batches: new Map(), lo: Infinity, hi: -Infinity, reach: 0 }));
+      cell.batches.set(inst.batch, (cell.batches.get(inst.batch) ?? 0) + 1);
+      inst.cell = key;
+    }
+    // (the reach only grows: a cell is seen a little early rather than a shadow missing)
+    cell!.lo = Math.min(cell!.lo, c.y - r);
+    cell!.hi = Math.max(cell!.hi, c.y + r);
+    cell!.reach = Math.max(cell!.reach, r);
+  }
+
+  private leaveCell(inst: Inst): void {
+    const key = inst.cell;
+    if (Number.isNaN(key)) return;
+    inst.cell = NaN;
+    const cell = this.cells.get(key);
+    if (!cell) return;
+    const n = (cell.batches.get(inst.batch) ?? 1) - 1;
+    if (n > 0) cell.batches.set(inst.batch, n);
+    else cell.batches.delete(inst.batch);
+    if (!cell.batches.size) this.cells.delete(key);
+  }
+
+  /**
+   * Before the shadow maps are drawn: only batches with instances in the cells that `volumes` see cast
+   * shadows (each still culls its instances one by one). Every shadow map drawn this frame must be among
+   * `volumes` (an orthographic camera with up-to-date matrices, or a point light's sphere); a batch that
+   * casts nowhere costs nothing.
+   */
+  cullShadows(volumes: readonly ShadowVolume[]): void {
+    const round = ++this.round;
+    const C = SHADOW_CELL;
+    for (const v of volumes) {
+      let x0: number, x1: number, z0: number, z1: number;
+      let frustum: THREE.Frustum | null = null;
+      let sphere: THREE.Sphere | null = null;
+      if ('camera' in v) {
+        const cam = v.camera;
+        frustum = _frustum.setFromProjectionMatrix(_m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+        x0 = z0 = Infinity;
+        x1 = z1 = -Infinity;
+        for (let i = 0; i < 8; i++) {
+          _corner.set(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1).unproject(cam);
+          x0 = Math.min(x0, _corner.x);
+          x1 = Math.max(x1, _corner.x);
+          z0 = Math.min(z0, _corner.z);
+          z1 = Math.max(z1, _corner.z);
+        }
+      } else {
+        sphere = v.sphere;
+        x0 = sphere.center.x - sphere.radius;
+        x1 = sphere.center.x + sphere.radius;
+        z0 = sphere.center.z - sphere.radius;
+        z1 = sphere.center.z + sphere.radius;
+      }
+      if (!(x1 - x0 < 1e5 && z1 - z0 < 1e5)) {
+        // (a volume without bounds: everything casts)
+        for (const b of this.batches.values()) b.seen = round;
+        continue;
+      }
+      // cells whose instances may reach into the volume (an instance reaches out of its cell by its radius)
+      const ix0 = Math.floor((x0 - CELL_REACH) / C);
+      const ix1 = Math.floor((x1 + CELL_REACH) / C);
+      const iz0 = Math.floor((z0 - CELL_REACH) / C);
+      const iz1 = Math.floor((z1 + CELL_REACH) / C);
+      for (let ix = ix0; ix <= ix1; ix++) {
+        for (let iz = iz0; iz <= iz1; iz++) {
+          const cell = this.cells.get(cellKey(ix, iz));
+          if (!cell) continue;
+          const r = cell.reach;
+          _box.min.set(ix * C - r, cell.lo, iz * C - r);
+          _box.max.set((ix + 1) * C + r, cell.hi, (iz + 1) * C + r);
+          if (frustum ? !frustum.intersectsBox(_box) : !sphere!.intersectsBox(_box)) continue;
+          for (const b of cell.batches.keys()) b.seen = round;
+        }
+      }
+    }
+    let n = 0;
+    for (const b of this.batches.values()) {
+      const cast = b.casts && (b.huge || b.seen === round);
+      if (b.mesh.castShadow !== cast) b.mesh.castShadow = cast;
+      if (cast && b.mesh.visible) n++;
+    }
+    this.shadowBatches = n;
   }
 
   /** Is the mesh shown by its scene graph (ignoring its own flag, which the batch owns)? Memoized per frame. */

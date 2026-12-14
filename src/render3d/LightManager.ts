@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ShadowVolume } from './StaticBatches';
 
 export interface LampSource {
   id: string;
@@ -26,7 +27,8 @@ if (THREE.ShaderChunk.lights_pars_begin.includes(FALLOFF)) {
   );
 }
 
-const POOL = 8;
+/** point lights in the pool at most (the presets may use fewer: `setPoolSize`) */
+export const POOL = 8;
 const STREET_LIFT = 0.15;
 /** brightness of the glow sprites */
 const GLOW = 2.4;
@@ -71,6 +73,8 @@ export class LightManager {
   private pool: Slot[] = [];
   /** the first `shadowSlots` lights of the pool cast shadows */
   private shadowSlots = 0;
+  /** lights of the pool in use (the rest are out of the scene's light list) */
+  private size = POOL;
   private frame = 0;
   private glows = new Map<string, THREE.Sprite>();
   private sources: LampSource[] = [];
@@ -154,18 +158,19 @@ export class LightManager {
       // far-reaching lamps (street lights) matter from further away than a bedside lamp
       const score = (s: LampSource) => s.pos.distanceTo(focus) / s.distance;
       on.sort((a, b) => score(a) - score(b));
-      const wanted = on.slice(0, POOL);
+      const size = this.size;
+      const wanted = on.slice(0, size);
       const scale = DAY_SCALE + (NIGHT_SCALE - DAY_SCALE) * night;
       // the farthest lamps of the pool fade out before they lose their light to a nearer one: walking down
       // a street, lamps hand their light over smoothly instead of switching their pools of light on and
       // off (which flickered)
-      const cutoff = on.length > POOL ? score(on[POOL]) : Infinity;
+      const cutoff = on.length > size ? score(on[size]) : Infinity;
       const fade = (src: LampSource) => (cutoff === Infinity ? 1 : Math.max(0, Math.min(1, (cutoff - score(src)) / (cutoff * 0.3))));
       const strength = (src: LampSource) => src.intensity * scale * (src.distance > 15 ? 2 : 1) * fade(src);
       // the shadow-casting slots (if any) take the nearest lamps; the others take the rest. A lamp that
       // moves into a shadow slot cross-fades from its old slot.
       const casters = this.pool.slice(0, this.shadowSlots);
-      const plain = this.pool.slice(this.shadowSlots);
+      const plain = this.pool.slice(this.shadowSlots, size);
       const assign = (slots: Slot[], want: LampSource[]) => {
         const ids = new Set(want.map((w) => w.id));
         for (const slot of slots) slot.target = slot.source && ids.has(slot.source.id) ? strength(slot.source) : 0;
@@ -206,11 +211,48 @@ export class LightManager {
   }
 
   /**
+   * Use `n` point lights (1…8). Every lit material's shader loops over all point lights, so fewer is
+   * cheaper per pixel – but the number is part of every shader program: change it only together with a
+   * quality preset (which recompiles them anyway). Unused lights are hidden (out of the light list).
+   */
+  setPoolSize(n: number): void {
+    n = Math.max(1, Math.min(POOL, Math.floor(n)));
+    if (n === this.size) return;
+    this.size = n;
+    this.pool.forEach((slot, i) => {
+      const on = i < n;
+      slot.light.visible = on;
+      if (!on) {
+        slot.light.intensity = 0;
+        slot.target = 0;
+        slot.source = null;
+      }
+    });
+    if (this.shadowSlots > n) this.setShadowCasters(n);
+    this.timer = 0;
+  }
+
+  get poolSize(): number {
+    return this.size;
+  }
+
+  /** Where the shadow-casting lamps' maps see (their light's reach), for culling the casters. */
+  shadowReach(out: ShadowVolume[]): void {
+    for (let i = 0; i < this.shadowSlots; i++) {
+      const l = this.pool[i].light;
+      if (!l.visible || !l.castShadow) continue;
+      const at = l.position.clone();
+      if (l.parent) at.applyMatrix4(l.parent.matrixWorld);
+      out.push({ sphere: new THREE.Sphere(at, l.distance || l.shadow.camera.far) });
+    }
+  }
+
+  /**
    * Let the `n` lamps nearest to the viewer cast soft shadows (0 = none). Their number is fixed so that
    * switching lamps on and off never recompiles shaders; the maps are only rendered while lit.
    */
   setShadowCasters(n: number): void {
-    n = Math.max(0, Math.min(POOL, Math.floor(n)));
+    n = Math.max(0, Math.min(this.size, Math.floor(n)));
     if (n === this.shadowSlots) return;
     this.shadowSlots = n;
     this.pool.forEach((slot, i) => {

@@ -78,6 +78,10 @@ export function proxyLimit(r: number, theta: number, view: number, minDist = 0):
 }
 
 /** Keeps a list of objects and hides / shows them (or their stand-ins) by distance, a slice per frame. */
+/** the layer new objects wait on until their shaders are ready (render/ShaderWarmup.ts) */
+const WAIT_MASK = (1 << 31) >>> 0;
+const drawable = (o: THREE.Object3D): boolean => o.layers.mask >>> 0 !== WAIT_MASK;
+
 export class FarCuller {
   private list: Entry[] = [];
   private byObj = new Map<THREE.Object3D, Entry>();
@@ -236,6 +240,8 @@ export class FarCuller {
         e.mesh = mesh;
         this.onCreate?.(mesh);
       }
+      // (a new stand-in waits for its shader on the warm-up layer: the object itself stays until then)
+      if (standIn && e.mesh && !drawable(e.mesh)) continue;
       FarCuller.detail(e, !standIn);
       changed = true;
     }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { N8AOPass } from 'n8ao';
@@ -7,6 +8,19 @@ import { AccumulatePass } from './AccumulatePass';
 import { GradedOutputPass } from './GradedOutputPass';
 import { SanitizePass } from './SanitizePass';
 import type { RenderPreset } from './presets';
+
+/** Which passes of the chain run (automatic quality steps; see QualityStep). */
+export interface PassSwitches {
+  /** ambient occlusion (off: the scene is drawn by a plain render pass) */
+  ao: boolean;
+  bloom: boolean;
+  /** the NaN / firefly guard (off: bloom and the output clamp what they read) */
+  sanitize: boolean;
+  /** antialiasing: SMAA (three full-screen passes) or FXAA inside the graded output (none extra) */
+  aa: 'smaa' | 'fxaa';
+}
+
+export const ALL_PASSES: PassSwitches = { ao: true, bloom: true, sanitize: true, aa: 'smaa' };
 
 /** Halton low-discrepancy sequence: well spread sub-pixel offsets. */
 function halton(i: number, base: number): number {
@@ -38,15 +52,17 @@ function softKnee(bloom: UnrealBloomPass): void {
     uniform float smoothWidth;
     varying vec2 vUv;
     float karis( vec3 c ) { return 1.0 / ( 1.0 + max( c.r, max( c.g, c.b ) ) ); }
+    vec3 clean( vec3 c ) { return any( isnan( c ) ) || any( isinf( c ) ) ? vec3( 0.0 ) : clamp( c, 0.0, 64.0 ); }
     void main() {
       // the four full-resolution pixels under this half-resolution one, averaged with Karis weights
       // (1 / (1 + brightness)): a lone hot pixel or a one-pixel bright sliver counts about as much as an
       // ordinary bright pixel instead of its full radiance, so it cannot blink a whole halo on and off
       vec2 t = 0.5 / vec2( textureSize( tDiffuse, 0 ) );
-      vec3 a = texture2D( tDiffuse, vUv + vec2( -t.x, -t.y ) ).rgb;
-      vec3 b = texture2D( tDiffuse, vUv + vec2( t.x, -t.y ) ).rgb;
-      vec3 c = texture2D( tDiffuse, vUv + vec2( -t.x, t.y ) ).rgb;
-      vec3 d = texture2D( tDiffuse, vUv + vec2( t.x, t.y ) ).rgb;
+      // (clamped as the sanitize pass does: the cheaper steps run without it)
+      vec3 a = clean( texture2D( tDiffuse, vUv + vec2( -t.x, -t.y ) ).rgb );
+      vec3 b = clean( texture2D( tDiffuse, vUv + vec2( t.x, -t.y ) ).rgb );
+      vec3 c = clean( texture2D( tDiffuse, vUv + vec2( -t.x, t.y ) ).rgb );
+      vec3 d = clean( texture2D( tDiffuse, vUv + vec2( t.x, t.y ) ).rgb );
       float wa = karis( a ), wb = karis( b ), wc = karis( c ), wd = karis( d );
       vec4 texel = vec4( ( a * wa + b * wb + c * wc + d * wd ) / ( wa + wb + wc + wd ), 1.0 );
       float v = max( texel.r, max( texel.g, texel.b ) );
@@ -67,6 +83,11 @@ export const BLOOM_KNEE = 0.5;
  *   N8AO (renders the scene + ambient occlusion) → sanitize (NaN / firefly guard) → bloom → graded output (tone mapping, colour grade, sRGB)
  *   → SMAA → [ultra] accumulation of jittered frames while the camera stands still.
  * Without `preset.post` the scene is rendered straight to the canvas.
+ *
+ * Cost at 1920×1080 (all passes, high): 24 full-screen passes, 18 Mpx written per frame – AO about 45 %
+ * of it, SMAA 23 %, bloom 15 %, sanitize 10 %. The automatic quality steps weak GPUs sit on switch parts
+ * off (`setPasses`): FXAA inside the graded output instead of SMAA, no sanitize pass (bloom and the
+ * output clamp their input), and at the lowest high steps no AO (a plain render pass draws the scene).
  */
 export class RenderPipeline {
   composer: EffectComposer | null = null;
@@ -74,6 +95,10 @@ export class RenderPipeline {
   bloom: UnrealBloomPass | null = null;
   output: GradedOutputPass | null = null;
   private smaa: SMAAPass | null = null;
+  private sanitize: SanitizePass | null = null;
+  /** draws the scene when the AO pass is off */
+  private plain: RenderPass | null = null;
+  private switches: PassSwitches = ALL_PASSES;
   private acc: AccumulatePass | null = null;
   /** frames the camera has not moved (and nothing asked for a fresh image) */
   private still = 0;
@@ -126,8 +151,12 @@ export class RenderPipeline {
         target.samples = Math.min(preset.msaa, this.renderer.capabilities.maxSamples);
       }
       composer.addPass(ao);
+      const plain = new RenderPass(this.scene, this.camera);
+      plain.enabled = false;
+      composer.addPass(plain);
       // no NaN / Inf / single-pixel fireflies may reach bloom and accumulation (they spread and stay)
-      composer.addPass(new SanitizePass());
+      const sanitize = new SanitizePass();
+      composer.addPass(sanitize);
       // glow around lamps, windows at night and the low sun
       const bloom = new UnrealBloomPass(new THREE.Vector2(width, height), 0.03, 0.5, 4);
       softKnee(bloom);
@@ -147,9 +176,59 @@ export class RenderPipeline {
       this.bloom = bloom;
       this.output = output;
       this.smaa = smaa;
+      this.sanitize = sanitize;
+      this.plain = plain;
+      this.setPasses(this.switches);
+      this.precompile();
     } catch (err) {
       console.warn('post-processing unavailable, falling back to direct rendering', err);
       this.dispose();
+    }
+  }
+
+  /** Switch parts of the chain on and off (automatic quality; never recompiles anything). */
+  setPasses(sw: PassSwitches): void {
+    this.switches = sw;
+    if (!this.composer) return;
+    if (this.ao) this.ao.enabled = sw.ao;
+    if (this.plain) this.plain.enabled = !sw.ao;
+    if (this.bloom) this.bloom.enabled = sw.bloom;
+    // (the still-camera accumulation keeps what it is given: always guarded)
+    if (this.sanitize) this.sanitize.enabled = sw.sanitize || this.maxAccumulate > 0;
+    if (this.smaa) this.smaa.enabled = sw.aa === 'smaa';
+    if (this.output) this.output.fxaa = sw.aa === 'fxaa';
+  }
+
+  /**
+   * Compile the shaders of the passes a step may switch on later (SMAA, sanitize, the output to the screen
+   * and to a target): stepping between automatic quality steps then never stalls on a compile.
+   */
+  private precompile(): void {
+    const composer = this.composer;
+    const gl = this.renderer;
+    if (!composer) return;
+    const mats = (o: unknown, keys: string[]): THREE.Material[] =>
+      keys.map((k) => (o as Record<string, THREE.Material | undefined>)[k]).filter((m): m is THREE.Material => !!m && (m as THREE.Material).isMaterial);
+    const toTarget = [...mats(this.smaa, ['_materialEdges', '_materialWeights']), ...mats(this.sanitize, ['material']), ...(this.output ? [this.output.shader] : [])];
+    const toScreen = [...mats(this.smaa, ['_materialBlend']), ...(this.output ? [this.output.shader] : [])];
+    const geo = new THREE.PlaneGeometry(2, 2);
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const prev = gl.getRenderTarget();
+    try {
+      for (const [list, target] of [
+        [toTarget, composer.renderTarget1],
+        [toScreen, null],
+      ] as const) {
+        const tmp = new THREE.Scene();
+        for (const m of list) tmp.add(new THREE.Mesh(geo, m));
+        gl.setRenderTarget(target);
+        gl.compile(tmp, cam);
+      }
+    } catch {
+      /* compiled on first use instead */
+    } finally {
+      gl.setRenderTarget(prev);
+      geo.dispose();
     }
   }
 
@@ -298,6 +377,8 @@ export class RenderPipeline {
     this.bloom = null;
     this.output = null;
     this.smaa = null;
+    this.sanitize = null;
+    this.plain = null;
     this.acc = null;
   }
 }

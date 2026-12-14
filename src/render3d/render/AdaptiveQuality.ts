@@ -20,6 +20,15 @@ export interface QualityStep {
   shadowEvery: number;
   /** blades of grass (where the preset has them) */
   grass?: boolean;
+  /** ambient occlusion at all (off: the scene is drawn without it; default on) */
+  ao?: boolean;
+  /** the NaN / firefly guard pass (off: bloom and the output clamp what they read; default on) */
+  sanitize?: boolean;
+  /**
+   * antialiasing: 'smaa' (default; three full-screen passes) or 'fxaa' (inside the graded output pass:
+   * none extra). Post-processing on the high preset is about a third of what a weak GPU draws at 1080p.
+   */
+  aa?: 'smaa' | 'fxaa';
   /** the preset of this step (automatic quality); none = the player's preset */
   preset?: Quality;
   /**
@@ -38,10 +47,12 @@ export const QUALITY_STEPS: readonly QualityStep[] = [
   { ...NEUTRAL_STEP, preset: 'ultra' },
   { ...NEUTRAL_STEP, preset: 'high' },
   { scale: 1, lightAo: false, bloom: true, shadow: 1, shadowEvery: 2, grass: false, preset: 'high' },
-  { scale: 0.85, lightAo: false, bloom: true, shadow: 1, shadowEvery: 2, grass: false, preset: 'high' },
-  { scale: 0.75, lightAo: true, bloom: true, shadow: 1, shadowEvery: 2, grass: false, preset: 'high', view: 0.9 },
-  { scale: 0.67, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'high', view: 0.8 },
-  { scale: 0.55, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'high', view: 0.7 },
+  // (the steps integrated GPUs sit on: a lighter post-processing chain – FXAA in the output pass instead of
+  // SMAA's three passes, no sanitize pass – then the cheapest AO, no bloom, and at last no AO at all)
+  { scale: 0.85, lightAo: false, bloom: true, shadow: 1, shadowEvery: 2, grass: false, preset: 'high', aa: 'fxaa', sanitize: false },
+  { scale: 0.75, lightAo: true, bloom: true, shadow: 1, shadowEvery: 2, grass: false, preset: 'high', view: 0.9, aa: 'fxaa', sanitize: false },
+  { scale: 0.67, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'high', view: 0.8, aa: 'fxaa', sanitize: false },
+  { scale: 0.6, lightAo: true, ao: false, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'high', view: 0.7, aa: 'fxaa', sanitize: false },
   // (the low preset draws without post-processing, straight to the canvas: cheaper per pixel than high
   // at 0.55, but not at its full resolution on a big screen)
   { scale: 0.9, lightAo: true, bloom: false, shadow: 0.5, shadowEvery: 2, grass: false, preset: 'low', view: 0.75 },

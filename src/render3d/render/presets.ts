@@ -42,6 +42,11 @@ export interface RenderPreset {
   contactShadows: boolean;
   /** nearest lit lamps that cast (soft) shadows at night */
   lampShadows: number;
+  /**
+   * point lights handed to the nearest lit lamps (1…8, default 8). Every lit pixel loops over all of
+   * them; the number is part of every shader, so it only changes with the preset.
+   */
+  pointLights?: number;
   /** blades of grass around the camera: 0 none, 1 a lighter patch, 2 the full patch */
   grass: 0 | 1 | 2;
   /** photo: resolution multiplier and jittered samples per pixel */
@@ -69,6 +74,7 @@ export const PRESETS: Record<Quality, RenderPreset> = {
     indoorAmbient: false,
     contactShadows: false,
     lampShadows: 0,
+    pointLights: 4,
     grass: 0,
     photoScale: 1,
     photoSamples: 1,

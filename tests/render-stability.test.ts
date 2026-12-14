@@ -124,6 +124,75 @@ describe('static batches', () => {
     expect(batch.visible).toBe(true);
   });
 
+  it('culls whole batches by the sphere around them, and lets only batches near a shadow map cast', () => {
+    const { scene, item } = make();
+    const b = new StaticBatches();
+    scene.add(b.group);
+    const near = item(10);
+    const far = item(450);
+    near.mesh.castShadow = far.mesh.castShadow = true;
+    scene.updateMatrixWorld();
+    b.add('near', near.holder);
+    b.add('far', far.holder);
+    expect(b.group.children).toHaveLength(1);
+    const bm = b.group.children[0] as THREE.BatchedMesh;
+    // the renderer culls the batch as a whole by the sphere around all its instances
+    expect(bm.frustumCulled).toBe(true);
+    expect(bm.boundingSphere!.containsPoint(new THREE.Vector3(10, 0, 0))).toBe(true);
+    expect(bm.boundingSphere!.containsPoint(new THREE.Vector3(450, 0, 0))).toBe(true);
+    const lamp = (x: number) => ({ sphere: new THREE.Sphere(new THREE.Vector3(x, 2, 0), 20) });
+    b.cullShadows([lamp(15)]);
+    expect(bm.castShadow).toBe(true);
+    b.cullShadows([lamp(1500)]);
+    expect(bm.castShadow).toBe(false);
+    expect(b.shadowBatches).toBe(0);
+    // the sun's square: an orthographic shadow camera looking down on one of them
+    const sun = (x: number) => {
+      const cam = new THREE.OrthographicCamera(-26, 26, 26, -26, 1, 420);
+      cam.position.set(x + 40, 200, 30);
+      cam.lookAt(x, 0, 0);
+      cam.updateMatrixWorld();
+      return { camera: cam };
+    };
+    b.cullShadows([sun(450)]);
+    expect(bm.castShadow).toBe(true);
+    b.cullShadows([sun(-3000)]);
+    expect(bm.castShadow).toBe(false);
+    // several shadow maps: any of them
+    b.cullShadows([sun(-3000), lamp(5)]);
+    expect(bm.castShadow).toBe(true);
+    // a carried instance is counted where it went
+    b.remove('far');
+    near.holder.position.x = 2000;
+    scene.updateMatrixWorld();
+    const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 5000);
+    for (let i = 0; i < 6; i++) b.sync(cam);
+    b.cullShadows([lamp(10)]);
+    expect(bm.castShadow).toBe(false);
+    b.cullShadows([lamp(2000)]);
+    expect(bm.castShadow).toBe(true);
+    // a batch whose meshes cast no shadow never does
+    const flat = item(2000);
+    flat.mesh.material = new THREE.MeshStandardMaterial({ color: 0xff0000, roughness: 0.3 });
+    scene.updateMatrixWorld();
+    b.add('flat', flat.holder);
+    b.cullShadows([lamp(2000)]);
+    const other = (b.group.children as THREE.BatchedMesh[]).find((m) => m !== bm)!;
+    expect(other.castShadow).toBe(false);
+    // an instance too big for the cells: its batch always casts
+    const big = new THREE.Mesh(new THREE.BoxGeometry(400, 4, 4), new THREE.MeshStandardMaterial({ color: 0x00ff00, metalness: 0.5 }));
+    big.castShadow = true;
+    const holder = new THREE.Group();
+    holder.add(big);
+    scene.add(holder);
+    scene.updateMatrixWorld();
+    b.add('big', holder);
+    b.cullShadows([lamp(-9000)]);
+    const bigBatch = (b.group.children as THREE.BatchedMesh[]).find((m) => m.material === big.material)!;
+    expect(bigBatch.castShadow).toBe(true);
+    expect(bm.castShadow).toBe(false);
+  });
+
   it('follows a material swap and gives back meshes someone else shows', () => {
     const { scene, item } = make();
     const b = new StaticBatches();

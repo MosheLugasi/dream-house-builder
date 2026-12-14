@@ -8,12 +8,14 @@ import { warmVehicles } from './vehicleWarmup';
 import { prebuilder } from './prebuild';
 import { FrameGovernor, NEUTRAL_STEP, startLevelFor } from './render/AdaptiveQuality';
 import { benchmarkGpu, collectDeviceInfo, deviceTier, type DeviceInfo, type DeviceTier } from './render/deviceTier';
-import { budget, setBudget } from './render/budget';
+// (`frameBudget` is the same object, for code where a local `budget` hides the import)
+import { budget, budget as frameBudget, setBudget } from './render/budget';
 import { addTime, endFrame, lap, stamp, systemTimes } from './render/frameStats';
 import { PerfMonitor, type PerfSnapshot } from './render/perfMonitor';
 import { GpuTimer } from './render/gpuTimer';
 import { cullTheta, FarCuller, type CullEntry } from './render/farCull';
 import { farProxyFor, farProxyMaterial } from './render/farProxy';
+import { shadowEvery, viewWide } from './render/viewRange';
 import { QUALITY_STEPS } from './render/AdaptiveQuality';
 import { loadAutoLevel, saveAutoLevel, useQualityInfo, type Quality } from '../store/quality';
 import { applySoon, holdDownloadsFor, onAssetApplied, onAssetTierRefresh, pumpAssets, refreshAssetTier, setAssetDevice, setTextureUploader } from '../assets/loader';
@@ -53,7 +55,7 @@ import { RoadView } from './roads/RoadView';
 import { addSurfaces } from './walkSurfaces';
 import { brushAt, updateEffects } from './effects';
 import { ItemLayer, makeItemHolder, type ItemEntry } from './ItemLayer';
-import { itemBatches, StaticBatches } from './StaticBatches';
+import { itemBatches, StaticBatches, type ShadowVolume } from './StaticBatches';
 import { StreetDamage } from './StreetDamage';
 import { listenerPosition } from './streetAudio';
 import { Particles, Stars } from './Life';
@@ -225,6 +227,8 @@ export class Engine {
   /** placed vehicles, rides, pets and stars far away are not drawn (render/farCull.ts) */
   private farCull = new FarCuller();
   private farDirty = true;
+  /** the summoned vehicle the far culler knows (a new one refreshes its list) */
+  private farSummoned: THREE.Object3D | null = null;
   /** the device is plugged in (no energy-saving 30 fps cap), null = unknown */
   private plugged: boolean | null = null;
   private lastRenderAt = 0;
@@ -665,7 +669,7 @@ export class Engine {
 
   /** Hide / show far-away vehicles, rides, pets and stars (a slice per frame; render/farCull.ts). */
   private updateFarCull(dt: number, walking: boolean): void {
-    if (this.farDirty) this.refreshFarCull();
+    if (this.farDirty || (this.summoner.vehicle?.holder ?? null) !== this.farSummoned) this.refreshFarCull();
     const cam = this.camera.position;
     if (dt > 0 && dt < 0.5) {
       const v = Math.min(120, cam.distanceTo(this.camLast) / dt);
@@ -703,8 +707,21 @@ export class Engine {
       const sphere = g.boundingSphere!.clone().applyMatrix4(m.matrixWorld);
       list.push({ obj: m, r: Math.max(0.4, sphere.radius), minDist: 50, center: sphere.center });
     });
-    // (stars are small but should be seen from a distance: never hidden nearer than 110 m)
-    if (this.mode === 'walk') for (const o of this.stars.group.children) list.push({ obj: o, r: 0.35, minDist: 110 });
+    if (this.mode === 'walk') {
+      // (stars are small but should be seen from a distance: never hidden nearer than 110 m)
+      for (const o of this.stars.group.children) list.push({ obj: o, r: 0.35, minDist: 110 });
+      // the street traffic and the summoned vehicle (play state): one merged draw call from afar as well
+      // (a traffic car's look is fixed by its number; the summoned one carries its own key)
+      const moving = (v: WalkVehicle, key: string): CullEntry => {
+        const s = v.def.size;
+        const holder = v.holder;
+        return { obj: holder, r: 0.5 * Math.hypot(s.w, s.d, s.h), minDist: 45, proxy: () => farProxyFor(key, holder) };
+      };
+      for (const v of this.traffic.vehicles) list.push(moving(v, `traffic:${v.id}:${v.def.id}`));
+      const own = this.summoner.vehicle;
+      if (own) list.push(moving(own, String(own.holder.userData.farKey ?? own.id)));
+    }
+    this.farSummoned = this.summoner.vehicle?.holder ?? null;
     this.farCull.set(list);
   }
 
@@ -836,7 +853,8 @@ export class Engine {
     const range = this.mode === 'walk' && this.flight.active ? flightRange(this.camera.position.y, useStore.getState().view.firstPerson) : null;
     if (range) near = range.near;
     // with open country around the town the view reaches its hills and mountains
-    const wide = this.terrainView.active ? (this.quality === 'low' ? 900 : 1250) : 620;
+    // (a lower view budget pulls the haze and the far plane in: render/viewRange.ts)
+    const wide = viewWide(this.terrainView.active ? (this.quality === 'low' ? 900 : 1250) : 620, frameBudget.view);
     const fog = this.scene.fog as THREE.Fog | null;
     // (looking down on it from the editor's orbit, the haze starts where the view does)
     const orbit = this.mode === 'walk' || !this.terrainView.active ? 0 : this.camera.position.distanceTo(this.controls.target);
@@ -859,6 +877,7 @@ export class Engine {
       this.tickMs = this.tickMs > 0 ? this.tickMs * 0.8 + per * 0.2 : per;
     }
     this.updateSun();
+    this.cullShadowCasters();
     const walking = this.mode === 'walk';
     const lampLight = walking ? this.lights.brightnessAt(this.walk.character.root.position, this.atmosphere.night) : 0;
     this.realism.update(dt, { walking, indoors: walking && this.walk.indoors, project: useStore.getState().project, focus, lampLight });
@@ -1361,7 +1380,8 @@ export class Engine {
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     }
-    const range = this.realism.sunShadowFit(this.mode === 'walk', focus, this.camera.position.distanceTo(this.controls.target), center);
+    const walking = this.mode === 'walk';
+    const range = this.realism.sunShadowFit(walking, focus, this.camera.position.distanceTo(this.controls.target), center, { speed: walking ? this.camSpeed : 0, view: budget.view });
     snapToShadowTexels(center, this.atmosphere.lightDir, (2 * range) / sun.shadow.mapSize.x);
     const cam = sun.shadow.camera;
     if (cam.right !== range) {
@@ -1383,7 +1403,8 @@ export class Engine {
     if (this.mode === 'walk') {
       // (automatic quality may redraw it every other frame: the map and its matrix stay together, so
       // shadows lag by a frame at most instead of jumping)
-      const every = this.autoQuality ? this.governor.step.shadowEvery : 1;
+      const ground = this.flight.active ? (this.flight.state?.groundY ?? 0) : this.walk.y;
+      const every = shadowEvery({ auto: this.autoQuality, stepEvery: this.governor.step.shadowEvery, view: budget.view, height: this.camera.position.y - ground });
       shadow.autoUpdate = false;
       shadow.needsUpdate = ++this.sunShadowAge % every === 0 || !shadow.map;
       this.sunShadowKey = '';
@@ -1398,6 +1419,38 @@ export class Engine {
       } else this.sunShadowAge++;
     }
   }
+  /**
+   * Only the static batches with instances where a shadow map drawn this frame looks cast shadows
+   * (StaticBatches.cullShadows): the sun's square around the walker sees a small part of the site.
+   */
+  private cullShadowCasters(): void {
+    if (!this.renderer.shadowMap.enabled) return;
+    const vols: ShadowVolume[] = [];
+    const sun = this.atmosphere.sun;
+    const shadow = sun.shadow;
+    if (sun.castShadow && sun.visible && (shadow.needsUpdate || shadow.autoUpdate)) {
+      // (where the renderer will put the shadow camera; the map's own camera and matrix stay with the map
+      // until it is drawn again)
+      const cam = this.sunCullCam;
+      const sc = shadow.camera;
+      if (cam.left !== sc.left || cam.right !== sc.right || cam.top !== sc.top || cam.bottom !== sc.bottom || cam.near !== sc.near || cam.far !== sc.far) {
+        cam.left = sc.left;
+        cam.right = sc.right;
+        cam.top = sc.top;
+        cam.bottom = sc.bottom;
+        cam.near = sc.near;
+        cam.far = sc.far;
+        cam.updateProjectionMatrix();
+      }
+      cam.position.copy(sun.position);
+      cam.lookAt(sun.target.position);
+      cam.updateMatrixWorld();
+      vols.push({ camera: cam });
+    }
+    this.lights.shadowReach(vols);
+    this.batches.cullShadows(vols);
+  }
+  private sunCullCam = new THREE.OrthographicCamera();
   private sunCenter = new THREE.Vector3();
   /** what the sun's shadow map was last drawn for (editor views) and frames since */
   private sunShadowKey = '';

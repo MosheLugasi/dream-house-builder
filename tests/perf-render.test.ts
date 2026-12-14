@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { LightManager } from '../src/render3d/LightManager';
+import type { ShadowVolume } from '../src/render3d/StaticBatches';
 import { formatReport, PerfMonitor, quantile, systemsLine, type PerfSnapshot } from '../src/render3d/render/perfMonitor';
 import { cullTheta, CULL_THETA, FarCuller, farLimit, proxyLimit, PROXY_MAX } from '../src/render3d/render/farCull';
 import { buildFarProxy, farProxyMaterial } from '../src/render3d/render/farProxy';
 import { getFurniture } from '../src/catalog';
+import { shadowEvery, shadowLead, viewWide, walkShadowRange } from '../src/render3d/render/viewRange';
+import { QUALITY_STEPS } from '../src/render3d/render/AdaptiveQuality';
 
 describe('performance overlay', () => {
   it('keeps the last frames and sums them up', () => {
@@ -215,6 +219,37 @@ describe('far stand-ins', () => {
     expect(made.length).toBe(1);
   });
 
+  it('keeps showing the object while its new stand-in waits for its shader', () => {
+    const holder = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2, 1.5, 4.5), new THREE.MeshStandardMaterial({ color: '#16a085' }));
+    holder.add(body);
+    holder.updateMatrixWorld(true);
+    const c = new FarCuller();
+    c.material = farProxyMaterial;
+    const made: THREE.Mesh[] = [];
+    // (the engine's warm-up holds a new object on layer 31 until its program is ready)
+    c.onCreate = (m) => {
+      made.push(m);
+      m.layers.set(31);
+    };
+    c.set([{ obj: holder, r: 2.5, minDist: 45, proxy: () => buildFarProxy(holder) }]);
+    const theta = cullTheta({ quality: 'high', view: 1, height: 2, speed: 0 });
+    const eye = new THREE.Vector3(proxyLimit(2.5, theta, 1, 45) * 1.2, 0, 0);
+    c.update(eye, theta, 1, 1);
+    expect(made.length).toBe(1);
+    expect(body.visible).toBe(true);
+    expect(c.standIns).toBe(0);
+    c.update(eye, theta, 1, 1);
+    expect(body.visible).toBe(true);
+    // ready: the stand-in takes over
+    made[0].layers.set(0);
+    c.update(eye, theta, 1, 1);
+    expect(body.visible).toBe(false);
+    expect(made[0].visible).toBe(true);
+    expect(c.standIns).toBe(1);
+    expect(made.length).toBe(1);
+  });
+
   it('keeps a model that arrives behind the stand-in hidden, and makes a new stand-in for a rebuilt object', () => {
     const holder = new THREE.Group();
     holder.add(new THREE.Mesh(new THREE.BoxGeometry(2, 1.5, 4.5), new THREE.MeshStandardMaterial({ color: '#2e86c1' })));
@@ -248,5 +283,85 @@ describe('far stand-ins', () => {
     expect(made[1].parent).toBe(holder);
     expect(made[1].visible).toBe(true);
     expect(rebuilt.visible).toBe(false);
+  });
+});
+
+describe('point light pool', () => {
+  it('uses fewer point lights on a smaller pool and gives the nearest lamps the lights', () => {
+    const lm = new LightManager();
+    const lights = () => lm.group.children.filter((o) => (o as THREE.PointLight).isPointLight) as THREE.PointLight[];
+    expect(lights().filter((l) => l.visible)).toHaveLength(8);
+    lm.setSources(Array.from({ length: 10 }, (_, i) => ({ id: 'l' + i, pos: new THREE.Vector3(i * 3, 2, 0), color: '#ffffff', intensity: 40, distance: 8, glow: false })));
+    lm.setPoolSize(4);
+    expect(lm.poolSize).toBe(4);
+    expect(lights().filter((l) => l.visible)).toHaveLength(4);
+    for (let i = 0; i < 40; i++) lm.update(0.1, new THREE.Vector3(0, 0, 0), 1);
+    const lit = lights().filter((l) => l.intensity > 1e-3);
+    expect(lit.length).toBeLessThanOrEqual(4);
+    expect(lit.length).toBeGreaterThan(0);
+    // the lights sit at the nearest lamps
+    for (const l of lit) expect(l.position.x).toBeLessThan(12);
+    // shadow-casting slots never exceed the pool
+    lm.setShadowCasters(6);
+    expect(lights().filter((l) => l.castShadow)).toHaveLength(4);
+    // what their shadow maps see (static batches cull the casters by it): one sphere per casting lamp
+    const reach: ShadowVolume[] = [];
+    lm.setShadowCasters(2);
+    for (let i = 0; i < 4; i++) lm.update(0.1, new THREE.Vector3(0, 0, 0), 1);
+    lm.shadowReach(reach);
+    expect(reach).toHaveLength(2);
+    for (const v of reach) expect('sphere' in v && v.sphere.radius).toBe(8);
+    lm.setPoolSize(8);
+    expect(lights().filter((l) => l.visible)).toHaveLength(8);
+  });
+});
+
+describe('view range, shadow square and shadow rate', () => {
+  it('is neutral at the full view budget, on the ground and slow', () => {
+    expect(viewWide(1250, 1)).toBe(1250);
+    expect(viewWide(620, 1)).toBe(620);
+    expect(walkShadowRange(26, 1)).toBe(26);
+    expect(shadowLead(1.4, 26)).toBe(0);
+    expect(shadowLead(4, 26)).toBe(0);
+    expect(shadowLead(NaN, 26)).toBe(0);
+    // a preset the player chose redraws the shadow every frame, whatever the budget or the height
+    expect(shadowEvery({ auto: false, stepEvery: 2, view: 0.4, height: 300 })).toBe(1);
+    expect(shadowEvery({ auto: true, stepEvery: 1, view: 1, height: 1.6 })).toBe(1);
+    expect(shadowEvery({ auto: true, stepEvery: 2, view: 0.9, height: 1.6 })).toBe(2);
+  });
+
+  it('pulls the haze, the shadow square and the shadow rate in on a lower budget, high up and fast', () => {
+    expect(viewWide(1250, 0.4)).toBe(1025);
+    expect(viewWide(1250, 0)).toBe(1025); // clamped at the lowest budget
+    expect(viewWide(1250, 0.7)).toBeLessThan(1250);
+    expect(walkShadowRange(26, 0.4)).toBeCloseTo(22.1, 6);
+    expect(walkShadowRange(26, 2)).toBe(26);
+    // ahead of a fast car, never more than half the square
+    expect(shadowLead(14, 26)).toBeCloseTo(6, 6);
+    expect(shadowLead(60, 26)).toBe(13);
+    expect(shadowEvery({ auto: true, stepEvery: 1, view: 0.5, height: 1.6 })).toBe(2);
+    expect(shadowEvery({ auto: true, stepEvery: 2, view: 0.5, height: 1.6 })).toBe(3);
+    expect(shadowEvery({ auto: true, stepEvery: 1, view: 1, height: 120 })).toBe(2);
+    expect(shadowEvery({ auto: true, stepEvery: 3, view: 0.4, height: 120 })).toBe(6);
+  });
+});
+
+describe('post-processing chain by step', () => {
+  it('keeps the upper steps on the full chain and gives the integrated-GPU steps the light one', () => {
+    for (const i of [0, 1, 2]) {
+      const st = QUALITY_STEPS[i];
+      expect(st.aa ?? 'smaa').toBe('smaa');
+      expect(st.sanitize ?? true).toBe(true);
+      expect(st.ao ?? true).toBe(true);
+    }
+    for (let i = 3; i < QUALITY_STEPS.length; i++) {
+      const st = QUALITY_STEPS[i];
+      if (st.preset === 'low') continue;
+      expect(st.aa).toBe('fxaa');
+      expect(st.sanitize).toBe(false);
+    }
+    // the start of a mid device (level 4) keeps ambient occlusion and bloom
+    expect(QUALITY_STEPS[4].ao ?? true).toBe(true);
+    expect(QUALITY_STEPS[4].bloom).toBe(true);
   });
 });
