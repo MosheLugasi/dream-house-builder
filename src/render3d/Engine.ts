@@ -1668,8 +1668,9 @@ export class Engine {
 
   /**
    * The 3D view or walk mode opens before the editor's idle time built the project's items: they are built
-   * first, a slice per frame behind the "preparing" screen (prebuild.ts#buildItems), for up to a few
-   * seconds; the first sync then mostly clones them. True while this frame did that (and nothing else).
+   * first, a slice per frame behind the "preparing" screen (prebuild.ts#buildItems), until all are (at
+   * most a minute: a slow device takes 15-20 s for the sample city); the first sync then mostly clones
+   * them. True while this frame did that (and nothing else).
    */
   private prebuildFirst(): boolean {
     const { mode, project } = useStore.getState();
@@ -1678,7 +1679,7 @@ export class Engine {
     // (straight after the page opened the prebuilder may not have listed the project's items yet)
     if (!this.prebuildSince) prebuilder.plan(project);
     this.prebuildSince ||= now;
-    if (now - this.prebuildSince > 12_000 || prebuilder.buildItems(40) === 0) {
+    if (now - this.prebuildSince > 60_000 || prebuilder.buildItems(40) === 0) {
       this.prebuildSince = 0;
       return false;
     }
