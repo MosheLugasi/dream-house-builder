@@ -1672,9 +1672,11 @@ export class Engine {
    * seconds; the first sync then mostly clones them. True while this frame did that (and nothing else).
    */
   private prebuildFirst(): boolean {
-    const mode = useStore.getState().mode;
+    const { mode, project } = useStore.getState();
     if (mode === this.mode || (mode !== 'walk' && mode !== 'view3d')) return false;
     const now = performance.now();
+    // (straight after the page opened the prebuilder may not have listed the project's items yet)
+    if (!this.prebuildSince) prebuilder.plan(project);
     this.prebuildSince ||= now;
     if (now - this.prebuildSince > 12_000 || prebuilder.buildItems(40) === 0) {
       this.prebuildSince = 0;
