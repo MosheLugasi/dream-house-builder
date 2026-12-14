@@ -151,6 +151,21 @@ export class Prebuilder {
     return this.vehicles.length > 0;
   }
 
+  /**
+   * Walk mode or the 3D view opens before the editor's idle time built the project's items: build them
+   * now for about `budgetMs` (at least one), a slice per frame behind the "preparing" screen, instead of
+   * all of them inside the view's first sync (seconds on end without a frame). Returns the items left.
+   */
+  buildItems(budgetMs: number): number {
+    const t0 = performance.now();
+    while (this.queue.length) {
+      this.queue.shift()!();
+      this.done++;
+      if (performance.now() - t0 >= budgetMs) break;
+    }
+    return this.queue.length;
+  }
+
   private next(): Job | undefined {
     return this.vehicles.shift() ?? this.queue.shift();
   }

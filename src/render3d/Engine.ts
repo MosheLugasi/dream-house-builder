@@ -781,6 +781,7 @@ export class Engine {
     }
     let big = false;
     let changed = false;
+    if (this.dirty && this.prebuildFirst()) return;
     if (this.dirty) {
       this.dirty = false;
       const res = this.sync();
@@ -1660,6 +1661,28 @@ export class Engine {
   }
   private syncCount = 0;
   private viewKey = '';
+  private prebuildSince = 0;
+
+  /**
+   * The 3D view or walk mode opens before the editor's idle time built the project's items: they are built
+   * first, a slice per frame behind the "preparing" screen (prebuild.ts#buildItems), for up to a few
+   * seconds; the first sync then mostly clones them. True while this frame did that (and nothing else).
+   */
+  private prebuildFirst(): boolean {
+    const mode = useStore.getState().mode;
+    if (mode === this.mode || (mode !== 'walk' && mode !== 'view3d')) return false;
+    const now = performance.now();
+    this.prebuildSince ||= now;
+    if (now - this.prebuildSince > 12_000 || prebuilder.buildItems(40) === 0) {
+      this.prebuildSince = 0;
+      return false;
+    }
+    if (!this.preparing) {
+      this.preparing = true;
+      this.onPreparing?.(true);
+    }
+    return true;
+  }
 
   /**
    * The floor a site prop stands on: the ground – or, out on a lake or stream of the open country, the
