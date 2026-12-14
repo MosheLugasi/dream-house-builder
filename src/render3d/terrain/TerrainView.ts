@@ -180,6 +180,9 @@ function waterMeshes(field: TerrainField): THREE.Mesh[] {
   return out;
 }
 
+/** the terrain chunks are sorted by distance again once the camera has moved this far (m) */
+const RESORT_M = 4;
+
 export class TerrainView {
   readonly group = new THREE.Group();
   private field: TerrainField | null = null;
@@ -188,6 +191,13 @@ export class TerrainView {
   private water: THREE.Mesh[] = [];
   readonly forest = new TerrainForest();
   private quality: 'low' | 'normal' = 'normal';
+  /** the chunks nearest first, as sorted at `sortedAt` (for the chunk list `orderOf` and the fine range `sortedR`) */
+  private order: Array<{ c: ChunkView; d: number }> = [];
+  private orderOf: ChunkView[] | null = null;
+  private readonly sortedAt = new THREE.Vector2(NaN, NaN);
+  private sortedR = -1;
+  /** the last update ran out of time with meshes still to build */
+  private building = true;
   /** something was built / shown / hidden in the last update (the frame should be drawn) */
   changed = false;
 
@@ -276,11 +286,29 @@ export class TerrainView {
     const t0 = performance.now();
     const fineR = FINE_R[this.quality];
     const C = TERRAIN_CHUNK;
-    const dist = (c: ChunkView) => Math.max(0, Math.hypot(c.cx - camera.x, c.cz - camera.z) - C * 0.7);
-    // nearest first
-    const order = this.chunks.map((c) => ({ c, d: dist(c) })).sort((a, b) => a.d - b.d);
+    // (the chunks nearest first: sorted again only once the camera has moved a few meters, the level of
+    // detail of a 64 m chunk does not change in between – unless meshes are still to be built)
+    const moved = !(Math.hypot(camera.x - this.sortedAt.x, camera.z - this.sortedAt.y) < RESORT_M);
+    if (!moved && !this.building && this.orderOf === this.chunks && this.sortedR === fineR) {
+      this.forest.update(camera, Math.max(1, budgetMs * 0.5));
+      return;
+    }
+    if (moved || this.orderOf !== this.chunks) {
+      const order = this.order.length === this.chunks.length && this.orderOf === this.chunks ? this.order : this.chunks.map((c) => ({ c, d: 0 }));
+      for (const o of order) o.d = Math.max(0, Math.hypot(o.c.cx - camera.x, o.c.cz - camera.z) - C * 0.7);
+      order.sort((a, b) => a.d - b.d);
+      this.order = order;
+      this.orderOf = this.chunks;
+      this.sortedAt.set(camera.x, camera.z);
+    }
+    this.sortedR = fineR;
+    const order = this.order;
+    this.building = false;
     for (const { c, d } of order) {
-      if (performance.now() - t0 > budgetMs) break;
+      if (performance.now() - t0 > budgetMs) {
+        this.building = true;
+        break;
+      }
       if (d < fineR && !c.fine) {
         c.fine = this.mesh(c, true);
         if (!c.fine) c.fine = c.coarse ?? null;
