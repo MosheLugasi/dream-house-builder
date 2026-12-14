@@ -826,9 +826,9 @@ export class Engine {
       }
       tickCpu = performance.now() - t0;
       if (this.drive.added) {
-        // (dents' scuff overlays, a fallen bumper: their shaders are prepared before they are drawn)
-        this.drive.added = false;
-        this.warmTimer = 0;
+        // (dents' scuff overlays, a fallen bumper: their shaders are prepared before they are drawn – a look at
+        // the dented car and the fallen parts, not a walk over the whole city in the middle of a crash)
+        for (const r of this.drive.takeAdded()) this.warm.scan(r);
       }
       this.updateHeadlight();
     } else this.controls.update();

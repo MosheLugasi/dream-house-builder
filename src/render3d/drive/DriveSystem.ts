@@ -81,8 +81,10 @@ export class DriveSystem {
   private time = 0;
   private spotT = 0;
   private wake = [0, 0.5, 0.25, 0.75];
-  /** something new was added to the scene (the engine prepares its shaders) */
+  /** something new was added to the scene (the engine prepares its shaders: `takeAdded`) */
   added = false;
+  /** where: the dented cars and the group of the parts that fell off */
+  private addedTo = new Set<THREE.Object3D>();
   /** places where a slow drive-by repairs the vehicle (garages, petrol stations), site coordinates */
   repairSpots: (() => Array<{ x: number; y: number }>) | null = null;
 
@@ -116,16 +118,17 @@ export class DriveSystem {
         if (Math.abs(tmp.z - z) < 0.28 + hit.amount * 0.5 && Math.abs(tmp.y - y) < 0.55) {
           const velocity = this.walk.currentVehicle === w.v ? this.walk.motorDriver?.vel : null;
           view.dropMirror(tmp.x > 0 ? 1 : -1, z, width, velocity?.vx ?? 0, velocity?.vz ?? 0, y);
+          this.markAdded(view.holder);
         }
       }
     }
     if (hit.dent) {
       const d = hit.dent;
       view.dent({ ...d, y: d.y + view.bottom }, Math.max(0.35, hit.scuff));
-      this.added = true;
+      this.markAdded(view.holder);
     } else if (hit.scuff > 0.15) {
       view.scrape(tmp.x, tmp.y, tmp.z, hit.scuff * 0.6);
-      this.added = true;
+      this.markAdded(view.holder);
     }
     const near = Math.max(0, 1 - Math.hypot(e.x - listener.x, e.y - listener.y, e.z - listener.z) / 40);
     if (hit.crunch > 0 && near > 0.03) audio.play('crunch', { volume: Math.min(1, hit.crunch * near * 1.1), pitch: 0.85 + Math.random() * 0.3 });
@@ -143,10 +146,24 @@ export class DriveSystem {
     if (hit.bumper) {
       const body = this.walk.currentVehicle === w.v ? this.walk.motorDriver?.vel : null;
       view.bumpers(w.state.bumperFront, w.state.bumperRear, { x: body?.vx ?? 0, z: body?.vz ?? 0 });
-      this.added = true;
+      this.markAdded(view.holder);
       if (hit.bumperOff && near > 0.03) audio.play('kick', { volume: 0.6 * near, pitch: 0.7 });
     }
   };
+
+  private markAdded(holder: THREE.Object3D): void {
+    this.added = true;
+    this.addedTo.add(holder);
+    this.addedTo.add(this.group);
+  }
+
+  /** The roots of what was added since the last call (the engine prepares their shaders, not the whole scene's). */
+  takeAdded(): THREE.Object3D[] {
+    this.added = false;
+    const r = [...this.addedTo];
+    this.addedTo.clear();
+    return r;
+  }
 
   private wreckOf(id: string): Wreck | null {
     const cur = this.wrecks.get(id);
