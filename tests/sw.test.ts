@@ -171,8 +171,9 @@ describe('service worker', () => {
       await v1(caches, net);
       const sw = worker(shell('b'), assets, caches, net, { update: true, pages: () => 1 });
       let done = false;
-      const install = sw.lifecycle('install').then(() => void (done = true));
       // (the page is busy with its own downloads: nothing is fetched, however long it takes)
+      sw.message({ type: 'line', free: false });
+      const install = sw.lifecycle('install').then(() => void (done = true));
       await vi.advanceTimersByTimeAsync(60_000);
       expect(net.fetched).toEqual([]);
       sw.message({ type: 'line', free: true });
@@ -208,6 +209,22 @@ describe('service worker', () => {
       sw = worker(shell('b'), assets, caches, net, { update: true, pages: () => 0 });
       await sw.lifecycle('install');
       expect(net.fetched.length).toBe(5 - got);
+    });
+
+    it('does not wait for an open page of an older version (it never reports the line)', async () => {
+      vi.useFakeTimers();
+      const caches = new FakeCaches();
+      const net = { online: true, body: (u: string) => u, fetched: [] as string[] };
+      await v1(caches, net);
+      const sw = worker(shell('b'), assets, caches, net, { update: true, pages: () => 1 });
+      let done = false;
+      const install = sw.lifecycle('install').then(() => void (done = true));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(net.fetched).toEqual([]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await install;
+      expect(done).toBe(true);
+      expect(net.fetched).toHaveLength(5);
     });
 
     it('a first install does not wait', async () => {

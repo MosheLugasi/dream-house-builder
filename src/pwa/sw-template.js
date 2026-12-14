@@ -26,6 +26,11 @@ const ASSET_CACHE = 'dhb-assets';
 const KEEP_SHELLS = 2;
 /** an update waits this long (ms) at most for a free line before it gives up for now (browsers end an install after 5 min) */
 const INSTALL_WAIT = 4 * 60_000;
+/**
+ * … but only for pages that report the line at all: a page of an older version never does, so when none has
+ * spoken this long (ms) after the install began, the update does not wait for it (or it never would)
+ */
+const LINE_HEARD_WAIT = 10_000;
 
 const scope = new URL(self.registration.scope);
 const pageUrl = scope.href;
@@ -45,17 +50,21 @@ function mark(res, how) {
 
 /** what the open page last said about the line (see register.ts#reportLine) */
 let lineFree = false;
+/** an open page has reported the line (register.ts#reportLine) */
+let lineHeard = false;
 let lineWake = null;
 
 /**
  * May the next file of an update be fetched? Yes once the page reports the line free, or when no page is
  * open; false when the deadline passed first.
  */
-async function lineReady(deadline) {
+async function lineReady(deadline, began) {
   for (;;) {
     if (lineFree) return true;
     const pages = self.clients.matchAll ? await self.clients.matchAll({ type: 'window', includeUncontrolled: true }) : [];
     if (!pages.length) return true;
+    // (only pages of an older version are open: they never report, so there is nothing to wait for)
+    if (!lineHeard && Date.now() - began >= LINE_HEARD_WAIT) return true;
     if (Date.now() >= deadline) return false;
     await new Promise((resolve) => {
       const t = setTimeout(resolve, 1000);
@@ -74,14 +83,15 @@ self.addEventListener('install', (event) => {
       const cache = await caches.open(SHELL_CACHE);
       // (an update: an older version serves the open pages meanwhile, so there is no hurry)
       const update = !!self.registration.active;
-      const deadline = Date.now() + INSTALL_WAIT;
+      const began = Date.now();
+      const deadline = began + INSTALL_WAIT;
       // one at a time: the page is probably still busy with its own downloads
       for (const p of SHELL) {
         const url = new URL(p, scope).href;
         if (await cache.match(url)) continue;
         let res = hashedName(p) ? await caches.match(url) : undefined;
         if (!res) {
-          if (update && !(await lineReady(deadline))) throw new Error('offline shell: the line stayed busy – later');
+          if (update && !(await lineReady(deadline, began))) throw new Error('offline shell: the line stayed busy – later');
           res = await fetch(url, { cache: hashedName(p) ? 'default' : 'no-cache' });
           if (!res.ok) throw new Error(`offline shell: ${p} ${res.status}`);
         }
@@ -113,6 +123,7 @@ self.addEventListener('message', (event) => {
   if (d === 'skip-waiting') self.skipWaiting();
   else if (d && d.type === 'line') {
     lineFree = !!d.free;
+    lineHeard = true;
     if (lineFree && lineWake) lineWake();
   }
 });
