@@ -141,6 +141,8 @@ export class PhysicsWorld implements WalkPhysics {
   private world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   private queue = new RAPIER.EventQueue(true);
   private recs = new Map<string, Rec>();
+  /** the anchored things that took a load this update (what `breakLoose` looks at, not every record) */
+  private loaded = new Set<Rec>();
   private byCollider = new Map<number, Rec>();
   private byBody = new Map<number, Rec>();
   private planar: Rec[] = [];
@@ -556,6 +558,7 @@ export class PhysicsWorld implements WalkPhysics {
     this.byBody.delete(rec.body.handle);
     this.world.removeRigidBody(rec.body);
     this.recs.delete(rec.id);
+    this.loaded.delete(rec);
     this.recsVersion++;
     this.owned.delete(rec.id);
     this.pushable.delete(rec.id);
@@ -994,6 +997,7 @@ export class PhysicsWorld implements WalkPhysics {
       r.load = 0;
       r.loadFrom = null;
     }
+    this.loaded.clear();
     this.world.timestep = h;
     for (let i = 0; i < n; i++) {
       this.applyTyres(h);
@@ -1197,6 +1201,7 @@ export class PhysicsWorld implements WalkPhysics {
           if (!other || other.standing) continue;
           self.load += impulse;
           self.loadFrom = other;
+          this.loaded.add(self);
           const p = other.body.translation();
           self.loadX = p.x;
           self.loadY = p.y + other.profile.cy;
@@ -1214,8 +1219,9 @@ export class PhysicsWorld implements WalkPhysics {
 
   /** anchored things hit hard enough topple; the hitter keeps part of its speed */
   private breakLoose(): void {
-    for (const r of this.recs.values()) {
-      if (!r.standing || r.load < r.profile.breakImpulse) continue;
+    for (const r of this.loaded) {
+      // (a record removed meanwhile has no body any more)
+      if (!r.standing || r.load < r.profile.breakImpulse || this.recs.get(r.id) !== r) continue;
       this.releasePost(r);
     }
   }
