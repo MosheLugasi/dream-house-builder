@@ -167,20 +167,58 @@ export function saveProject(project: Project, opts: { force?: boolean } = {}): S
   }
 }
 
-export function loadProject(id: string): Project | null {
+export function loadProject(id: string, like?: Project): Project | null {
   const s = storage();
   if (!s) return null;
   try {
     const raw = s.getItem(projectKey(id));
     if (!raw) return null;
-    const p = parseProject(raw) as Project & { rev?: string; base?: string };
-    delete p.rev;
-    delete p.base;
+    const parsed = parseProject(raw) as Project & { rev?: string; base?: string };
+    delete parsed.rev;
+    delete parsed.base;
+    // (following another tab's save: what did not change keeps its objects, so the views rebuild only what
+    // did – a new name no longer rebuilds the whole neighborhood)
+    const p = like ? shareUnchanged(like, parsed) : parsed;
     remember(p, revOf(raw).rev);
     return p;
   } catch {
     return null;
   }
+}
+
+/**
+ * `next` with every part that equals the same part of `prev` (deep, by value) replaced by `prev`'s object,
+ * as an Immer update would have left it: object identity tells the 3D view and the walk world what changed.
+ * Returns `prev` itself when nothing differs.
+ */
+export function shareUnchanged<T>(prev: T, next: T): T {
+  return share(prev, next) as T;
+}
+
+function share(a: unknown, b: unknown): unknown {
+  if (a === b || typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return b;
+  if (Array.isArray(a) !== Array.isArray(b)) return b;
+  if (Array.isArray(a)) {
+    const bs = b as unknown[];
+    let same = a.length === bs.length;
+    const out = bs.map((v, i) => {
+      const x = share(a[i], v);
+      if (x !== a[i]) same = false;
+      return x;
+    });
+    return same ? a : out;
+  }
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  const keys = Object.keys(bo);
+  let same = keys.length === Object.keys(ao).length;
+  const out: Record<string, unknown> = {};
+  for (const k of keys) {
+    const x = share(ao[k], bo[k]);
+    out[k] = x;
+    if (x !== ao[k] || !(k in ao)) same = false;
+  }
+  return same ? a : out;
 }
 
 /** The project this tab had open (after a reload), else the one saved last in any tab. */

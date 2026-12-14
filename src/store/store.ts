@@ -218,7 +218,7 @@ if (typeof window !== 'undefined') {
     // both tabs saved at the same moment and this tab's save was written over: keep it as a copy
     if (lostOwnSave(id, base)) return keepAsCopy();
     if (!changedElsewhere(id)) return;
-    const fresh = loadProject(id);
+    const fresh = loadProject(id, project);
     if (!fresh) return;
     const s = useStore.getState();
     const b = Math.min(s.buildingIndex, fresh.buildings.length - 1);

@@ -70,6 +70,28 @@ describe('saving with several tabs open', () => {
     expect(b.saveProject({ ...inB, name: 'B2' })).toBe('conflict');
   });
 
+  it("follows another tab's save keeping the objects of what did not change (a new name rebuilds nothing)", async () => {
+    const p = await sample();
+    const a = await openTab();
+    expect(a.saveProject(p)).toBe('saved');
+    const b = await openTab();
+    const inB = b.loadProject(p.id)!;
+    // tab A renames the project and moves one prop
+    const props = p.site.props.map((it, i) => (i === 0 ? { ...it, x: it.x + 1 } : it));
+    expect(a.saveProject({ ...p, name: 'renamed', site: { ...p.site, props }, updatedAt: Date.now() })).toBe('saved');
+    const fresh = b.loadProject(p.id, inB)!;
+    expect(fresh.name).toBe('renamed');
+    expect(b.isStored(fresh)).toBe(true);
+    expect(fresh.buildings).toBe(inB.buildings);
+    expect(fresh.site).not.toBe(inB.site);
+    expect(fresh.site.roads).toBe(inB.site.roads);
+    expect(fresh.site.props[0]).not.toBe(inB.site.props[0]);
+    expect(fresh.site.props[0].x).toBe(inB.site.props[0].x + 1);
+    expect(fresh.site.props[1]).toBe(inB.site.props[1]);
+    // nothing changed at all: the very same project
+    expect(b.loadProject(p.id, fresh)).toBe(fresh);
+  });
+
   it('notices when its own save was written over by a tab that saved at the same moment', async () => {
     const p = await sample();
     const a = await openTab();

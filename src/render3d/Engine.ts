@@ -198,7 +198,8 @@ export class Engine {
   private height = 1;
   private quality: Quality = 'high';
   private framedKey = '';
-  private walkProject: unknown = null;
+  private walkSite: unknown = null;
+  private walkBuildings: unknown = null;
   private nearBuildings = new Set<string>();
   private nearTimer = 0;
   /** CPU ms per walk-mode game tick (smoothed) */
@@ -1628,8 +1629,10 @@ export class Engine {
     }
 
     if (modeChanged) this.applyMode();
-    if (walking && (changed || modeChanged || project !== this.walkProject)) {
-      this.walkProject = project;
+    // (what the walk world is made of: a new name or date alone does not rebuild it, nor its physics)
+    if (walking && (changed || modeChanged || project.site !== this.walkSite || project.buildings !== this.walkBuildings)) {
+      this.walkSite = project.site;
+      this.walkBuildings = project.buildings;
       this.walk.world = this.buildWalkWorld();
       this.physics?.setWorld(this.walk.world);
       this.interactions.setWorld(this.walk.world);
