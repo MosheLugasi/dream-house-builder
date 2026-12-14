@@ -16,6 +16,7 @@ import { Particles, Screens, TV_CHANNELS, type Channel } from './fx';
 import { collideCircle, RADIUS, type Occupation, type OccupationFrame, type WalkController, type WalkWorld } from './WalkController';
 import { dodge } from './drive/dodge';
 import { lap, stamp } from './render/frameStats';
+import { budget } from './render/budget';
 
 interface RestXf {
   p: THREE.Vector3;
@@ -239,11 +240,20 @@ export function restingItem(inst: Pick<Inst, 'parts' | 'fish' | 'pet' | 'ball' |
   return !inst.st.spinSpeed && !inst.st.spin;
 }
 
-/** a ball lying still this far (m) from the walker is not simulated until something comes near */
+/**
+ * A ball lying still this far (m) from the walker is not simulated until something comes near (at full
+ * simulation budget; down to 5 m at the shortest, still well ahead of a kick or a car).
+ */
 const BALL_WAKE = 8;
-/** a pet pottering about this far (m) from the walker is simulated 5 times a second (PET_FAR_STEP) */
+/**
+ * A pet pottering about this far (m) from the walker is simulated 5 times a second (PET_FAR_STEP); with a
+ * short simulation budget (render/budget.ts) from nearer and less often.
+ */
 const PET_FAR = 50;
 const PET_FAR_STEP = 0.2;
+const ballWake = (sim: number) => (sim >= 1 ? BALL_WAKE : Math.max(5, BALL_WAKE * (0.4 + 0.6 * sim)));
+const petFar = (sim: number) => (sim >= 1 ? PET_FAR : Math.max(25, PET_FAR * sim * 1.2));
+const petFarStep = (sim: number) => (sim >= 1 ? PET_FAR_STEP : Math.min(0.5, PET_FAR_STEP / Math.max(0.4, sim)));
 const ballResting = (b: BallState): boolean => b.v.x * b.v.x + b.v.y * b.v.y + b.v.z * b.v.z < 1e-6 && b.p.y <= b.floor + b.r + 1e-4;
 const textOf = (def: FurnitureDef) => `${def.id} ${def.name} ${(def.tags ?? []).join(' ')}`;
 
@@ -1662,9 +1672,10 @@ export class Interactions {
     const dMe = Math.hypot(me.x - pet.pos.x, me.y - pet.pos.y);
     // far from the walker (driving or flying past) a pet idling or strolling round its home is stepped
     // less often, with the time gathered (short steps: it cannot slip through a wall)
-    if (dMe > PET_FAR && (pet.mode === 'idle' || pet.mode === 'wander')) {
+    const sim = budget.sim;
+    if (dMe > petFar(sim) && (pet.mode === 'idle' || pet.mode === 'wander')) {
       pet.farT = (pet.farT ?? 0) + dt;
-      if (pet.farT < PET_FAR_STEP) return;
+      if (pet.farT < petFarStep(sim)) return;
       dt = Math.min(pet.farT, 0.25);
       pet.farT = 0;
     } else pet.farT = 0;
@@ -2253,7 +2264,7 @@ export class Interactions {
       if (inst.pet) this.updatePet(inst, dt);
       const b = inst.ball;
       // (a ball lying still far from the walker stays where it is: nothing to simulate or place)
-      if (b && !(ballResting(b) && Math.hypot(b.p.x - this.walk.pos.x, b.p.z - this.walk.pos.y) > BALL_WAKE)) {
+      if (b && !(ballResting(b) && Math.hypot(b.p.x - this.walk.pos.x, b.p.z - this.walk.pos.y) > ballWake(budget.sim))) {
         this.stepBall(b, dt, inst.id, inst.obj, 0);
         this.placeHolder(inst, b.p.x, b.p.y - b.r, b.p.z, 0);
       }

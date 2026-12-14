@@ -158,6 +158,43 @@ describe('the sample city', () => {
     expect(longest).toBeLessThan(60);
     for (const d of moved.values()) expect(d).toBeGreaterThan(150);
   });
+
+  it('runs fewer cars on a short simulation budget, out of sight, and brings them back', async () => {
+    const { Traffic } = await import('../src/render3d/Traffic');
+    const { DEFAULT_LOOK } = await import('../src/render3d/characterTypes');
+    const { setBudget } = await import('../src/render3d/render/budget');
+    const t = new Traffic();
+    t.setRoads(sample.site.roads, (x, y) => q.groundAt(x, y), () => DEFAULT_LOOK, q);
+    type Car = { id: string; pos: { x: number; y: number }; speed: number; offstage?: boolean; borrowed: boolean; holder: { visible: boolean } };
+    const cars = (t as unknown as { cars: Car[] }).cars;
+    const me = { pos: { x: 5, y: 250 }, y: 0, driving: false, currentVehicle: null } as unknown as WalkController;
+    const run = (secs: number) => {
+      for (let i = 0; i < secs * 15; i++) {
+        roadClock.t += 1 / 15;
+        t.update(1 / 15, me, () => {});
+      }
+    };
+    const on = () => cars.filter((c) => !c.offstage);
+    try {
+      setBudget({ sim: 0.25 });
+      run(20);
+      expect(on().length).toBeGreaterThanOrEqual(3);
+      expect(on().length).toBeLessThan(cars.length);
+      for (const c of cars.filter((x) => x.offstage)) expect(c.holder.visible).toBe(false);
+      // the cars left on the streets still drive
+      const before = new Map(on().map((c) => [c.id, { ...c.pos }]));
+      run(20);
+      const moved = on().filter((c) => before.has(c.id) && Math.hypot(c.pos.x - before.get(c.id)!.x, c.pos.y - before.get(c.id)!.y) > 20);
+      expect(moved.length).toBeGreaterThan(0);
+      // budget back: every car back on a street near the player
+      setBudget({ sim: 1 });
+      run(5);
+      expect(on().length).toBe(cars.length);
+      for (const c of cars) expect(c.holder.visible).toBe(true);
+    } finally {
+      setBudget({ sim: 1 });
+    }
+  });
 });
 
 describe('street network editing', () => {

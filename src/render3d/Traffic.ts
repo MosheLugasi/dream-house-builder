@@ -15,6 +15,7 @@ import { topSpeedOf } from '../physics/vehicleParams';
 import type { ImpactEvent, VehicleState, WalkPhysics } from '../physics/types';
 import { crossingDistance, followingLimit, stopLimit, threatens, walkPhase, type Crossing } from '../model/roads/priority';
 import { dodge } from './drive/dodge';
+import { budget } from './render/budget';
 
 const wrap = (a: number) => {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -59,6 +60,13 @@ interface Car {
   retry?: number;
   /** what the walk controller sees: every car can be borrowed */
   vehicle: WalkVehicle;
+  /** taken off the streets while the simulation budget is short (`budget.sim`): hidden, no body, not simulated */
+  offstage?: boolean;
+  /** far away with a short budget the driver decides every few ticks: what it decided last */
+  steer?: number;
+  pitch?: number;
+  /** spreads those decisions over the ticks */
+  slot: number;
 }
 
 /** the prompt of a car that still has its driver */
@@ -75,6 +83,16 @@ const BUBBLE = 230;
 /** seconds between searches for a nearer street when none was found */
 const SPAWN_RETRY = 0.75;
 const WALK_BUBBLE = 140;
+/**
+ * With a short simulation budget (`budget.sim` < 1, render/budget.ts): fewer cars drive (never fewer than
+ * MIN_CARS; a car only leaves the streets this far from the player – out of sight – and never the player's
+ * own), and beyond THIN_FROM meters the drivers decide every few ticks while their cars roll on.
+ */
+const MIN_CARS = 3;
+const OFFSTAGE = 120;
+const THIN_FROM = 110;
+/** neighbors on the sidewalks are not drawn beyond this (m); with a short budget, those beyond it may wait */
+const WALKER_SEEN = 90;
 /** comfortable braking and lateral acceleration (m/s²) */
 const BRAKE = 4.2;
 const LATERAL = 2.6;
@@ -159,6 +177,10 @@ export class Traffic {
   private state: VehicleState = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, yawRate: 0 };
   private hidden = false;
   private time = 0;
+  /** ticks so far (the far drivers' turns with a short budget) */
+  private tick = 0;
+  /** seconds until a car taken off the streets may look for a way back */
+  private backT = 0;
   private looks: (seed: number) => CharacterLook | null = () => null;
   private lookSeed = 101;
   /** road lanes, weighted by length (spawning) */
@@ -205,6 +227,7 @@ export class Traffic {
     if (p) {
       p.impacts.add(this.onImpact);
       for (const c of this.cars) if (!c.borrowed) p.addTraffic(c.id, c.def, c.holder);
+      for (const c of this.cars) if (c.offstage) p.setEnabled(c.id, false);
       this.hidden = false;
     }
     for (const c of this.cars) {
@@ -301,6 +324,7 @@ export class Traffic {
         handing: -1,
         borrowed: false,
         vehicle: { id: `traffic-${n}`, def, holder, transient: true, prompt: ASK },
+        slot: n,
       };
       car.next = this.chooseNext(car.lane);
       car.vehicle.handover = () => this.handover(car);
@@ -539,6 +563,55 @@ export class Traffic {
     });
   }
 
+  // ---- the simulation budget --------------------------------------------------------------------
+
+  /**
+   * As many cars on the streets as the simulation budget allows (all of them at full budget, never fewer
+   * than MIN_CARS): the farthest one out of sight leaves, one at a time; when there is budget again they
+   * come back on a street near the player (as cars left far behind do).
+   */
+  private balance(me: Vec2, dt: number, sim: number): void {
+    const total = this.cars.length;
+    const want = Math.min(total, Math.max(MIN_CARS, Math.round(total * sim)));
+    let on = 0;
+    for (const c of this.cars) if (!c.offstage) on++;
+    if (on > want) {
+      let far: Car | null = null;
+      let fd = OFFSTAGE;
+      for (const c of this.cars) {
+        if (c.offstage || c.borrowed || c.handing !== -1 || c.crashed > 0) continue;
+        const d = Math.hypot(me.x - c.pos.x, me.y - c.pos.y);
+        if (d > fd) {
+          fd = d;
+          far = c;
+        }
+      }
+      if (far) this.setOffstage(far, true);
+    } else if (on < want && (this.backT -= dt) <= 0) {
+      const car = this.cars.find((c) => c.offstage);
+      const spot = car && this.spawnSpot(this.random() * this.roadLength, me);
+      if (car && spot) {
+        this.setOffstage(car, false);
+        this.putOn(car, spot.lane, spot.s);
+      } else this.backT = SPAWN_RETRY;
+    }
+  }
+
+  private setOffstage(car: Car, off: boolean): void {
+    car.offstage = off;
+    car.holder.visible = !off;
+    this.physics?.setEnabled(car.id, !off && !this.hidden);
+    if (!off) return;
+    car.speed = 0;
+    car.crashed = 0;
+    if (car.hazard) car.hazard.visible = false;
+    // (far from everything: no box to bump into, no ride to ask for)
+    car.pos = { x: 1e5, y: 1e5 };
+    car.holder.position.set(1e5, -1e4, 1e5);
+    car.box.x = car.box.y = 1e5;
+    car.box.y0 = car.box.y1 = -1e4;
+  }
+
   // ---- driving ----------------------------------------------------------------------------------
 
   /** Follow the lane: arc length from the position (into the next lane past the end). */
@@ -665,18 +738,25 @@ export class Traffic {
       const hidden = !this.group.visible;
       if (hidden !== this.hidden) {
         this.hidden = hidden;
-        for (const c of this.cars) phys.setEnabled(c.id, !hidden);
+        for (const c of this.cars) phys.setEnabled(c.id, !hidden && !c.offstage);
       }
       if (hidden) return;
     }
     const myY = walker.y;
     const wet = walker.wetness ?? 0;
+    // the simulation budget: how many cars drive, how often the far ones decide, how near drivers move
+    const sim = budget.sim;
+    this.balance(me, dt, sim);
+    const thin = !phys || sim >= 0.85 ? 1 : sim >= 0.45 ? 2 : 3;
+    this.tick++;
+    const animate = 15 + 20 * sim;
     for (const car of this.cars) {
+      if (car.offstage) continue;
       const toMe = Math.hypot(me.x - car.pos.x, me.y - car.pos.y);
       if (car.driver) {
         // the driver is only animated nearby (and only drawn where you could see them through a window)
         car.driver.root.visible = toMe < 70;
-        if (toMe < 35) car.driver.update(dt, 0);
+        if (toMe < animate) car.driver.update(dt, 0);
       }
       if (car.borrowed) {
         // the player's car: it is where the player drove / left it; back into the traffic once left far behind
@@ -743,6 +823,11 @@ export class Traffic {
       if (!car.next && car.lane.len - car.s < car.box.hd + 1.5 && toMe > 60) {
         const spot = this.spawnSpot(this.random() * this.roadLength, me) ?? this.spawnSpot(this.random() * this.roadLength, null);
         if (spot) this.putOn(car, spot.lane, spot.s);
+        continue;
+      }
+      // (far away with a short budget: the decision of a few ticks ago holds, the body rolls on with it)
+      if (thin > 1 && toMe > THIN_FROM && (this.tick + car.slot) % thin !== 0) {
+        this.place(car, car.steer ?? 0, dt, car.pitch ?? 0);
         continue;
       }
 
@@ -821,6 +906,8 @@ export class Traffic {
       const z0 = this.ahead(car, -1, pa).z;
       const z1 = this.ahead(car, 1.5, pb).z;
       const pitch = Math.atan2(z1 - z0, 2.5);
+      car.steer = steer;
+      car.pitch = pitch;
       if (phys) {
         // the tyres push towards what the driver wants; the solver handles whoever is in the way
         car.intent.speed = car.speed;
@@ -842,8 +929,20 @@ export class Traffic {
     const ped = this.q.geom.ped;
     const P = ped.pts;
     const mover = walker.vehicleMover;
+    // (a short simulation budget: fewer neighbors out walking – those out of sight wait where they are –
+    // and the near ones are animated in full over a shorter distance)
+    const sim = budget.sim;
+    const keep = Math.max(2, Math.round(this.walkers.length * sim));
+    const fullAnim = 12 + 20 * sim;
+    const farStep = 1 / (15 * Math.max(0.4, sim));
+    let kept = 0;
     for (const w of this.walkers) {
       const toMe = Math.hypot(me.x - w.pos.x, me.y - w.pos.y);
+      if (kept >= keep && !w.lent && toMe > WALKER_SEEN) {
+        w.character.root.visible = false;
+        continue;
+      }
+      kept++;
       w.greeted -= dt;
       let speed = 0;
       if (!w.stripe && toMe < 2.6 && Math.abs(walker.y - this.walkerY(w)) < 1 && !walker.driving && w.greeted <= 0) {
@@ -903,10 +1002,10 @@ export class Traffic {
       w.character.root.position.set(w.pos.x, this.walkerY(w), w.pos.y);
       w.character.root.rotation.y = w.heading;
       // far away neighbors are not animated (and not drawn)
-      const visible = toMe < 90;
+      const visible = toMe < WALKER_SEEN;
       w.character.root.visible = visible;
       w.animTime = visible ? (w.animTime ?? 0) + dt : 0;
-      if (visible && (toMe < 32 || w.animTime >= 1 / 15)) {
+      if (visible && (toMe < fullAnim || w.animTime >= farStep)) {
         w.character.update(w.animTime, speed);
         w.animTime = 0;
       }
