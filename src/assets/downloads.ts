@@ -32,6 +32,11 @@ export const PRIORITY = {
   sky: 4,
   hdri: 5,
   other: 3,
+  /**
+   * a finer model of something already shown in a fine enough look (the studio model of the car the player
+   * drives, on the light tier): after everything the player is waiting for, but never parked
+   */
+  upgrade: 6,
   /** fetched ahead of need (preloads): after everything else, parked on slow connections */
   ahead: 8,
 } as const;

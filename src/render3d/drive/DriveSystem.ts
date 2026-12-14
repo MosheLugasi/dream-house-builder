@@ -13,6 +13,7 @@ import type { WalkController, WalkVehicle } from '../WalkController';
 import { tyreRate, markStrength } from './tyreWake';
 import { SkidMarks } from './SkidMarks';
 import { VehicleDamageView } from './VehicleDamage';
+import { StudioSwap } from './StudioSwap';
 
 /**
  * Walk-mode driving effects around the simulation (`physics/vehicleSim.ts`): damage from crashes
@@ -71,7 +72,11 @@ export class DriveSystem {
   readonly group = new THREE.Group();
   readonly skids = new SkidMarks();
   private prepared?: VehicleDamageView;
+  /** the look (`userData.roadModel`) the prepared damage view was made for */
+  private preparedFor: unknown;
   private wrecks = new Map<string, Wreck>();
+  /** light asset tier: the studio model of the car the player drives, fetched late and swapped in quietly */
+  private studio = new StudioSwap();
   private lamped = new Map<THREE.Object3D, Lamped | null>();
   private time = 0;
   private spotT = 0;
@@ -206,11 +211,17 @@ export class DriveSystem {
     this.skids.update(dt);
     const walk = this.walk;
     const me = walk.currentVehicle;
-    if (this.prepared && this.prepared.holder !== me?.holder) this.prepared = undefined;
-    if (me && !this.wrecks.has(me.id) && Math.abs(walk.vehicleSpeed) > 0.4) {
-      const body = me.holder.userData.body ?? me.holder;
-      if (body.userData.roadModel === 'glb') {
+    const myBody = me ? ((me.holder.userData.body ?? me.holder) as THREE.Group) : null;
+    // (prepared for another car, or for the meshes before the studio model came in)
+    if (this.prepared && (this.prepared.holder !== me?.holder || this.preparedFor !== myBody?.userData.roadModel)) this.prepared = undefined;
+    this.studio.update(dt, myBody, walk.vehicleSpeed, () => !!me && this.wrecks.has(me.id));
+    if (me && myBody && !this.wrecks.has(me.id) && Math.abs(walk.vehicleSpeed) > 0.4) {
+      // the detailed road cars (studio model or, on the light tier, their own geometry): the copies their
+      // dents bend are made a mesh per tick while driving, not all at once in the first crash
+      const model = myBody.userData.roadModel;
+      if (model === 'glb' || model === 'local') {
         this.prepared ??= new VehicleDamageView(me.holder, this.group, (x, z) => walk.world.groundAt(x, z));
+        this.preparedFor = model;
         this.prepared.warm();
       }
     }

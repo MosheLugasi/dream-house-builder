@@ -82,11 +82,23 @@ export function fitRoadModel(root: T.Group, model: T.Object3D, seatColor: string
   tagVehicleParts(root);
   root.userData.roadModel = 'glb';
 }
+/** what a road car built without its studio model needs to take it later (light tier, `userData.studio`) */
+interface Studio {
+  path: string;
+  seatColor: string;
+}
+
 export function loadRoadModel(root: T.Group, seatColor: string) {
-  // (light downloads – a slow or metered line: the 2–3 MB studio model is not fetched, the car keeps its
-  // own full geometry, as other vehicles keep their light models)
-  if (!hasDom || buildingForWarmup() || assetTier() === 'lite') return;
+  if (!hasDom || buildingForWarmup()) return;
   const path = 'vehicles/road/' + root.name + '.glb';
+  if (assetTier() === 'lite') {
+    // (light downloads – a slow or metered line: parked and passing cars keep their own full geometry and the
+    // 2–3 MB studio model is not fetched for them; the car the player actually drives still gets it, later and
+    // quietly: `fetchStudio` / `applyStudio` from render3d/drive/StudioSwap.ts)
+    root.userData.roadModel = 'local';
+    root.userData.studio = { path, seatColor } satisfies Studio;
+    return;
+  }
   const model = cached.get(path);
   if (model) {
     fitRoadModel(root, model, seatColor);
@@ -109,6 +121,41 @@ export function loadRoadModel(root: T.Group, seatColor: string) {
         }),
     )
     .catch((error) => console.warn('Using local vehicle geometry', path, error));
+}
+
+/** A road car built without its studio model (light tier) that can still take it. */
+export function studioPending(root: T.Object3D): boolean {
+  return root.userData.roadModel === 'local' && !!root.userData.studio;
+}
+
+/**
+ * Fetch (once) the studio model of a car built without it, at `prio`; resolves with the parsed model (its
+ * textures already on the GPU). Null: the car has no studio model to take.
+ */
+export function fetchStudio(root: T.Object3D, prio: number): Promise<T.Object3D> | null {
+  const s = root.userData.studio as Studio | undefined;
+  if (!s) return null;
+  const have = cached.get(s.path);
+  return have ? Promise.resolve(have) : loadGLB(s.path, prio).then(({ scene }) => scene);
+}
+
+/**
+ * Swap a fetched studio model into a car built without it (call it from `applySoon`). False if the car can
+ * no longer take it (already swapped, or the model does not fit: the car keeps its own geometry).
+ */
+export function applyStudio(root: T.Group, model: T.Object3D): boolean {
+  const s = root.userData.studio as Studio | undefined;
+  if (!s || root.userData.roadModel !== 'local') return false;
+  root.userData.studio = undefined;
+  try {
+    // (validates every part before it changes a mesh: on a throw the car is as it was)
+    fitRoadModel(root, model, s.seatColor);
+  } catch (error) {
+    console.warn('Using local vehicle geometry', s.path, error);
+    return false;
+  }
+  cached.set(s.path, model);
+  return true;
 }
 
 // Local contact occlusion remains visible when directional shadows are disabled.
