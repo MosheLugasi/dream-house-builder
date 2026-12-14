@@ -903,8 +903,9 @@ export class Engine {
       this.warmTimer = Infinity;
       this.warm.scan(this.scene);
     }
-    // (the background check for anything new: a slice of the scene per frame, not all of it at once)
-    else this.warm.scanSlice(this.scene, 4000);
+    // (the background check for anything new: a slice of the scene per frame, not all of it at once – a
+    // thinner one on a short simulation budget)
+    else this.warm.scanSlice(this.scene, 4000, this.sweepMs());
     // (a character that swapped its mesh: its new body waits for its shaders – a look at its own objects)
     for (const r of Character.takeRemade()) this.warm.scan(r);
     this.warm.pump(this.scene, this.camera, this.realism.sceneTarget(), this.warm.holding ? 14 : 5);
@@ -1665,6 +1666,11 @@ export class Engine {
   private syncCount = 0;
   private viewKey = '';
   private prebuildSince = 0;
+
+  /** the warm-up's background sweep: about this long a frame (0.8 ms at full simulation budget, 0.4 at the least) */
+  private sweepMs(): number {
+    return 0.27 + 0.53 * budget.sim;
+  }
 
   /**
    * The 3D view or walk mode opens before the editor's idle time built the project's items: they are built
