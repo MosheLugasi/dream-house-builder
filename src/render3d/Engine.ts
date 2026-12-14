@@ -908,7 +908,7 @@ export class Engine {
     else this.warm.scanSlice(this.scene, 4000, this.sweepMs());
     // (a character that swapped its mesh: its new body waits for its shaders – a look at its own objects)
     for (const r of Character.takeRemade()) this.warm.scan(r);
-    this.warm.pump(this.scene, this.camera, this.realism.sceneTarget(), this.warm.holding ? 14 : 5);
+    this.warm.pump(this.scene, this.camera, this.realism.sceneTarget(), this.warmMs());
     if (walking && !this.vehiclesWarm && !this.warm.busy) {
       this.vehiclesWarm = true;
       warmVehicles(this.warm);
@@ -1666,6 +1666,17 @@ export class Engine {
   private syncCount = 0;
   private viewKey = '';
   private prebuildSince = 0;
+
+  /**
+   * The warm-up's time a frame (ms): 14 while the last image is kept, else 5 – 8 when hundreds of objects
+   * wait hidden (a teleport), and 6 % of the frame on long frames (a slow device: at a few frames a second
+   * a fixed few ms would upload a texture or two a frame, and what came into view would stay hidden for
+   * half a minute).
+   */
+  private warmMs(): number {
+    if (this.warm.holding) return 14;
+    return Math.min(40, Math.max(this.warm.hidden > 100 ? 8 : 5, this.frameMs * 0.06));
+  }
 
   /** the warm-up's background sweep: about this long a frame (0.8 ms at full simulation budget, 0.4 at the least) */
   private sweepMs(): number {

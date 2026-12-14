@@ -16,17 +16,24 @@ interface Program {
  */
 interface Group {
   objects: THREE.Object3D[];
-  /** compile passes still to do (one per light state) */
+  /** compile passes still to do (0 once every object has been through every light state) */
   jobs: number;
   wait: boolean;
+  /**
+   * objects compiled in every light state, still hidden: each is shown as soon as its programs are ready
+   * (a group of hundreds – everything that came into view after a teleport – appears chunk by chunk, not
+   * once the last chunk is done)
+   */
+  compiled: THREE.Object3D[];
 }
 
-/** One compile pass over a group of objects (optionally in another light state, see `variants`). */
+/**
+ * The compile pass over a group of objects: a chunk at a time, each chunk in every light state (as it is,
+ * then each of `variants`) before the next.
+ */
 interface Job {
   group: Group;
   next: number;
-  /** puts the scene into the light state to compile for and returns the undo (null = as it is) */
-  variant: (() => () => void) | null;
 }
 
 /** One low-priority compile pass (`prepare`): objects that are not in the scene. */
@@ -136,6 +143,11 @@ export class ShaderWarmup {
       for (const o of this.list) cb(o);
     };
     this.proxy.traverseVisible = () => {};
+  }
+
+  /** How many objects wait hidden for their shaders. */
+  get hidden(): number {
+    return this.waiting.size;
   }
 
   /** Something is still being prepared. */
@@ -258,12 +270,11 @@ export class ShaderWarmup {
 
   /** `first`: ahead of everything queued so far (the pass in progress resumes afterwards) */
   private addGroup(objects: THREE.Object3D[], wait: boolean, first = false): Group {
-    const g: Group = { objects, jobs: 1 + this.variants.length, wait };
+    const g: Group = { objects, jobs: 1, wait, compiled: [] };
     this.groups.push(g);
-    const jobs: Job[] = [{ group: g, next: 0, variant: null }];
-    for (const v of this.variants) jobs.push({ group: g, next: 0, variant: v });
-    if (first) this.jobs.unshift(...jobs);
-    else this.jobs.push(...jobs);
+    const job: Job = { group: g, next: 0 };
+    if (first) this.jobs.unshift(job);
+    else this.jobs.push(job);
     return g;
   }
 
@@ -309,8 +320,11 @@ export class ShaderWarmup {
         this.jobs.shift();
         g.jobs--;
       }
-      this.compileList(job.variant, scene, camera, target, this.pending);
-      if (!job.variant) this.collectTextures(this.list);
+      // (the chunk in every light state the scene switches to: then it may be shown)
+      this.compileList(null, scene, camera, target, this.pending);
+      for (const v of this.variants) this.compileList(v, scene, camera, target, this.pending);
+      this.collectTextures(this.list);
+      if (g.wait) for (const o of this.list) g.compiled.push(o);
       this.list = [];
     }
     // 1b. low-priority work, only when the scene's own work is done (a smaller chunk and budget)
@@ -350,17 +364,16 @@ export class ShaderWarmup {
       for (const p of this.pending) compiling.add(p.id);
       for (const p of this.idlePending) compiling.add(p.id);
       this.groups = this.groups.filter((g) => {
-        if (g.jobs > 0) return true;
-        if (!g.wait) return false;
+        if (!g.wait) return g.jobs > 0;
         // one by one as their programs finish and their textures are uploaded (a group can hold
         // hundreds of objects; without parallel compiling a program is finished per frame)
-        g.objects = g.objects.filter((o) => {
+        g.compiled = g.compiled.filter((o) => {
           if (!this.waiting.has(o)) return false;
           if (!this.compiled(o, compiling) || !this.uploaded(o)) return true;
           this.show([o]);
           return false;
         });
-        return g.objects.length > 0;
+        return g.jobs > 0 || g.compiled.length > 0;
       });
     }
   }
@@ -468,13 +481,15 @@ export class ShaderWarmup {
     }
   }
 
-  /** The program its material was last prepared with is ready. */
+  /** The programs its material was prepared with (in every light state) are ready. */
   private compiled(o: THREE.Object3D, compiling: Set<number>): boolean {
     if (!compiling.size) return true;
     const mats = (o as THREE.Mesh).material;
     for (const m of Array.isArray(mats) ? mats : [mats]) {
-      const p = (this.renderer.properties.get(m) as { currentProgram?: Program }).currentProgram;
-      if (p && compiling.has(p.id)) return false;
+      const props = this.renderer.properties.get(m) as { currentProgram?: Program; programs?: Map<string, Program> };
+      if (props.programs) {
+        for (const p of props.programs.values()) if (compiling.has(p.id)) return false;
+      } else if (props.currentProgram && compiling.has(props.currentProgram.id)) return false;
     }
     return true;
   }

@@ -125,6 +125,54 @@ describe('shader warm-up', () => {
     expect(warm.busy).toBe(false);
   });
 
+  it('shows a big group chunk by chunk, each chunk compiled in every light state first', () => {
+    // a renderer with parallel compilation whose programs are ready at once; each compile takes ~2 ms
+    const passes: string[] = [];
+    let state = 'as is';
+    const r = {
+      extensions: { get: () => ({}) },
+      info: { programs: [] },
+      properties: { get: () => ({}) },
+      compile: (proxy: THREE.Object3D) => {
+        let n = 0;
+        proxy.traverse(() => void n++);
+        passes.push(`${state}:${n}`);
+        const t = performance.now();
+        while (performance.now() - t < 2) {
+          /* busy */
+        }
+      },
+      getRenderTarget: () => null,
+      setRenderTarget: () => undefined,
+    } as unknown as THREE.WebGLRenderer;
+    const warm = new ShaderWarmup(r);
+    warm.variants = [
+      () => {
+        state = 'windows';
+        return () => void (state = 'as is');
+      },
+    ];
+    const scene = new THREE.Scene();
+    const cam = new THREE.PerspectiveCamera();
+    const all: THREE.Mesh[] = [];
+    for (let i = 0; i < 60; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+      scene.add(m);
+      warm.hold(m);
+      all.push(m);
+    }
+    // one chunk per frame (a 1 ms budget): its 24 objects in both light states, then shown
+    warm.pump(scene, cam, null, 1);
+    expect(passes).toEqual(['as is:24', 'windows:24']);
+    expect(all.filter((m) => m.layers.isEnabled(0)).length).toBe(24);
+    warm.pump(scene, cam, null, 1);
+    expect(all.filter((m) => m.layers.isEnabled(0)).length).toBe(48);
+    warm.pump(scene, cam, null, 1);
+    expect(passes).toEqual(['as is:24', 'windows:24', 'as is:24', 'windows:24', 'as is:12', 'windows:12']);
+    expect(all.every((m) => m.layers.isEnabled(0))).toBe(true);
+    expect(warm.busy).toBe(false);
+  });
+
   it('low-priority work (prepare) never keeps a new object hidden', () => {
     const programs: unknown[] = [];
     let id = 0;
