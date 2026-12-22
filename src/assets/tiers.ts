@@ -2,7 +2,8 @@
  * Which downloaded assets to use, by the network and the device (pure decisions + the browser probes).
  *
  *  - `lite`: 512 px textures (`*-lo.webp`), light car / plant models, no photographed skies. Slow or metered
- *    connections ("save data", 2G/3G, a phone hotspot: less than ~8 Mbit/s measured) and weak devices.
+ *    connections ("save data", 2G/3G, a phone hotspot: less than ~8 Mbit/s measured), weak devices, and phones:
+ *    their small picture shows no difference, and the sharp set takes over a gigabyte of their memory.
  *  - `standard`: the 1024 px textures and full models (the game as it always was).
  *  - `full`: standard + the photographed skies (HDRI image-based light, 4.5 MB) – fast connections on
  *    capable devices only.
@@ -69,6 +70,8 @@ export interface TierOptions {
   current?: AssetTier;
   /** the tier whose whole set is stored on this device (downloaded for offline play) */
   offline?: AssetTier | null;
+  /** a phone (`isPhone`) */
+  phone?: boolean;
 }
 
 const rank = (t: AssetTier): number => ASSET_TIERS.indexOf(t);
@@ -94,6 +97,7 @@ export function pickAssetTier(net: NetInfo, measuredMbps: number | null, device:
   // photographed skies only where the GPU can afford pre-filtering them; weak devices get light textures
   if (tier === 'full' && (device === 'low' || device === 'mid')) tier = 'standard';
   if (device === 'low' && tier === 'standard' && measuredMbps !== null && measuredMbps < 16) tier = 'lite';
+  if (opts.phone) tier = 'lite';
   // a set stored on the device costs no download at all
   const off = opts.offline;
   if (off && rank(off) > rank(tier)) tier = off === 'full' && (device === 'low' || device === 'mid') ? 'standard' : off;
@@ -157,6 +161,12 @@ export const ASSET_TIER_LABEL: Record<AssetTier, string> = {
 };
 
 // ---- browser side --------------------------------------------------------------------------------
+
+/** A phone: a finger for a pointer and a screen narrower than any tablet's (CSS pixels). */
+export function isPhone(): boolean {
+  if (typeof screen === 'undefined' || typeof matchMedia !== 'function') return false;
+  return matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 500;
+}
 
 /** What `navigator.connection` says (empty outside Chromium-based browsers and in Node). */
 export function readNetInfo(): NetInfo {

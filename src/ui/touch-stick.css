@@ -80,6 +80,10 @@
     bottom: 176px;
   }
 }
+/* (that hint names keys) */
+:has(> .touch-stick) > .walk-hint {
+  display: none;
+}
 /* small screens: the picture first */
 @media (max-width: 1000px) {
   .touch-stick ~ .view-controls .chip-label,

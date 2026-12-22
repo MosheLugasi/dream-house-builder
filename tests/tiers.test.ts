@@ -111,6 +111,12 @@ describe('asset tier', () => {
     expect(pickAssetTier({ effectiveType: '4g' }, FULL_MBPS, 'high')).toBe('full');
   });
 
+  it('phones take the light files whatever the line, unless another set is stored on them', () => {
+    expect(pickAssetTier({ effectiveType: '4g' }, 200, 'high', { phone: true })).toBe('lite');
+    expect(pickAssetTier({}, null, 'mid', { phone: true, current: 'lite' })).toBe('lite');
+    expect(pickAssetTier({}, 200, 'mid', { phone: true, offline: 'standard' })).toBe('standard');
+  });
+
   it('drops at once but climbs only with a margin (no flapping between two tiers)', () => {
     // in the standard tier, a measurement below the bar drops to light files
     expect(pickAssetTier({}, 6, 'high', { current: 'standard' })).toBe('lite');

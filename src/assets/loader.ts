@@ -18,7 +18,7 @@
 import * as THREE from 'three';
 import type { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DeviceTier } from '../render3d/render/deviceTier';
-import { estimateThroughput, parkAhead, pickAssetTier, readDownloads, readNetInfo, tieredPath as tierPath, ASSET_TIERS, type AssetTier, type Download } from './tiers';
+import { estimateThroughput, isPhone, parkAhead, pickAssetTier, readDownloads, readNetInfo, tieredPath as tierPath, ASSET_TIERS, type AssetTier, type Download } from './tiers';
 import { DOWNLOAD_LIMIT, DownloadQueue, PRIORITY, defaultPriority, type Priority } from './downloads';
 import { ApplyQueue } from './apply';
 
@@ -61,8 +61,9 @@ function rememberedMbps(): number | null {
 }
 
 let device: DeviceTier = 'high';
+const phone = hasDom && isPhone();
 /** until the engine knows the device and has measured the first downloads: what the browser says */
-let tier: AssetTier = hasDom ? pickAssetTier(readNetInfo(), rememberedMbps(), device, { offline: offlineTier() }) : 'standard';
+let tier: AssetTier = hasDom ? pickAssetTier(readNetInfo(), rememberedMbps(), device, { offline: offlineTier(), phone }) : 'standard';
 const tierListeners = new Set<(t: AssetTier) => void>();
 
 /** Which downloads to use (light textures on slow connections, photographed skies on fast ones). */
@@ -187,7 +188,7 @@ export function refreshAssetTier(): AssetTier {
       /* private mode */
     }
   }
-  const t = pickAssetTier(readNetInfo(), measured ?? rememberedMbps(), device, { current: tier, offline: offlineTier() });
+  const t = pickAssetTier(readNetInfo(), measured ?? rememberedMbps(), device, { current: tier, offline: offlineTier(), phone });
   setAssetTier(t);
   return t;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { assetTier } from '../assets/loader';
-import type { AssetTier } from '../assets/tiers';
+import { isPhone, type AssetTier } from '../assets/tiers';
 import { applyUpdate, ensureWorker, promptInstall, usePwa } from '../pwa/register';
 import { downloadForOffline, offlineList, offlineStatus, type OfflineStatus } from '../pwa/offline';
 import type { OfflineManifest } from '../pwa/precache';
@@ -56,8 +56,8 @@ function OfflineDialog({ onClose }: { onClose: () => void }) {
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
   const abort = useRef<AbortController | null>(null);
-  // the sharp set (and the photographed skies where those are used)
-  const tier: AssetTier = assetTier() === 'full' ? 'full' : 'standard';
+  // the sharp set (and the photographed skies where those are used); phones play with the light one
+  const tier: AssetTier = assetTier() === 'full' ? 'full' : isPhone() ? 'lite' : 'standard';
 
   useEffect(() => {
     let live = true;
