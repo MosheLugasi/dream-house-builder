@@ -1,0 +1,43 @@
+/* holidays and seasons (FestiveChip.tsx) */
+.festive-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+  margin: 10px 0 4px;
+}
+.festive-grid.two {
+  grid-template-columns: 1fr 1fr;
+}
+.festive-grid.four {
+  grid-template-columns: repeat(4, 1fr);
+}
+.festive-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 74px;
+  padding: 8px 4px;
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--text);
+  cursor: pointer;
+}
+.festive-card span {
+  font-size: 24px;
+}
+.festive-card small {
+  color: var(--muted);
+}
+.festive-card.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.festive-party {
+  width: 100%;
+  margin: 10px 0 14px;
+  border-color: var(--accent);
+}

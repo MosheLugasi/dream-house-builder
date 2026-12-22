@@ -306,9 +306,9 @@ export function parseProject(raw: string): Project {
   return data as Project;
 }
 
-/** Hand the player a text as a file. */
-export function saveFile(text: string, name: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+/** Hand the player a text or a picture as a file. */
+export function saveFile(data: string | Blob, name: string): void {
+  const url = URL.createObjectURL(typeof data === 'string' ? new Blob([data], { type: 'application/json' }) : data);
   const a = document.createElement('a');
   a.href = url;
   a.download = name;

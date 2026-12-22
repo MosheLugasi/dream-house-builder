@@ -20,6 +20,8 @@ import {
   type Vec2,
   type Wall,
 } from '../model/types';
+import { framePlaced } from './hangPhoto';
+import { copyFrame } from './photos';
 import { currentBuilding, currentLevel, draftLevel, useStore, type Selection } from './store';
 import { deleteStreet } from './streetActions';
 
@@ -97,6 +99,7 @@ export function addFurniture(catalogId: string, pos: Vec2, rotation: number): st
     rotation,
     elevation: def.mount === 'wall' ? (def.elevation ?? 1.2) : 0,
   };
+  framePlaced(item);
   S().update((d) => {
     draftLevel(d).furniture.push(item);
   });
@@ -144,6 +147,7 @@ export function duplicateSelection(): void {
     const src = level().furniture.find((f) => f.id === sel.id);
     if (!src) return;
     const id = newId('f');
+    copyFrame(src.id, id);
     S().update((d) => {
       draftLevel(d).furniture.push({ ...src, id, x: src.x + 0.4, y: src.y + 0.4, colors: src.colors ? { ...src.colors } : undefined });
     });

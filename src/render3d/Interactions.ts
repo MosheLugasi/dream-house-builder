@@ -289,6 +289,8 @@ export class Interactions {
   onSleep: () => void = () => {};
   /** the player wants to play a neighborhood mini-game (start sign) */
   onMiniGame: (id: string) => void = () => {};
+  /** a frame for the player's own photos: look at it, change it */
+  onPhotoFrame: (id: string) => void = () => {};
   /** who decides whether a lamp is lit (the engine's light manager: night-time or a flipped switch) */
   lamps: { isOn(id: string): boolean; toggle(id: string): boolean } | null = null;
   /** a ball crossed a goal line */
@@ -858,6 +860,9 @@ export class Interactions {
           if (d < 2.2 && a.variant && !useMiniGame.getState().active) mk('minigame', a.label ?? `לשחק · ${name}`, '🎮', () => this.onMiniGame(a.variant!));
           break;
         }
+        case 'photo':
+          if (near && !useMiniGame.getState().active) mk('photo', 'התמונה במסגרת', '🖼️', () => this.onPhotoFrame(id));
+          break;
       }
     }
     return out;
