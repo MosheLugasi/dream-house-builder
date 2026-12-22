@@ -456,6 +456,12 @@ export function buildArchitecture(level: Level, building: Building, opts: ArchOp
   }
 
   const meshes = mb.build(materialFor);
+  // walls and slabs throw shadows with both their faces: with the far one only (three's way), the last
+  // centimetres of a room's corners – as much as the shadow bias – lay before the wall that shades them
+  for (const m of meshes.children as THREE.Mesh[]) {
+    const mat = m.material as THREE.Material;
+    if (!mat.transparent && mat.side === THREE.FrontSide) mat.shadowSide = THREE.DoubleSide;
+  }
   group.add(meshes);
   return { group, colliders, doors };
 }
