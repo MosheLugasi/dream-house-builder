@@ -782,7 +782,15 @@ export class WalkController {
     return { x: h.position.x, y: h.position.z, heading: h.rotation.y, speed: this.vSpeed, hw: v.def.size.w / 2, hd: v.def.size.d / 2 };
   }
 
-  /** virtual keys for on-screen controls */
+  /** what Space does right now: brakes, hops, or nothing (a boat, a horse-less cart) */
+  get spaceDoes(): 'brake' | 'hop' | null {
+    const v = this.vehicle;
+    if (!v) return 'hop';
+    if (this.flight?.active || this.motor?.handbrake) return 'brake';
+    return this.agile(v) ? 'hop' : null;
+  }
+
+  /** hold a movement key without a keyboard (the on-screen controls press whole keys: `press`, `letGo`) */
   setVirtualKey(code: string, down: boolean): void {
     if (down) this.keys.add(code);
     else this.keys.delete(code);
@@ -1800,89 +1808,100 @@ export class WalkController {
     if (document.querySelector('.modal-backdrop')) return;
     sound.unlock();
     audio.unlock();
-    if (!e.repeat && this.onGameKey(e.code, true)) {
-      e.preventDefault();
-      return;
+    if (this.press(e.code, e.repeat)) e.preventDefault();
+  };
+  private onKeyUp = (e: KeyboardEvent): void => this.letGo(e.code);
+
+  /** A key goes down (`repeat`: it has been down for a while). True: it was meant for the game alone. */
+  press(code: string, repeat = false): boolean {
+    if (!repeat && this.onGameKey(code, true)) {
+      this.gameKeys.add(code);
+      return true;
     }
-    if (!e.repeat && roadRig(this.vehicle?.holder)?.key(e.code, this.vSpeed)) {
-      e.preventDefault();
-      return;
+    if (!repeat && roadRig(this.vehicle?.holder)?.key(code, this.vSpeed)) return true;
+    if (this.occupation?.key) {
+      // (held on: still the key of what the character does – a swing is pushed for as long as W is down)
+      if (repeat && !code.startsWith('Arrow')) {
+        if (this.occupationKeys.has(code)) return true;
+      } else if (this.occupation.key(code, true)) {
+        this.occupationKeys.add(code);
+        return true;
+      }
     }
-    if (this.occupation?.key && this.occupation.key(e.code, !e.repeat || e.code.startsWith('Arrow'))) {
-      e.preventDefault();
-      return;
-    }
-    if (e.code === 'Escape' && this.occupation) {
+    if (code === 'Escape' && this.occupation) {
       this.release();
-      return;
+      return false;
     }
-    const ai = ACTION_KEYS.indexOf(e.code);
-    if (ai >= 0 || e.code === 'Enter') {
-      if (e.repeat) return;
+    const ai = ACTION_KEYS.indexOf(code);
+    if (ai >= 0 || code === 'Enter') {
+      if (repeat) return false;
       // while driving, E gets off; otherwise the action buttons decide
       if (this.vehicle || !this.onChoose) this.interact();
       else this.onChoose(ai >= 0 ? ai : 0);
-      return;
+      return false;
     }
-    if (e.code === 'KeyV') {
-      if (!e.repeat) this.onToggleFirstPerson();
-      return;
+    if (code === 'KeyV') {
+      if (!repeat) this.onToggleFirstPerson();
+      return false;
     }
     if (this.vehicle && this.flight?.active) {
       // flying: 0–5 power, R level; Z / X yaw, Space brakes and the arrows are held keys
-      if (this.flight.key(e.code, e.repeat)) {
-        e.preventDefault();
-        return;
-      }
-      if (e.code === 'KeyX' || e.code === 'KeyZ' || e.code === 'Space' || e.code.startsWith('Arrow')) {
-        e.preventDefault();
-        this.keys.add(e.code);
-        return;
+      if (this.flight.key(code, repeat)) return true;
+      if (code === 'KeyX' || code === 'KeyZ' || code === 'Space' || code.startsWith('Arrow')) {
+        this.keys.add(code);
+        return true;
       }
     }
-    if (e.code === 'Space') {
-      e.preventDefault();
+    if (code === 'Space') {
       // cars, lorries, quads, most motorbikes: the handbrake (held); bikes and boards hop
       if (this.vehicle && this.motor?.handbrake) this.keys.add('Space');
-      else if (!e.repeat) this.jump();
+      else if (!repeat) this.jump();
+      return true;
+    }
+    if (code === 'KeyX' && this.vehicle) {
+      if (!repeat) this.onRepair?.();
+      return false;
+    }
+    if (code === 'KeyH' && this.vehicle) {
+      if (!repeat) this.honk();
+      return false;
+    }
+    if (code === 'KeyQ' && this.hasSpecial) {
+      if (!repeat) this.toggleSpecial();
+      return false;
+    }
+    if (code === 'KeyB' && this.onVehicleMenu && !this.occupation) {
+      if (!repeat) this.onVehicleMenu();
+      return false;
+    }
+    if (code === 'KeyR' && this.vehicle) {
+      if (!repeat) this.unstick();
+      return false;
+    }
+    if (!repeat && !this.vehicle && this.onShortcut(code)) return true;
+    this.keys.add(code);
+    return code.startsWith('Arrow');
+  }
+
+  letGo(code: string): void {
+    this.occupationKeys.delete(code);
+    this.gameKeys.delete(code);
+    if (this.onGameKey(code, false)) {
+      this.keys.delete(code);
       return;
     }
-    if (e.code === 'KeyX' && this.vehicle) {
-      if (!e.repeat) this.onRepair?.();
-      return;
-    }
-    if (e.code === 'KeyH' && this.vehicle) {
-      if (!e.repeat) this.honk();
-      return;
-    }
-    if (e.code === 'KeyQ' && this.hasSpecial) {
-      if (!e.repeat) this.toggleSpecial();
-      return;
-    }
-    if (e.code === 'KeyB' && this.onVehicleMenu && !this.occupation) {
-      if (!e.repeat) this.onVehicleMenu();
-      return;
-    }
-    if (e.code === 'KeyR' && this.vehicle) {
-      if (!e.repeat) this.unstick();
-      return;
-    }
-    if (!e.repeat && !this.vehicle && this.onShortcut(e.code)) {
-      e.preventDefault();
-      return;
-    }
-    if (e.code.startsWith('Arrow')) e.preventDefault();
-    this.keys.add(e.code);
+    if (this.occupation?.key) this.occupation.key(code, false);
+    this.keys.delete(code);
+  }
+  /** keys that went down for the occupation (instrument, swing) and are still held */
+  private readonly occupationKeys = new Set<string>();
+  /** … and for a running mini-game */
+  private readonly gameKeys = new Set<string>();
+  private onBlur = (): void => {
+    // (a swing, a game: whatever holds a key has to hear that it is up)
+    for (const code of new Set([...this.occupationKeys, ...this.gameKeys, ...this.keys])) this.letGo(code);
+    this.keys.clear();
   };
-  private onKeyUp = (e: KeyboardEvent): void => {
-    if (this.onGameKey(e.code, false)) {
-      this.keys.delete(e.code);
-      return;
-    }
-    if (this.occupation?.key) this.occupation.key(e.code, false);
-    this.keys.delete(e.code);
-  };
-  private onBlur = (): void => this.keys.clear();
   private onPointerDown = (e: PointerEvent): void => {
     sound.unlock();
     audio.unlock();

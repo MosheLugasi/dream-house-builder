@@ -392,6 +392,11 @@ export interface RideRuntime {
    * Returns true while the equipment is still moving.
    */
   update(dt: number, push: number, riders: number[]): boolean;
+  /**
+   * A car of its own to steer (bumper cars): accelerator (−1…1) and wheel (+1 left), read while `external`
+   * (somebody is feeding them).
+   */
+  control?: { throttle: number; steer: number; external: boolean };
 }
 
 /**

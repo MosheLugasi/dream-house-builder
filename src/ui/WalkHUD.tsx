@@ -197,9 +197,11 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
         <button className="chip" onClick={() => onAvatar?.()}>
           🧑 הדמות שלי
         </button>
-        <button className="chip" onClick={() => setHelpOpen((v) => !v)}>
-          ⌨️ מקשים
-        </button>
+        {!touch && (
+          <button className="chip" onClick={() => setHelpOpen((v) => !v)}>
+            ⌨️ מקשים
+          </button>
+        )}
         <PerfChip />
         <button className="chip" onClick={() => setMode('view3d')}>
           סיום הסיור

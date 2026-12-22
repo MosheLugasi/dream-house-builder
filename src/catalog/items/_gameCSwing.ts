@@ -786,10 +786,6 @@ class BumperRide extends RideBase {
   readonly cars: Car[] = [];
   control = { throttle: 0, steer: 0, external: false };
   bumps = 0;
-  private keySteer = 0;
-  private keyGas = 0;
-  private keysOn = false;
-  private down = new Set<string>();
   private m = new THREE.Matrix4();
   private hum = 0;
 
@@ -807,43 +803,18 @@ class BumperRide extends RideBase {
     this.place();
   }
 
-  private onKey = (e: KeyboardEvent): void => {
-    const down = e.type === 'keydown';
-    if (down) this.down.add(e.code);
-    else this.down.delete(e.code);
-    const d = this.down;
-    this.keySteer = (d.has('KeyA') || d.has('ArrowLeft') ? 1 : 0) - (d.has('KeyD') || d.has('ArrowRight') ? 1 : 0);
-    this.keyGas = d.has('KeyW') || d.has('ArrowUp') ? 1 : 0;
-  };
-
-  private listen(on: boolean): void {
-    if (on === this.keysOn || typeof window === 'undefined') return;
-    this.keysOn = on;
-    if (on) {
-      window.addEventListener('keydown', this.onKey);
-      window.addEventListener('keyup', this.onKey);
-    } else {
-      window.removeEventListener('keydown', this.onKey);
-      window.removeEventListener('keyup', this.onKey);
-      this.down.clear();
-      this.keySteer = this.keyGas = 0;
-    }
-  }
-
   protected onStart(): void {
     this.bumps = 0;
     for (const c of this.cars) c.retarget = 0;
   }
 
   protected advance(h: number, push: number, riders: readonly number[]): boolean {
-    this.listen(this.playerOn && !this.control.external);
     this.drive(h, push, riders, true);
     this.progress = clamp(this.t / BC.T, 0, 1);
     return this.t >= BC.T;
   }
 
   protected rest(h: number, push: number, riders: readonly number[]): void {
-    this.listen(false);
     this.drive(h, 0, riders, false);
   }
 
@@ -859,8 +830,8 @@ class BumperRide extends RideBase {
         let gas = 0;
         let steer = 0;
         if (power && i === player) {
-          gas = this.control.external ? this.control.throttle : Math.max(this.keyGas, push > 0.9 ? 1 : 0);
-          steer = this.control.external ? this.control.steer : this.keySteer;
+          gas = this.control.external ? this.control.throttle : push > 0.9 ? 1 : 0;
+          steer = this.control.steer;
         } else if (power && this.extraRiders.has(i)) {
           // a visitor at the wheel: roam, sometimes go for the player
           c.retarget -= dt;

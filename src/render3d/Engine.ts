@@ -1060,7 +1060,10 @@ export class Engine {
   }
 
   jump(): void {
-    if (this.mode === 'walk') this.walk.jump();
+    if (this.mode !== 'walk') return;
+    // (the Space key: a game may want it, a trampoline makes a somersault of it)
+    this.walk.press('Space');
+    this.walk.letGo('Space');
   }
 
   callPets(): void {

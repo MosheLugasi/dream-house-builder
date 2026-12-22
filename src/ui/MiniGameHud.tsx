@@ -11,6 +11,8 @@ import { useStore } from '../store/store';
 import { DrivingInvite } from './DrivingInvite';
 import { MissionsButton, MissionsHud } from './MissionsHud';
 import { Optional } from './Optional';
+import { useTouch } from './TouchStick';
+import { touchHint } from './touchKeys';
 
 /** the driving contest has screens of its own */
 const DrivingHud = lazy(() => loadPart(() => import('./DrivingHud')));
@@ -191,10 +193,12 @@ export function MiniGameHud() {
   const nav = useMiniGame((s) => s.nav);
   const intro = useMiniGame((s) => s.intro);
   const m = active ? miniGameMeta(active) : null;
+  const touch = useTouch();
+  const hint = hud.hint && touch ? touchHint(hud.hint, active) : hud.hint;
   return (
     <>
       {m && (
-        <div className="mg-hud" style={{ ['--mg' as string]: m.color }}>
+        <div className="mg-hud" data-game={active} style={{ ['--mg' as string]: m.color }}>
           <div className="mg-hud-title">
             <span>{m.icon}</span> {m.name}
             <button className="mg-quit" title="יציאה מהמשחק (Esc)" onClick={() => engine()?.games.stop()}>
@@ -270,7 +274,12 @@ export function MiniGameHud() {
           ))}
         </div>
       )}
-      {m && hud.hint && <div className="mg-hint">{hud.hint}</div>}
+      {/* (a new hint is a new element: on a small touch screen it fades after a while) */}
+      {m && hint && (
+        <div key={hint} className="mg-hint">
+          {hint}
+        </div>
+      )}
       <div className="mg-popups">
         {popups.map((p) => (
           <div key={p.id} className="mg-popup" style={p.color ? { color: p.color } : undefined}>

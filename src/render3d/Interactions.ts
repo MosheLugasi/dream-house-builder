@@ -1436,13 +1436,30 @@ export class Interactions {
     let squeak = 0;
     this.coasting.delete(rt);
     const SEAT = 0.45;
+    // a bumper car has a wheel and an accelerator of its own
+    const wheel = rt.control;
+    let left = false;
+    let right = false;
+    let back = false;
     walk.occupy({
       activity: 'swing',
-      label: 'W – חזק יותר!',
+      label: wheel ? 'W/S – גז ורוורס · A/D – היגוי' : 'W – חזק יותר!',
       lockMovement: true,
       key: (code, down) => {
         if (code === 'KeyW' || code === 'ArrowUp') {
           pushing = down;
+          return true;
+        }
+        if (wheel && (code === 'KeyA' || code === 'ArrowLeft')) {
+          left = down;
+          return true;
+        }
+        if (wheel && (code === 'KeyD' || code === 'ArrowRight')) {
+          right = down;
+          return true;
+        }
+        if (wheel && (code === 'KeyS' || code === 'ArrowDown')) {
+          back = down;
           return true;
         }
         if (down && (code === 'KeyS' || code === 'ArrowDown' || code === 'KeyE')) {
@@ -1452,6 +1469,11 @@ export class Interactions {
         return false;
       },
       frame: (dt) => {
+        if (wheel) {
+          wheel.external = true;
+          wheel.throttle = (pushing ? 1 : 0) - (back ? 0.7 : 0);
+          wheel.steer = (left ? 1 : 0) - (right ? 1 : 0);
+        }
         // a gentle push by itself; W pumps for real
         const moving = rt.update(dt, pushing ? 1 : 0.35, [index]);
         squeak -= dt;
@@ -1468,6 +1490,10 @@ export class Interactions {
         return { x: v.x, y: v.z, floor, facing: Math.atan2(dir.x, dir.z), pose: 'sit', seatHeight: SEAT, lift: v.y - floor - SEAT, tilt };
       },
       onEnd: () => {
+        if (wheel) {
+          wheel.external = false;
+          wheel.throttle = wheel.steer = 0;
+        }
         this.coasting.add(rt);
         const p = { x: walk.pos.x, y: walk.pos.y };
         const out = this.standInFront(inst, 0.45);

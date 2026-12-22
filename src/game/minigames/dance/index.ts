@@ -309,7 +309,8 @@ class DanceShow implements MiniGameSession {
     ui.set({
       score: 0,
       scoreLabel: 'נקודות',
-      lines: LEVELS.map((l, i) => `${i === this.level ? '▶ ' : ''}${i + 1} · ${l.name} – "${l.song}" (${l.bpm} BPM)`),
+      lines: LEVELS.map((l) => `${l.name} – "${l.song}" (${l.bpm} BPM)`),
+      choices: LEVELS.map((l, i) => ({ code: `Digit${i + 1}`, key: String(i + 1), label: l.name, icon: '🎵', on: i === this.level })),
       hint: 'בחרו שיר: 1 / 2 / 3 (או ←/→) · רווח – להתחיל',
     });
   }
@@ -323,7 +324,7 @@ class DanceShow implements MiniGameSession {
     this.t = newTally();
     this.phase = 'count';
     this.phaseT = 0;
-    ctx.ui.set({ lines: [`🎵 "${this.song.name}" · ${LEVELS[this.level].name}`], hint: '← ↓ ↑ → (או A S W D) כשהחץ מגיע לקו!' });
+    ctx.ui.set({ choices: null, lines: [`🎵 "${this.song.name}" · ${LEVELS[this.level].name}`], hint: '← ↓ ↑ → (או A S W D) כשהחץ מגיע לקו!' });
     ctx.sfx('click');
     void ctx.ui.countdown().then(() => {
       if (this.phase !== 'count') return;
