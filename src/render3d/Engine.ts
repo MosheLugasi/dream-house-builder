@@ -49,7 +49,7 @@ import { currentBuilding, currentLevel, useStore, type Mode, type ViewOptions } 
 import { Atmosphere } from './Atmosphere';
 import { BuildingView } from './BuildingView';
 import { buildSite, DEPTH_LAYER, roadPieces, roadSet, setDepthLayer, SIDEWALK_HEIGHT } from './buildSite';
-import { roadQuery, type RoadQuery } from '../model/roads/query';
+import { roadQuery, siteReach, type RoadQuery } from '../model/roads/query';
 import type { TerrainField } from '../model/terrain/field';
 import { RoadView } from './roads/RoadView';
 import { addSurfaces } from './walkSurfaces';
@@ -415,7 +415,7 @@ export class Engine {
       shake: (a) => this.walk.shakeCamera(a),
       particles: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
       toast: (text) => useWalk.getState().toast(text),
-      bounds: () => Math.max(900, (useStore.getState().project.site.size ?? 150) + 650),
+      bounds: () => Math.max(900, siteReach(useStore.getState().project.site) + 650),
       exit: () => this.walk.getOut(),
     });
     this.walk.flight = this.flight;
@@ -1542,7 +1542,7 @@ export class Engine {
     const active = st.scope === 'building' && !walking ? currentBuilding(project) : null;
 
     // (a bigger neighborhood gets a bigger ground)
-    const groundSize = Math.max(900, Math.ceil(((project.site.size ?? 150) * 2 + 260) / 100) * 100);
+    const groundSize = Math.max(900, Math.ceil((siteReach(project.site) * 2 + 260) / 100) * 100);
     if (groundSize !== this.groundSize) {
       this.groundSize = groundSize;
       this.ground.geometry.dispose();
@@ -1795,7 +1795,7 @@ export class Engine {
     const rq = this.rq;
     world.groundAt = (x, y) => rq.groundAt(x, y);
     world.terrain = rq.terrain;
-    world.half = project.site.size;
+    world.half = siteReach(project.site);
     world.items = [];
     // sidewalks are raised: props standing on them rest on these (physics)
     world.raised = [];

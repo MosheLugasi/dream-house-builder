@@ -129,6 +129,32 @@ export function footprintFree(world: SpotWorld, x: number, z: number, heading: n
   return true;
 }
 
+/**
+ * Room to stand and drive along a heading, from `back` behind the middle to `ahead` in front of it: a row of
+ * circles that follows the ground up and down ramps, so a slope is no obstacle but a wall, a hole or a kerb
+ * higher than `step` is.
+ */
+export function driveRoom(world: SpotWorld, x: number, z: number, heading: number, w: number, back: number, ahead: number, y: number, ignore?: ReadonlySet<string>, step = 0.35): boolean {
+  const r = Math.max(0.2, w / 2);
+  const fx = Math.sin(heading);
+  const fz = Math.cos(heading);
+  for (const dir of [1, -1]) {
+    const reach = (dir > 0 ? ahead : back) - r;
+    let floor = y;
+    for (let t = 0; ; t = Math.min(reach, t + r * 0.7)) {
+      const cx = x + fx * t * dir;
+      const cz = z + fz * t * dir;
+      const next = floorAt(world, cx, cz, floor, step);
+      if (floor - next > step + 0.1) return false;
+      floor = next;
+      if (!circleFree(world, cx, cz, r, floor + 0.12, ignore) || isWater(world, cx, cz, floor)) return false;
+      if (surfaceBlocks(world.surfaces, cx, cz, floor, step, 1.5)) return false;
+      if (t >= reach) break;
+    }
+  }
+  return true;
+}
+
 /** local (+X = the driver's side, +Z = forward) → plan, for a vehicle at (x, z) turned by `phi` (holder.rotation.y) */
 export function vehicleToPlan(x: number, z: number, phi: number, lx: number, lz: number): Vec2 {
   const c = Math.cos(phi);

@@ -688,6 +688,8 @@ export class Interactions {
       if (special) list.push({ id: 'special', label: special.label, icon: special.icon, run: special.run });
       const fix = walk.repairAction();
       if (fix) list.push({ id: 'repair', label: fix.label, icon: fix.icon, run: fix.run });
+      const rescue = walk.rescueAction();
+      if (rescue) list.push({ id: 'rescue', label: rescue.label, icon: rescue.icon, run: rescue.run });
       return list;
     }
     const extra = this.extraChoices?.(!!walk.occupation || !!walk.seat) ?? null;

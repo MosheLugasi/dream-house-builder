@@ -1,6 +1,7 @@
 import { ROAD_CELL, type Site } from '../types';
 import type { RoadGeometry } from '../roads/geometry';
 import { TerrainField, type FlatGround } from './field';
+import type { TerrainRect } from './types';
 
 export * from './types';
 export { TerrainField, TerrainLine, TERRAIN_CHUNK, TERRAIN_STEP, CHUNK_N, LAYER, polyDist, rectDist } from './field';
@@ -10,7 +11,8 @@ export type { TerrainChunk, TerrainTree, WaterHit, FlatGround } from './field';
 export function flatGroundOf(site: Pick<Site, 'roads' | 'areas'>, geom: RoadGeometry | null): FlatGround {
   const rects: FlatGround['rects'] = [];
   for (const a of site.areas ?? []) rects.push([Math.min(a.x0, a.x1), Math.min(a.y0, a.y1), Math.max(a.x0, a.x1), Math.max(a.y0, a.y1)]);
-  for (const [i, j] of site.roads ?? []) rects.push([i * ROAD_CELL, j * ROAD_CELL, (i + 1) * ROAD_CELL, (j + 1) * ROAD_CELL]);
+  const roads: TerrainRect[] = (site.roads ?? []).map(([i, j]) => [i * ROAD_CELL, j * ROAD_CELL, (i + 1) * ROAD_CELL, (j + 1) * ROAD_CELL]);
+  rects.push(...roads);
   const lines: FlatGround['lines'] = [];
   for (const e of geom?.edges ?? []) {
     if (e.cell || e.line.length < 2) continue;
@@ -21,9 +23,11 @@ export function flatGroundOf(site: Pick<Site, 'roads' | 'areas'>, geom: RoadGeom
     if (!j.outer.length) continue;
     let r = 0;
     for (const p of j.outer) r = Math.max(r, Math.hypot(p.x - j.x, p.y - j.y));
-    rects.push([j.x - r, j.y - r, j.x + r, j.y + r]);
+    const around: TerrainRect = [j.x - r, j.y - r, j.x + r, j.y + r];
+    rects.push(around);
+    roads.push(around);
   }
-  return { rects, lines };
+  return { rects, lines, roads };
 }
 
 const fields = new WeakMap<object, { size: number; key: string; field: TerrainField }>();

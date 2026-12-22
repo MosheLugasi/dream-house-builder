@@ -18,7 +18,7 @@ import {
   splitEdge,
   toggleRoundabout,
 } from '../model/roads/edit';
-import type { RoadKind, StreetNetwork } from '../model/roads/types';
+import { ROAD_SPECS, type RoadKind, type StreetNetwork } from '../model/roads/types';
 import type { Project, Vec2 } from '../model/types';
 import { useStore } from './store';
 
@@ -64,7 +64,10 @@ function nodeFor(net: StreetNetwork, t: StreetTarget): string | null {
 export function drawStreet(from: StreetTarget, to: StreetTarget, kind: RoadKind, prevEdge?: string): { edge: string; node: string } | null {
   const a = from.at;
   const b = to.at;
-  if (Math.hypot(a.x - b.x, a.y - b.y) < 6) {
+  // (a piece much shorter than the road is wide is no road: its sides would cross the lanes of the next one)
+  const spec = ROAD_SPECS[kind];
+  const width = spec.left + spec.right;
+  if (Math.hypot(a.x - b.x, a.y - b.y) < (width > 12 ? width * 0.9 : 6)) {
     flash('✋ קטע רחוב צריך להיות ארוך יותר');
     return null;
   }

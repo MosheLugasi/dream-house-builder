@@ -40,6 +40,8 @@ export interface FlatGround {
   rects: TerrainRect[];
   /** centre lines (x, y pairs) with the half width of what must stay flat */
   lines: Array<{ pts: Vec2[]; hw: number }>;
+  /** the rects that are road (junctions, grid cells): trails, plateaus and bumps stay off them too */
+  roads?: TerrainRect[];
 }
 
 export interface TerrainChunk {
@@ -281,6 +283,7 @@ interface Features {
   streams: CStream[];
   flatRects: TerrainRect[];
   flatLines: Array<{ line: TerrainLine; hw: number }>;
+  roadRects: TerrainRect[];
 }
 
 const LAKE_BANK = 26;
@@ -356,7 +359,7 @@ export class TerrainField {
     const flatLines = flat.lines
       .map((l) => ({ line: new TerrainLine(l.pts, 4), hw: l.hw }))
       .filter((l) => outside([l.line.bbox[0] - l.hw, l.line.bbox[1] - l.hw, l.line.bbox[2] + l.hw, l.line.bbox[3] + l.hw]));
-    this.all = { hills, ridges, flats, patches, forests, lakes, paths: [], streams: [], flatRects, flatLines };
+    this.all = { hills, ridges, flats, patches, forests, lakes, paths: [], streams: [], flatRects, flatLines, roadRects: (flat.roads ?? []).filter((r) => outside(r)) };
 
     // trails: the ground along them, smoothed over ±20 m (no lakes / streams yet)
     for (const f of pathDefs) {
@@ -425,6 +428,18 @@ export class TerrainField {
     return m;
   }
 
+  /** 0 on the roads … 1 well off them: everything that would rise across a road is held down by it */
+  private offRoad(x: number, y: number, set: Features): number {
+    if (!set.flatLines.length && !set.roadRects.length) return 1;
+    let dd = Infinity;
+    for (const r of set.roadRects) dd = Math.min(dd, rectDist(r, x, y));
+    for (const l of set.flatLines) {
+      const hit = l.line.nearest(x, y, l.hw + FLAT_RAMP);
+      if (hit) dd = Math.min(dd, Math.max(0, hit.d - l.hw));
+    }
+    return dd < FLAT_RAMP ? smoothstep(0, FLAT_RAMP, dd) : 1;
+  }
+
   /** rolling land, hills, ridges, caps, flats and patch bumps (no trails, lakes or streams) */
   private elevBase(x: number, y: number, set: Features): number {
     const t = this.terrain;
@@ -466,6 +481,7 @@ export class TerrainField {
       const k = 1 - smoothstep(0, 90, rectDist(cap.r, x, y));
       if (k > 0) h = cap.h + (h - cap.h) * (1 - k);
     }
+    const land = h;
     for (const c of set.flats) {
       if (!inBox(c.bb, x, y)) continue;
       const k = smoothstep(c.f.soft, 0, polyDist(c.f.poly, x, y));
@@ -476,12 +492,14 @@ export class TerrainField {
       const k = smoothstep(c.f.soft ?? 6, 0, polyDist(c.f.poly, x, y));
       if (k > 0) h += c.f.bumps * k * (noise2(x / 9, y / 9, this.seed + 21) * 1.4 - 0.4 + 0.3 * noise2(x / 2.6, y / 2.6, this.seed + 23));
     }
+    if (h > land) h = land + (h - land) * this.offRoad(x, y, set);
     return Math.max(0, h);
   }
 
   /** everything but the streams */
   private elevNoStreams(x: number, y: number, set: Features): number {
     let h = this.elevBase(x, y, set);
+    const land = h;
     for (const p of set.paths) {
       if (!inBox(p.bb, x, y)) continue;
       const hit = p.line.nearest(x, y, p.f.w + PATH_RAMP);
@@ -497,7 +515,7 @@ export class TerrainField {
       if (sd < 0) h = rim - (l.f.depth + 0.3) * smoothstep(0, l.shelf, -sd);
       else h = rim + (h - rim) * smoothstep(0, LAKE_BANK, sd);
     }
-    return h;
+    return h > land ? land + (h - land) * this.offRoad(x, y, set) : h;
   }
 
   /** The analytic height of the ground at a point (what the chunks sample). */
@@ -530,6 +548,7 @@ export class TerrainField {
       paths: pick(a.paths),
       streams: pick(a.streams),
       flatRects: a.flatRects.filter((r) => boxesHit([r[0] - FLAT_RAMP, r[1] - FLAT_RAMP, r[2] + FLAT_RAMP, r[3] + FLAT_RAMP], b)),
+      roadRects: a.roadRects.filter((r) => boxesHit([r[0] - FLAT_RAMP, r[1] - FLAT_RAMP, r[2] + FLAT_RAMP, r[3] + FLAT_RAMP], b)),
       flatLines: a.flatLines.filter((l) => boxesHit([l.line.bbox[0] - l.hw - FLAT_RAMP, l.line.bbox[1] - l.hw - FLAT_RAMP, l.line.bbox[2] + l.hw + FLAT_RAMP, l.line.bbox[3] + l.hw + FLAT_RAMP], b)),
     };
   }

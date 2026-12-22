@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { finishes } from '../../materials/finishes';
 import { cutLine, lineAt, type EdgeEnd, type EdgeGeom, type JunctionGeom, type Sample } from '../../model/roads/geometry';
-import { DECK_THICKNESS, SOLID_DECK, type RoadQuery } from '../../model/roads/query';
+import { DECK_THICKNESS, RAIL_FROM, SOLID_DECK, type RoadQuery } from '../../model/roads/query';
 import { ASPHALT_Y, ISLAND_H, MARK_Y, SIDEWALK_H, type RoadSpec } from '../../model/roads/types';
 import { hashStr } from '../../model/roads/furniture';
 import { CURB, CURB_RED, CURB_WHITE, detailMaterial, MANHOLE } from '../facadeDetails';
@@ -289,23 +289,44 @@ function edgeMeshes(q: RoadQuery, e: EdgeGeom, chunks: Chunks): void {
   const outerL = -(sp.left + sw);
   const outerR = sp.right + sw;
 
+  // (kerbs, medians and barriers have gaps where another road runs through)
+  const parts = new Map<number, Sample[][]>();
+  const open = (run: Sample[], off: number): Sample[][] => {
+    let list = parts.get(off);
+    if (!list) parts.set(off, (list = q.openParts(e, body, off)));
+    if (list.length === 1 && list[0] === body) return [run];
+    const a = run[0].s;
+    const b = run[run.length - 1].s;
+    const out: Sample[][] = [];
+    for (const part of list) {
+      const from = Math.max(a, part[0].s);
+      const to = Math.min(b, part[part.length - 1].s);
+      if (to - from > 0.05) out.push(cutLine(run, from, to));
+    }
+    return out;
+  };
+
   for (const run of runs(body, 20)) {
     const mid = run[Math.floor(run.length / 2)];
     const mb = chunks.at(mid.x, mid.y);
     const zMax = Math.max(...run.map((p) => p.z));
     const elevated = zMax > 0.12;
-    const open = zMax >= SOLID_DECK;
+    const high = zMax >= SOLID_DECK;
     // asphalt
     if (sp.median) {
       strip(mb, 'asphalt', run, -sp.left, -mh, hA, false, sp);
       strip(mb, 'asphalt', run, mh, sp.right, hA, false, sp);
-      if (sp.median.kind === 'grass') {
-        strip(mb, 'grass', run, -mh + 0.15, mh - 0.15, hI);
-        strip(mb, CURB, run, -mh, -mh + 0.15, (p) => hI(p) + 0.004);
-        strip(mb, CURB, run, mh - 0.15, mh, (p) => hI(p) + 0.004);
-        face(mb, CURB, run, -mh, hA, (p) => hI(p) + 0.004, -1);
-        face(mb, CURB, run, mh, hA, (p) => hI(p) + 0.004, 1);
-      } else jersey(mb, run, 0, hA);
+      const islands = open(run, 0);
+      if (islands.length !== 1 || islands[0] !== run) strip(mb, 'asphalt', run, -mh, mh, hA);
+      for (const part of islands) {
+        if (sp.median.kind === 'grass') {
+          strip(mb, 'grass', part, -mh + 0.15, mh - 0.15, hI);
+          strip(mb, CURB, part, -mh, -mh + 0.15, (p) => hI(p) + 0.004);
+          strip(mb, CURB, part, mh - 0.15, mh, (p) => hI(p) + 0.004);
+          face(mb, CURB, part, -mh, hA, (p) => hI(p) + 0.004, -1);
+          face(mb, CURB, part, mh, hA, (p) => hI(p) + 0.004, 1);
+        } else jersey(mb, part, 0, hA);
+      }
     } else strip(mb, 'asphalt', run, -sp.left, sp.right, hA, false, sp);
 
     // sidewalks with kerbs, or the bare asphalt edge
@@ -313,10 +334,12 @@ function edgeMeshes(q: RoadQuery, e: EdgeGeom, chunks: Chunks): void {
       const edge = side < 0 ? -sp.left : sp.right;
       if (sw > 0) {
         const outer = edge + side * sw;
-        strip(mb, 'pavers', run, Math.min(edge + side * 0.16, outer), Math.max(edge + side * 0.16, outer), hS);
-        // kerb stones: red and white near junctions (no stopping), plain concrete elsewhere
-        kerb(mb, run, edge, side, hA, hS, nearJunction);
-        if (!elevated) face(mb, 'concrete-smooth', run, outer, ground, hS, side);
+        for (const part of open(run, edge + (side * sw) / 2)) {
+          strip(mb, 'pavers', part, Math.min(edge + side * 0.16, outer), Math.max(edge + side * 0.16, outer), hS);
+          // kerb stones: red and white near junctions (no stopping), plain concrete elsewhere
+          kerb(mb, part, edge, side, hA, hS, nearJunction);
+          if (!elevated) face(mb, 'concrete-smooth', part, outer, ground, hS, side);
+        }
       } else if (!elevated) face(mb, 'asphalt', run, edge, ground, hA, side);
     }
 
@@ -328,24 +351,18 @@ function edgeMeshes(q: RoadQuery, e: EdgeGeom, chunks: Chunks): void {
         const edge = side < 0 ? outerL : outerR;
         // the strip between the pavement and the parapet
         strip(mb, CONCRETE, run, Math.min(edge, o), Math.max(edge, o), (p) => (sw > 0 ? hS(p) : hA(p)));
-        if (open) face(mb, CONCRETE, run, o, (p) => p.z - DECK_THICKNESS, (p) => (sw > 0 ? hS(p) : hA(p)), side);
+        if (high) face(mb, CONCRETE, run, o, (p) => p.z - DECK_THICKNESS, (p) => (sw > 0 ? hS(p) : hA(p)), side);
         else face(mb, STONE, run, o, ground, (p) => (sw > 0 ? hS(p) : hA(p)), side);
-        parapet(mb, run, o, side, (p) => (sw > 0 ? hS(p) : hA(p)));
+        for (const part of open(run, edge + side * 0.25)) parapet(mb, part, o, side, (p) => (sw > 0 ? hS(p) : hA(p)));
       }
-      if (open) strip(mb, CONCRETE, run, W(-1), W(1), (p) => p.z - DECK_THICKNESS, true);
+      if (high) strip(mb, CONCRETE, run, W(-1), W(1), (p) => p.z - DECK_THICKNESS, true);
     } else if (sp.edge !== 'kerb') {
-      // highway guardrails / ramp barriers at grade (with gaps where a ramp leaves or joins)
+      // highway guardrails / ramp barriers at grade
       for (const side of [-1, 1]) {
         const o = side < 0 ? -sp.left - 0.25 : sp.right + 0.25;
-        for (let k = 0; k < run.length - 1; k++) {
-          const p = run[k];
-          const qq = run[k + 1];
-          const mx = (p.x + qq.x) / 2 - ((p.ty + qq.ty) / 2) * o;
-          const my = (p.y + qq.y) / 2 + ((p.tx + qq.tx) / 2) * o;
-          if (q.onOtherAsphalt(e, mx, my, p.z)) continue;
-          const seg = [p, qq];
-          if (sp.edge === 'guardrail') guardrail(mb, seg, o, side, hA);
-          else parapet(mb, seg, o, side, hA);
+        for (const part of open(run, o)) {
+          if (sp.edge === 'guardrail') guardrail(mb, part, o, side, hA);
+          else parapet(mb, part, o, side, hA);
         }
       }
     }
@@ -372,6 +389,8 @@ function edgeMeshes(q: RoadQuery, e: EdgeGeom, chunks: Chunks): void {
   // ---- markings
   const lines = markingLines(sp);
   const inGap = (s: number, off: number) => {
+    // (the median's own lines start with it, where the road has widened out of a grid street)
+    if (sp.median && Math.abs(off) < mh + 0.5 && (s < e.mouthA || s > e.len - e.mouthB)) return true;
     const p = lineAt(body, s);
     return q.onOtherAsphalt(e, p.x - p.ty * off, p.y + p.tx * off, p.z);
   };
@@ -700,7 +719,37 @@ function junctionMeshes(j: JunctionGeom, chunks: Chunks): void {
       }
     }
   }
+  if (j.z > 0.12) raisedJunction(mb, j);
   if (j.ring) roundaboutIsland(mb, j);
+}
+
+/** The sides of a junction on a bridge or a bank: fascia or retaining wall, underside and parapet. */
+function raisedJunction(mb: MeshBuilder, j: JunctionGeom): void {
+  const high = j.z >= SOLID_DECK;
+  const W = 0.45;
+  for (const c of j.corners) {
+    const top = j.z + (c.walk ? SIDEWALK_H : ASPHALT_Y);
+    const pts = asSamples(c.outer.filter((p, k) => !k || Math.hypot(p.x - c.outer[k - 1].x, p.y - c.outer[k - 1].y) > 0.02), j.z);
+    if (pts.length < 2) continue;
+    // (a corner runs from the right side of one road to the left side of the next: outside is on its left)
+    strip(mb, CONCRETE, pts, -W, 0, () => top);
+    if (high) face(mb, CONCRETE, pts, -W, () => j.z - DECK_THICKNESS, () => top, -1);
+    else face(mb, STONE, pts, -W, () => 0, () => top, -1);
+    if (j.z > RAIL_FROM) parapet(mb, pts, -W, -1, () => top);
+  }
+  if (!high) return;
+  const h = j.z - DECK_THICKNESS;
+  let tris: number[][] = [];
+  const contour = j.outer.map((p) => new THREE.Vector2(p.x, p.y));
+  try {
+    tris = THREE.ShapeUtils.triangulateShape(contour, []);
+  } catch {
+    return;
+  }
+  for (const [a, b, c] of tris) {
+    const [A, B, C] = [contour[a], contour[b], contour[c]];
+    if (A && B && C) mb.tri(CONCRETE, [A.x, h, A.y], [B.x, h, B.y], [C.x, h, C.y], DOWN, [[A.x, A.y], [B.x, B.y], [C.x, C.y]]);
+  }
 }
 
 function roundaboutIsland(mb: MeshBuilder, j: JunctionGeom): void {

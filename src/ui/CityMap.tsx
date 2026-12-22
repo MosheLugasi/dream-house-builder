@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Engine } from '../render3d/Engine';
 import { destinations, landingSpot } from '../render3d/travel';
-import { roadQuery } from '../model/roads/query';
+import { roadQuery, siteReach } from '../model/roads/query';
 import { ROAD_CELL, toSite, type Project, type Vec2 } from '../model/types';
 import { useStore } from '../store/store';
 import { useMiniGame } from '../game/minigames/store';
@@ -10,9 +10,12 @@ import { groundKindAt } from '../render3d/drive/ground';
 import { drawTerrainLines, terrainMap } from '../editor2d/terrainMap';
 import './cityMap.css';
 
+/** half the width of the map: the neighbourhood with the streets that lead out of it (the open country's picture has its own size) */
+const mapHalf = (p: Project): number => (p.site.terrain ? p.site.size : siteReach(p.site));
+
 function atlas(p: Project) {
   const site = p.site,
-    h = site.size;
+    h = mapHalf(p);
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = Math.min(2048, Math.ceil(h * 5));
   const g = canvas.getContext('2d')!,
@@ -77,7 +80,7 @@ function atlas(p: Project) {
 
 export function CityMap({ engine }: { engine: Engine }) {
   const project = useStore((s) => s.project),
-    half = project.site.size;
+    half = mapHalf(project);
   const game = useMiniGame((s) => s.active);
   const sites = useMemo(() => destinations(project), [project]);
   const map = useMemo(() => atlas(project), [project]);

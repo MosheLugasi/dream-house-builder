@@ -5,6 +5,7 @@ import {
   RING_WIDTH,
   ROUNDABOUT_RADIUS,
   type AnyRoadKind,
+  type LaneSpec,
   type RoadSpec,
   type StreetEdge,
   type StreetNetwork,
@@ -59,7 +60,16 @@ export interface EdgeGeom {
   /** some part of it is off the ground (bridge / ramp) */
   elevated: boolean;
   zMax: number;
+  /**
+   * How long the road takes at each end to widen from the narrow grid street it continues (a portal): its
+   * lanes swing out of the grid street's and the median starts only after it. 0 = at its width at once.
+   */
+  mouthA: number;
+  mouthB: number;
 }
+
+/** the lanes of a grid street are this far from its middle */
+const GRID_LANE = 1.5;
 
 /** An edge as seen from one of its nodes. */
 export interface EdgeEnd {
@@ -487,14 +497,16 @@ function gapBoundary(node: { x: number; y: number }, e1: EdgeEnd, e2: EdgeEnd, g
   const Q = at(node, e2, e2.trim, -w2);
   const r1 = rightOf(e1);
   const r2 = rightOf(e2);
-  if (ring) {
+  // (no room for a piece of the circle between two wide roads: a plain corner)
+  const R = ring ? (outer ? ring.outer : ring.r) : 0;
+  const c1 = ring && at(node, e1, Math.sqrt(Math.max(0, R * R - w1 * w1)), w1);
+  const c2 = ring && at(node, e2, Math.sqrt(Math.max(0, R * R - w2 * w2)), -w2);
+  const between = c1 && c2 ? wrap2pi(Math.atan2(c2.y - node.y, c2.x - node.x) - Math.atan2(c1.y - node.y, c1.x - node.x)) : 0;
+  if (c1 && c2 && between <= gap + 1e-6 && between > 0.05) {
     // fillet onto the circle, around it, fillet off again
-    const R = outer ? ring.outer : ring.r;
-    const c1 = at(node, e1, Math.sqrt(Math.max(0, R * R - w1 * w1)), w1);
-    const c2 = at(node, e2, Math.sqrt(Math.max(0, R * R - w2 * w2)), -w2);
+    const delta = Math.min(ROUND_FLARE / R, between * 0.45);
     const phi1 = Math.atan2(c1.y - node.y, c1.x - node.x);
     let phi2 = Math.atan2(c2.y - node.y, c2.x - node.x);
-    const delta = ROUND_FLARE / R;
     const a1 = phi1 + delta;
     let a2 = phi2 - delta;
     while (a2 < a1) a2 += TAU;
@@ -634,6 +646,41 @@ export function projectOnLine(line: Sample[], x: number, y: number, k0 = 0, k1 =
   return best;
 }
 
+/** Steepest average climb of a raised road (its middle is half as steep again): what every vehicle can drive. */
+export const MAX_GRADE = 0.18;
+
+/**
+ * The heights of the raised roads. A node asks for its height (`z`); it gets as much of it as the roads
+ * around it can climb to within `MAX_GRADE` (a 5 m high bridge needs some 28 m of road on both sides), so
+ * a height never makes a wall across the road. Between two junctions a road climbs along its body and
+ * meets both junctions at exactly their height.
+ */
+function settleHeights(edges: EdgeGeom[], junctions: Map<string, JunctionGeom>): void {
+  const net = edges.filter((e) => !e.cell);
+  if (!net.some((e) => junctions.get(e.a)!.z > 0 || junctions.get(e.b)!.z > 0)) return;
+  const reach = (e: EdgeGeom) => Math.max(0, e.len - e.trimA - e.trimB) * MAX_GRADE;
+  for (let again = true, guard = 0; again && guard < 200; guard++) {
+    again = false;
+    for (const e of net) {
+      const a = junctions.get(e.a)!;
+      const b = junctions.get(e.b)!;
+      const dz = reach(e);
+      if (a.z > b.z + dz + 1e-3) a.z = b.z + dz;
+      else if (b.z > a.z + dz + 1e-3) b.z = a.z + dz;
+      else continue;
+      again = true;
+    }
+  }
+  for (const e of net) {
+    const za = junctions.get(e.a)!.z;
+    const zb = junctions.get(e.b)!.z;
+    const run = e.len - e.trimA - e.trimB || 1;
+    e.zMax = Math.max(za, zb);
+    e.elevated = e.zMax > 0.15;
+    for (const p of e.line) p.z = za + (zb - za) * smooth((p.s - e.trimA) / run);
+  }
+}
+
 /** Build the geometry of a site's roads (grid cells + street network). */
 export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: StreetNetwork }): RoadGeometry {
   const net = site.streets;
@@ -661,7 +708,7 @@ export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: Street
     if (len < 0.3) return;
     let zMax = 0;
     for (const p of line) zMax = Math.max(zMax, p.z);
-    edges.push({ id: e.id, kind, spec: ROAD_SPECS[kind], name: e.name, a: e.a, b: e.b, line, len, trimA: 0, trimB: 0, body: [], cell, elevated: zMax > 0.15, zMax });
+    edges.push({ id: e.id, kind, spec: ROAD_SPECS[kind], name: e.name, a: e.a, b: e.b, line, len, trimA: 0, trimB: 0, body: [], cell, elevated: zMax > 0.15, zMax, mouthA: 0, mouthB: 0 });
   };
   for (const e of rawEdges) make(e, e.kind, false);
   for (const e of grid.edges) make(e, 'grid', true);
@@ -704,6 +751,10 @@ export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: Street
       for (const e of ends) {
         if (e.edge.cell) continue;
         setTangent(e, d[0], d[1]);
+        const swing = Math.max(...e.edge.spec.lanes.map((l) => Math.abs(l.off - l.dir * GRID_LANE)));
+        const mouth = swing > 0.6 ? Math.min(8 + 2.2 * swing, e.edge.len * 0.45) : 0;
+        if (e.end === 'a') e.edge.mouthA = mouth;
+        else e.edge.mouthB = mouth;
       }
     } else if (raw.roundabout && raw.roundabout > 4) {
       j.kind = 'roundabout';
@@ -732,6 +783,22 @@ export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: Street
     setTangent(q, -mx / l, -my / l);
   }
 
+  // trims (short edges between close junctions share their length)
+  const jById = new Map(junctions.map((j) => [j.id, j]));
+  for (const j of junctions) for (const e of j.ends) (e.end === 'a' ? (e.edge.trimA = e.trim) : (e.edge.trimB = e.trim));
+  for (const e of edges) {
+    const room = e.len - 0.2;
+    if (e.trimA + e.trimB <= room) continue;
+    const f = Math.max(0, room) / (e.trimA + e.trimB);
+    e.trimA *= f;
+    e.trimB *= f;
+    for (const end of ['a', 'b'] as const) {
+      const en = jById.get(end === 'a' ? e.a : e.b)?.ends.find((x) => x.edge === e && x.end === end);
+      if (en) en.trim = end === 'a' ? e.trimA : e.trimB;
+    }
+  }
+  settleHeights(edges, jById);
+
   // tapers: a ramp / one-way end lying on another road's asphalt merges into it (no kerb, no cap)
   const tapers: { j: JunctionGeom; host: EdgeGeom }[] = [];
   for (const j of junctions) {
@@ -750,22 +817,12 @@ export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: Street
     }
   }
 
-  // trims → bodies (short edges between close junctions share their length)
-  const jById = new Map(junctions.map((j) => [j.id, j]));
-  for (const j of junctions) for (const e of j.ends) (e.end === 'a' ? (e.edge.trimA = e.trim) : (e.edge.trimB = e.trim));
+  // bodies: what is left of the centre lines between the junctions
   for (const e of edges) {
-    const room = e.len - 0.2;
-    if (e.trimA + e.trimB > room) {
-      const f = Math.max(0, room) / (e.trimA + e.trimB);
-      e.trimA *= f;
-      e.trimB *= f;
-      for (const end of ['a', 'b'] as const) {
-        const jj = jById.get(end === 'a' ? e.a : e.b);
-        const en = jj?.ends.find((x) => x.edge === e && x.end === end);
-        if (en) en.trim = end === 'a' ? e.trimA : e.trimB;
-      }
-    }
     e.body = cutLine(e.line, e.trimA, e.len - e.trimB);
+    if (!e.elevated) continue;
+    e.body[0].z = jById.get(e.a)!.z;
+    e.body[e.body.length - 1].z = jById.get(e.b)!.z;
   }
 
   // outlines and signals
@@ -798,10 +855,23 @@ export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: Street
 
 // ---- lanes ----------------------------------------------------------------------------------------
 
-function laneFromSamples(pts: Sample[], off: number, reverse: boolean): number[] {
+/** a lane of an edge: its line at the lane's offset, in the driving direction */
+function lanePoints(e: EdgeGeom, ls: LaneSpec): number[] {
   const out: number[] = [];
-  const list = reverse ? [...pts].reverse() : pts;
-  for (const p of list) out.push(p.x - p.ty * off, p.y + p.tx * off, p.z);
+  let pts = e.body;
+  if (e.mouthA || e.mouthB) {
+    // (fine steps where the lane swings out)
+    const s0 = pts[0].s;
+    const s1 = pts[pts.length - 1].s;
+    const n = Math.max(1, Math.ceil((s1 - s0) / 2));
+    pts = Array.from({ length: n + 1 }, (_, i) => lineAt(e.body, s0 + ((s1 - s0) * i) / n));
+  }
+  if (ls.dir === -1) pts = [...pts].reverse();
+  for (const p of pts) {
+    const t = Math.min(e.mouthA ? smooth(p.s / e.mouthA) : 1, e.mouthB ? smooth((e.len - p.s) / e.mouthB) : 1);
+    const off = ls.off * t + ls.dir * GRID_LANE * (1 - t);
+    out.push(p.x - p.ty * off, p.y + p.tx * off, p.z);
+  }
   return out;
 }
 
@@ -864,7 +934,7 @@ function buildLanes(edges: EdgeGeom[], junctions: JunctionGeom[], tapers: { j: J
     // right-most first: forward lanes by decreasing offset (right of a→b), backward by increasing
     const specs = [...e.spec.lanes].sort((p, q) => (p.dir === 1 ? q.off - p.off : p.off - q.off));
     for (const ls of specs) {
-      const lane = add({ pts: laneFromSamples(e.body, ls.off, ls.dir === -1), speed: e.spec.speed, kind: 'road', edge: e.id });
+      const lane = add({ pts: lanePoints(e, ls), speed: e.spec.speed, kind: 'road', edge: e.id });
       (ls.dir === 1 ? forward : backward).push(lane);
     }
     outgoing.set(keyOf(e, 'a'), forward);

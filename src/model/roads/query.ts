@@ -1,6 +1,6 @@
 import { ROAD_CELL, type Site, type Vec2 } from '../types';
 import { cellGround } from './cells';
-import { buildRoadGeometry, laneAt, pointInPolygon, projectLane, type EdgeGeom, type JunctionGeom, type Lane, type RoadGeometry } from './geometry';
+import { buildRoadGeometry, cutLine, laneAt, lineAt, pointInPolygon, projectLane, type EdgeGeom, type JunctionGeom, type Lane, type RoadGeometry, type Sample } from './geometry';
 import { ASPHALT_Y, ISLAND_H, SIDEWALK_H, type StreetNetwork } from './types';
 import { makeTerrainField, type TerrainField } from '../terrain';
 
@@ -72,6 +72,10 @@ const GRADE = 0.2;
 /** decks lower than this are solid embankments (retaining walls), higher ones stand on piers */
 export const SOLID_DECK = 2.2;
 export const DECK_THICKNESS = 0.95;
+/** no bits of barrier or kerb shorter than this between two gaps */
+const MIN_PART = 2.5;
+/** a kerbed street gets a parapet where it is higher than this */
+export const RAIL_FROM = 0.5;
 const BUCKET = 16;
 
 type Item = { e: EdgeGeom; k: number } | { j: JunctionGeom };
@@ -205,14 +209,19 @@ export class RoadQuery {
     if (this.terrain) g += this.terrain.heightAt(x, y);
     const list = this.buckets.get(bucketKey(Math.floor(x / BUCKET), Math.floor(y / BUCKET)));
     if (!list) return g;
+    // two streets that cross without a junction: the asphalt of one runs through the sidewalk of the other
+    let top = 0;
+    let rank = 0;
     for (const it of list) {
       const h = 'e' in it ? edgeHit(it.e, it.k, x, y) : junctionHit(it.j, x, y);
-      if (h && h.z <= GRADE) {
-        if (h.kind === 'asphalt' && g > 0 && g < h.top) g = h.top;
-        else g = Math.max(g, h.top);
+      if (!h || h.z > GRADE) continue;
+      const r = rankOf(h.kind);
+      if (r > rank || (r === rank && h.top > top)) {
+        rank = r;
+        top = h.top;
       }
     }
-    return g;
+    return Math.max(g, top);
   }
 
   /** Heights of every road surface over a point (ground level and bridges), ascending. */
@@ -300,51 +309,52 @@ export class RoadQuery {
       if (e.cell || e.body.length < 2) continue;
       const half = Math.max(e.spec.left, e.spec.right) + e.spec.sidewalk;
       if (e.elevated) {
-        for (const chunk of chunksOf(e.body, (p) => p.z > 0.12)) decks.push(deckOf(chunk, half + 0.35));
+        for (const chunk of chunksOf(e.body, (p) => p.z > 0.12)) decks.push(deckOf(chunk, half + 0.35, e.body));
         for (const pier of piersOf(this, e, half)) piers.push(pier);
       }
       // barriers: bridges and ramps (high parts), highways and ramps (guardrails), the highway median
       const sides: number[] = [];
       if (e.spec.edge !== 'kerb' || e.elevated) sides.push(-(e.spec.left + e.spec.sidewalk + 0.25), e.spec.right + e.spec.sidewalk + 0.25);
-      if (e.spec.median?.kind === 'barrier' || (e.spec.median && e.elevated)) sides.push(0);
+      if (e.spec.median?.kind === 'barrier') sides.push(0);
       for (const off of sides) {
         let run: { a: Vec2; b: Vec2; z0: number; z1: number } | null = null;
         const flush = () => {
           if (run) barriers.push({ a: run.a, b: run.b, half: off === 0 ? 0.3 : 0.15, y0: run.z0 + ASPHALT_Y - 0.05, y1: run.z1 + ASPHALT_Y + (off === 0 ? 0.85 : 1.05) });
           run = null;
         };
-        for (let k = 0; k < e.body.length - 1; k++) {
-          const p = e.body[k];
-          const q = e.body[k + 1];
-          const needs = e.spec.edge !== 'kerb' || off === 0 || Math.max(p.z, q.z) > 0.5;
-          const a = { x: p.x - p.ty * off, y: p.y + p.tx * off };
-          const b = { x: q.x - q.ty * off, y: q.y + q.tx * off };
-          // (gaps where a ramp leaves / joins: the barrier would cut across it)
-          const gap = off !== 0 && this.onOtherAsphalt(e, (a.x + b.x) / 2, (a.y + b.y) / 2, Math.min(p.z, q.z));
-          if (!needs || gap) {
-            flush();
-            continue;
-          }
-          const z0 = Math.min(p.z, q.z);
-          const z1 = Math.max(p.z, q.z);
-          if (run) {
-            const r: { a: Vec2; b: Vec2; z0: number; z1: number } = run;
-            const dx0 = r.b.x - r.a.x;
-            const dy0 = r.b.y - r.a.y;
-            const dx1 = b.x - a.x;
-            const dy1 = b.y - a.y;
-            const cos = (dx0 * dx1 + dy0 * dy1) / ((Math.hypot(dx0, dy0) || 1) * (Math.hypot(dx1, dy1) || 1));
-            if (cos > 0.9995 && Math.max(r.z1, z1) - Math.min(r.z0, z0) < 0.7 && Math.hypot(b.x - r.a.x, b.y - r.a.y) < 30) {
-              r.b = b;
-              r.z0 = Math.min(r.z0, z0);
-              r.z1 = Math.max(r.z1, z1);
+        // (gaps where another road crosses, leaves or joins: the barrier would stand in its lanes)
+        for (const part of this.openParts(e, e.body, off)) {
+          for (let k = 0; k < part.length - 1; k++) {
+            const p = part[k];
+            const q = part[k + 1];
+            const needs = e.spec.edge !== 'kerb' || off === 0 || Math.max(p.z, q.z) > RAIL_FROM;
+            if (!needs) {
+              flush();
               continue;
             }
-            flush();
+            const a = { x: p.x - p.ty * off, y: p.y + p.tx * off };
+            const b = { x: q.x - q.ty * off, y: q.y + q.tx * off };
+            const z0 = Math.min(p.z, q.z);
+            const z1 = Math.max(p.z, q.z);
+            if (run) {
+              const r: { a: Vec2; b: Vec2; z0: number; z1: number } = run;
+              const dx0 = r.b.x - r.a.x;
+              const dy0 = r.b.y - r.a.y;
+              const dx1 = b.x - a.x;
+              const dy1 = b.y - a.y;
+              const cos = (dx0 * dx1 + dy0 * dy1) / ((Math.hypot(dx0, dy0) || 1) * (Math.hypot(dx1, dy1) || 1));
+              if (cos > 0.9995 && Math.max(r.z1, z1) - Math.min(r.z0, z0) < 0.7 && Math.hypot(b.x - r.a.x, b.y - r.a.y) < 30) {
+                r.b = b;
+                r.z0 = Math.min(r.z0, z0);
+                r.z1 = Math.max(r.z1, z1);
+                continue;
+              }
+              flush();
+            }
+            run = { a, b, z0, z1 };
           }
-          run = { a, b, z0, z1 };
+          flush();
         }
-        flush();
       }
       // sidewalks at grade: rectangles for the props that rest on them (a few meters each)
       if (e.spec.sidewalk > 0 && !e.elevated) {
@@ -360,28 +370,114 @@ export class RoadQuery {
             const ys = [p0.y + p0.tx * o0, p0.y + p0.tx * o1, p.y + p.tx * o0, p.y + p.tx * o1];
             // (only reasonably axis-aligned pieces: a diagonal one's box would cover the road)
             const w = Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-            if (w < e.spec.sidewalk * 1.3) raised.push([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), SIDEWALK_H]);
+            const x0 = Math.min(...xs);
+            const y0 = Math.min(...ys);
+            const x1 = Math.max(...xs);
+            const y1 = Math.max(...ys);
+            // (nor where another road crosses it)
+            const crossed = [0.02, 0.25, 0.5, 0.75, 0.98].some((f) => this.onOtherAsphalt(e, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, 0));
+            if (w < e.spec.sidewalk * 1.3 && !crossed) raised.push([x0, y0, x1, y1, SIDEWALK_H]);
             k0 = k;
           }
         }
       }
     }
+    // raised junctions, corners, roundabouts and the ends of unfinished bridges
+    for (const j of this.geom.junctions) {
+      if (j.z <= 0.12 || !j.outer.length) continue;
+      decks.push(...junctionDecks(j));
+      if (j.z > RAIL_FROM) {
+        for (const c of j.corners) {
+          for (let k = 0; k < c.outer.length - 1; k++) {
+            const a = c.outer[k];
+            const b = c.outer[k + 1];
+            const l = Math.hypot(b.x - a.x, b.y - a.y);
+            if (l < 0.02) continue;
+            // (the parapet stands just outside the pavement, like the one along the roads)
+            const nx = ((b.y - a.y) / l) * 0.25;
+            const ny = (-(b.x - a.x) / l) * 0.25;
+            barriers.push({ a: { x: a.x + nx, y: a.y + ny }, b: { x: b.x + nx, y: b.y + ny }, half: 0.15, y0: j.z + ASPHALT_Y - 0.05, y1: j.z + ASPHALT_Y + 1.05 });
+          }
+        }
+      }
+      const pier = junctionPier(this, j);
+      if (pier) piers.push(pier);
+    }
     this.walkData = { decks, barriers, piers, raised };
     return this.walkData;
   }
 
-  /** Is (x, y) on the asphalt of another (non-grid) road at about height z? */
+  /**
+   * Is (x, y) on the asphalt of another road at about height z: another street of the network, a
+   * junction this one does not lead to, or a grid street?
+   */
   onOtherAsphalt(self: EdgeGeom, x: number, y: number, z: number): boolean {
-    for (const h of this.hits(x, y)) {
-      if (h.edge === self || Math.abs(h.z - z) > 0.6) continue;
-      if (h.kind === 'asphalt' && h.edge) return true;
+    const list = this.buckets.get(bucketKey(Math.floor(x / BUCKET), Math.floor(y / BUCKET)));
+    if (list) {
+      for (const it of list) {
+        if ('e' in it) {
+          if (it.e === self) continue;
+          const h = edgeHit(it.e, it.k, x, y);
+          if (h && h.kind === 'asphalt' && Math.abs(h.z - z) <= 0.6) return true;
+        } else if (Math.abs(it.j.z - z) <= 0.6 && it.j.id !== self.a && it.j.id !== self.b) {
+          if (junctionHit(it.j, x, y)?.kind === 'asphalt') return true;
+        }
+      }
     }
-    return false;
+    if (z > 0.6 || !this.cells.size) return false;
+    const g = cellGround(this.cells, this.geom.portalArms, x, y);
+    return g > 0 && g < SIDEWALK_H - 1e-3;
+  }
+
+  /**
+   * The parts of a piece of a road's centre line where nothing crosses it at lateral offset `off`
+   * (barriers, medians and kerbs have gaps where another road runs through at the same height).
+   */
+  openParts(e: EdgeGeom, line: Sample[], off: number): Sample[][] {
+    const s0 = line[0].s;
+    const s1 = line[line.length - 1].s;
+    const n = Math.max(1, Math.ceil((s1 - s0) / 1.5));
+    const median = e.spec.median && Math.abs(off) <= e.spec.median.half;
+    const blocked = (s: number) => {
+      // (the median starts where the road has widened out of a grid street)
+      if (median && (s < e.mouthA || s > e.len - e.mouthB)) return true;
+      const p = lineAt(line, s);
+      return this.onOtherAsphalt(e, p.x - p.ty * off, p.y + p.tx * off, p.z);
+    };
+    const parts: Sample[][] = [];
+    let from: number | null = null;
+    let any = false;
+    let last = s0;
+    for (let i = 0; i <= n; i++) {
+      // (just inside the ends: the next road begins right there)
+      const s = i === 0 ? s0 + 0.05 : i === n ? s1 - 0.05 : s0 + ((s1 - s0) * i) / n;
+      const bad = blocked(s);
+      if (bad !== (from === null) || i === 0) {
+        // the exact place where the other road's edge is
+        let a = last;
+        let b = s;
+        for (let k = 0; k < 5 && i > 0; k++) {
+          const m = (a + b) / 2;
+          if (blocked(m) === bad) b = m;
+          else a = m;
+        }
+        if (bad) {
+          any = true;
+          if (from !== null && a - from > MIN_PART) parts.push(cutLine(line, from, a));
+          from = null;
+        } else from = i === 0 ? s0 : b;
+      }
+      last = s;
+    }
+    if (!any) return [line];
+    if (from !== null && s1 - from > MIN_PART) parts.push(cutLine(line, from, s1));
+    return parts;
   }
 }
 
 const bucketKey = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
-const rankOf = (k: RoadSurfaceKind) => (k === 'asphalt' ? 1 : k === 'median' ? 2 : k === 'island' ? 2 : 3);
+/** (where two roads cross without a junction, both carriageways run through the other's kerbs) */
+const rankOf = (k: RoadSurfaceKind) => (k === 'island' ? 4 : k === 'asphalt' ? 3 : k === 'sidewalk' ? 2 : 1);
 
 function segProject(e: EdgeGeom, k: number, x: number, y: number): { s: number; off: number; z: number } | null {
   const p = e.body[k];
@@ -418,7 +514,7 @@ function edgeHit(e: EdgeGeom, k: number, x: number, y: number): RoadHit | null {
   if (off < -sp.left - sp.sidewalk || off > sp.right + sp.sidewalk) return null;
   let kind: RoadSurfaceKind;
   let top: number;
-  if (sp.median && Math.abs(off) <= sp.median.half) {
+  if (sp.median && Math.abs(off) <= sp.median.half && h.s >= e.mouthA && h.s <= e.len - e.mouthB) {
     kind = 'median';
     top = h.z + (sp.median.kind === 'grass' ? ISLAND_H : ASPHALT_Y);
   } else if (off >= -sp.left && off <= sp.right) {
@@ -445,9 +541,9 @@ function junctionHit(j: JunctionGeom, x: number, y: number): RoadHit | null {
 }
 
 /** consecutive runs of samples that satisfy `keep` (with one sample of margin on both sides) */
-function chunksOf<T extends { tx: number; ty: number; s: number }>(body: T[], keep: (p: T) => boolean): T[][] {
-  const out: T[][] = [];
-  let cur: T[] = [];
+function chunksOf(body: Sample[], keep: (p: Sample) => boolean): Sample[][] {
+  const out: Sample[][] = [];
+  let cur: Sample[] = [];
   const flush = () => {
     if (cur.length >= 2) out.push(cur);
     cur = [];
@@ -474,7 +570,8 @@ function chunksOf<T extends { tx: number; ty: number; s: number }>(body: T[], ke
   return out;
 }
 
-function deckOf(chunk: Array<{ x: number; y: number; z: number; tx: number; ty: number }>, hw: number): RoadDeck {
+/** (`body`: the road the chunk is a part of – its neighbours' heights carry the overlap at both ends) */
+function deckOf(chunk: Sample[], hw: number, body: Sample[]): RoadDeck {
   const a = chunk[0];
   const b = chunk[chunk.length - 1];
   let ux = b.x - a.x;
@@ -506,7 +603,85 @@ function deckOf(chunk: Array<{ x: number; y: number; z: number; tx: number; ty: 
     profile.push([lz, h]);
   }
   if (profile.length === 1) profile.push([profile[0][0] + 0.01, profile[0][1]]);
-  return { x: cx, y: cy, rotation: Math.atan2(-ux, uy), hw: hw + bulge, hd: l / 2 + 0.45, y0, profileZ: profile, tag: 'road' };
+  // the pieces of a curve overlap a little (they point different ways): the overlap follows the road's
+  // own height there, or the seam would be a step that catches the belly of a car
+  profile.unshift([profile[0][0] - DECK_LAP, lineAt(body, a.s - DECK_LAP).z + ASPHALT_Y - y0]);
+  profile.push([profile[profile.length - 1][0] + DECK_LAP, lineAt(body, b.s + DECK_LAP).z + ASPHALT_Y - y0]);
+  return { x: cx, y: cy, rotation: Math.atan2(-ux, uy), hw: hw + bulge, hd: l / 2 + DECK_LAP, y0, profileZ: profile, tag: 'road' };
+}
+
+/** how far the decks of neighbouring pieces of a road overlap */
+const DECK_LAP = 0.45;
+
+/** A raised junction as level decks: strips along its first road that cover its outline (and its island). */
+function junctionDecks(j: JunctionGeom): RoadDeck[] {
+  const y0 = j.z < SOLID_DECK ? 0 : j.z - DECK_THICKNESS;
+  const out = levelDecks(j, j.outer, 0.35, y0, j.z + ASPHALT_Y - y0);
+  if (j.ring) {
+    const r = j.ring.island;
+    const disc = Array.from({ length: 16 }, (_, k) => ({ x: j.x + Math.cos((k * Math.PI) / 8) * r, y: j.y + Math.sin((k * Math.PI) / 8) * r }));
+    out.push(...levelDecks(j, disc, 0, j.z, ISLAND_H));
+  }
+  return out;
+}
+
+/** Strips that cover a polygon around a junction, `out` meters wider on both sides, their top `h` above `y0`. */
+function levelDecks(j: JunctionGeom, poly: Vec2[], out: number, y0: number, h: number): RoadDeck[] {
+  const ux = j.ends[0]?.dx ?? 0;
+  const uy = j.ends[0]?.dy ?? 1;
+  // the outline in the strips' frame: u along the road, v across it (to its right)
+  const pts = poly.map((p) => ({ u: (p.x - j.x) * ux + (p.y - j.y) * uy, v: -(p.x - j.x) * uy + (p.y - j.y) * ux }));
+  const u0 = Math.min(...pts.map((p) => p.u));
+  const u1 = Math.max(...pts.map((p) => p.u));
+  const n = Math.max(1, Math.ceil((u1 - u0) / 1.2));
+  const du = (u1 - u0) / n;
+  const strips: Array<{ a: number; b: number; lo: number; hi: number }> = [];
+  for (let i = 0; i < n; i++) {
+    const a = u0 + du * i;
+    const b = a + du;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let k = 0; k < pts.length; k++) {
+      const p = pts[k];
+      const q = pts[(k + 1) % pts.length];
+      if (Math.max(p.u, q.u) < a || Math.min(p.u, q.u) > b) continue;
+      const flat = Math.abs(q.u - p.u) < 1e-9;
+      for (const t of [flat ? 0 : (a - p.u) / (q.u - p.u), flat ? 1 : (b - p.u) / (q.u - p.u)]) {
+        const v = p.v + (q.v - p.v) * Math.max(0, Math.min(1, t));
+        lo = Math.min(lo, v);
+        hi = Math.max(hi, v);
+      }
+    }
+    if (!(hi > lo)) continue;
+    const last = strips[strips.length - 1];
+    if (last && Math.abs(last.lo - lo) < 0.35 && Math.abs(last.hi - hi) < 0.35) {
+      last.b = b;
+      last.lo = Math.min(last.lo, lo);
+      last.hi = Math.max(last.hi, hi);
+    } else strips.push({ a, b, lo, hi });
+  }
+  return strips.map((s) => {
+    const u = (s.a + s.b) / 2;
+    const v = (s.lo + s.hi) / 2;
+    const hd = (s.b - s.a) / 2 + 0.05;
+    return { x: j.x + ux * u - uy * v, y: j.y + uy * u + ux * v, rotation: Math.atan2(-ux, uy), hw: (s.hi - s.lo) / 2 + out, hd, y0, profileZ: [[-hd, h], [hd, h]], tag: 'road' };
+  });
+}
+
+/** The pier under the middle of a high junction (never on another road). */
+function junctionPier(q: RoadQuery, j: JunctionGeom): RoadPier | null {
+  if (j.z < SOLID_DECK + 0.3 || !j.ends.length) return null;
+  const e = j.ends[0];
+  const hw = Math.min(3, (e.aL + e.aR) * 0.25);
+  for (const f of [-1, 0, 1]) {
+    for (const g of [-1, 1]) {
+      const x = j.x - e.dy * hw * f + e.dx * 0.8 * g;
+      const y = j.y + e.dx * hw * f + e.dy * 0.8 * g;
+      const kind = q.kindAt(x, y);
+      if (kind && kind !== 'median') return null;
+    }
+  }
+  return { x: j.x, y: j.y, hw, hd: 0.65, rotation: Math.atan2(e.dx, -e.dy), y0: 0, y1: j.z - DECK_THICKNESS + 0.05 };
 }
 
 /** Piers under the high parts of an elevated edge, never on another road. */
@@ -553,6 +728,15 @@ function sampleAt(body: Array<{ x: number; y: number; z: number; tx: number; ty:
     }
   }
   return body[body.length - 1];
+}
+
+/**
+ * How far the neighbourhood reaches from its middle: its own size, or further where the player's streets
+ * lead out of it (nothing stops anyone from drawing a road out into the open).
+ */
+export function siteReach(site: Pick<Site, 'roads' | 'size'> & { streets?: StreetNetwork }): number {
+  const b = roadQuery(site).geom.bounds;
+  return Math.max(site.size ?? 150, b ? Math.ceil(Math.max(-b.minX, -b.minY, b.maxX, b.maxY)) : 0);
 }
 
 // ---- memoised per site --------------------------------------------------------------------------
