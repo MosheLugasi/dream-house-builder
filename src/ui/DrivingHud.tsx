@@ -76,7 +76,7 @@ function Setup() {
         <p className={`dv-invite ${mismatch ? 'warn' : ''}`}>
           {mismatch ? (
             <>
-              🎯 הגיעה הזמנה לתחרות מאת {challenge.name}, אבל המסלול שלה עובר ברחובות של שכונה אחרת. אפשר לנסוע כאן מסלול משלכם, או לפתוח ב״הפרויקטים שלי״ את ״שכונה לדוגמה״ וללחוץ שוב על הקישור.
+              🎯 הגיעה הזמנה לתחרות מאת {challenge.name}, אבל המסלול שלה עובר ברחובות של שכונה אחרת, או שהרחובות השתנו מאז. אפשר לנסוע כאן מסלול משלכם, או לפתוח ב״הפרויקטים שלי״ את ״שכונה לדוגמה״ וללחוץ שוב על הקישור.
             </>
           ) : (
             <>
@@ -150,7 +150,7 @@ function Setup() {
       </div>
       <label className="dv-check">
         <input type="checkbox" checked={setup.coach} onChange={(e) => actions.change({ coach: e.target.checked })} />
-        להזכיר לפני תמרורים ורמזורים
+        להזכיר לפני תמרורים, רמזורים ואיתות
       </label>
       <button className="btn primary dv-go" onClick={actions.begin}>
         ▶ יוצאים לדרך
@@ -417,6 +417,11 @@ function Guidance({ live }: { live: DrivingLive }) {
         <span>{live.text}</span>
         {live.lost && <small>החיצים מחזירים אתכם למסלול</small>}
       </div>
+      {live.signal > 0 && (
+        <div className="dv-coach signal">
+          {live.signal === 1 ? '◀' : '▶'} לאותת <kbd>{live.signal === 1 ? 'ת' : 'ץ'}</kbd>
+        </div>
+      )}
       {c && (
         <div className={`dv-coach ${c.kind}`}>
           {c.kind === 'stop' ? '🛑 עצירה מלאה' : c.kind === 'yield' ? '🔻 זכות קדימה' : c.kind === 'green' ? '🟢 ירוק' : c.kind === 'yellow' ? '🟡 להתכונן לעצור' : '🔴 לעצור לפני הקו'}

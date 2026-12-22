@@ -10,6 +10,8 @@ import { useWalk } from '../../store/walk';
 import { useDriveSettings } from '../../store/driveSettings';
 import type { Particles } from '../fx';
 import type { WalkController, WalkVehicle } from '../WalkController';
+import { roadRig } from '../../catalog/items/_roadDetails';
+import { signalLamps, type SignalLamps } from './signalLamps';
 import { tyreRate, markStrength } from './tyreWake';
 import { SkidMarks } from './SkidMarks';
 import { VehicleDamageView } from './VehicleDamage';
@@ -77,6 +79,10 @@ export class DriveSystem {
   private wrecks = new Map<string, Wreck>();
   /** light asset tier: the studio model of the car the player drives, fetched late and swapped in quietly */
   private studio = new StudioSwap();
+  /** the amber lamps of the vehicle the player drives (null: its model has its own, or nobody drives) */
+  private lamps: SignalLamps | null = null;
+  private lampsOf: THREE.Object3D | null = null;
+  private lit = false;
   private lamped = new Map<THREE.Object3D, Lamped | null>();
   private time = 0;
   private spotT = 0;
@@ -342,6 +348,25 @@ export class DriveSystem {
       }
     }
     this.updateLights(dt, ctx.night);
+    this.updateSignals(me);
+  }
+
+  /** the turn signals: lamps, and the relay's tick-tock */
+  private updateSignals(me: WalkVehicle | null): void {
+    const { signalling, indicator } = this.walk;
+    const holder = signalling === null ? null : me!.holder;
+    if (holder !== this.lampsOf) {
+      this.lamps?.show(0);
+      this.lampsOf = holder;
+      this.lamps = holder && !roadRig(holder) ? signalLamps(holder, me!.def) : null;
+      if (this.lamps) this.markAdded(holder!);
+    }
+    const lit = signalling !== null && indicator.lit;
+    this.lamps?.show(lit ? indicator.on : 0);
+    if (lit !== this.lit) {
+      this.lit = lit;
+      if (signalling) audio.play(lit ? 'switch-on' : 'switch-off', { volume: 0.2, pitch: 1.35 });
+    }
   }
 
   /** the lights contract: brake / reverse / headlights / smashed lamps, every frame (player and traffic) */
@@ -395,6 +420,8 @@ export class DriveSystem {
     this.skids.clear();
     this.wake.fill(0);
     this.lamped.clear();
+    this.lamps?.show(0);
+    this.lamps = this.lampsOf = null;
     for (const o of [...this.group.children]) if (o !== this.skids.mesh) o.removeFromParent();
   }
 

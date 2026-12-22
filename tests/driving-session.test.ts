@@ -185,7 +185,7 @@ describe('driving contest: a round', () => {
   });
 
   it('an invitation: the same route and car – or, on other streets, an honest word', () => {
-    const invite = { net: networkFingerprint(q), size: 'medium' as const, seed: 77, car: 'car-taxi', name: 'נ', score: 80, praise: 1, time: 200 };
+    const invite = { net: networkFingerprint(q), size: 'medium' as const, seed: 77, car: 'car-taxi', name: 'נ', score: 80, praise: 1, time: 200, rules: 2 as const };
     useDrivingGame.setState({ challenge: invite });
     const r = round(q);
     expect(useDrivingGame.getState()).toMatchObject({ mismatch: false, setup: { size: 'medium', seed: 77, car: 'car-taxi' } });

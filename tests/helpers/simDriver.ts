@@ -1,11 +1,12 @@
 import { getFurniture } from '../../src/catalog';
-import { DriveJudge, type CarState, type JudgeEvent } from '../../src/game/minigames/driving/judge';
+import { DriveJudge, type CarState, type JudgeEvent, type SignalRules } from '../../src/game/minigames/driving/judge';
 import type { RoadLocator } from '../../src/game/minigames/driving/locate';
 import { lineAt, project, type Line, type RoutePlan } from '../../src/game/minigames/driving/route';
 import { approachOf, SPEED_LIMIT } from '../../src/model/roads/rules';
 import { signalState } from '../../src/model/roads/signals';
 import type { StreetLife } from '../../src/model/roads/users';
 import type { PlanarVelocity } from '../../src/physics/drive';
+import { TurnSignal } from '../../src/physics/turnSignal';
 import { easyCap, groundTraction } from '../../src/physics/vehicleParams';
 import { steerToward, tunedParams, VehicleSim } from '../../src/physics/vehicleSim';
 
@@ -26,6 +27,9 @@ export interface Habits {
   slamAt?: number;
   /** somebody at the arrow keys of the real car (this catalog id): all or nothing, decided a few times a second */
   keys?: string;
+  /** works the lever of the turn signals: where the route asks for it (default), or never */
+  signals?: 'asked' | 'never';
+  rules?: SignalRules;
   life?: StreetLife;
   onTick?: (car: CarState, s: number, t: number, judge: DriveJudge) => void;
   dt?: number;
@@ -40,6 +44,8 @@ export interface Drive {
   judge: DriveJudge;
   /** longest distance from the line */
   off: number;
+  /** how often the lever of the turn signals was pressed */
+  presses: number;
 }
 
 interface StopAt {
@@ -52,10 +58,13 @@ interface StopAt {
   go?: boolean;
 }
 
-export function drive(loc: RoadLocator, plan: Line & Pick<RoutePlan, 'legs' | 'of' | 'cum'>, phase: number, h: Habits = {}): Drive {
+export function drive(loc: RoadLocator, plan: Line & Pick<RoutePlan, 'legs' | 'of' | 'cum' | 'cues'>, phase: number, h: Habits = {}): Drive {
   const g = loc.q.geom;
   const events: JudgeEvent[] = [];
-  const judge = new DriveJudge(loc, h.life ?? null, (e) => events.push(e));
+  const judge = new DriveJudge(loc, h.life ?? null, (e) => events.push(e), h.rules);
+  const lever = new TurnSignal();
+  let glance = 0;
+  let presses = 0;
   const start = lineAt(plan, 0);
   const car: CarState = { x: start.x, y: start.y, z: start.z, heading: start.heading, speed: 0, hl: 2.15, hw: 0.92 };
   // where the lane graph asks for a stop
@@ -155,10 +164,22 @@ export function drive(loc: RoadLocator, plan: Line & Pick<RoutePlan, 'legs' | 'o
     lineAt(plan, s, p);
     car.z = p.z + 0.05;
     t += dt;
+    glance -= dt;
+    if (h.signals !== 'never' && glance <= 0) {
+      // (a look at the arrows every now and then)
+      glance = 0.8;
+      const cue = plan.cues.find((c) => s > c.from && s < c.to - 4);
+      if (cue && lever.on !== cue.side) {
+        lever.set(cue.side);
+        presses++;
+      }
+    }
+    lever.update(dt, car.heading, car.speed);
+    car.signal = lever.on;
     h.onTick?.(car, s, t, judge);
     judge.tick(dt, car, phase + t);
   }
-  return { events, faults: events.filter((e) => e.kind === 'fault').map((e) => e.code), time: t, done: s >= plan.len - 1, judge, off };
+  return { events, faults: events.filter((e) => e.kind === 'fault').map((e) => e.code), time: t, done: s >= plan.len - 1, judge, off, presses };
 }
 
 /** a bicycle model: the middle of the car */

@@ -6,6 +6,7 @@ import type { StreetAccess } from '../types';
 import { DriveJudge, type CarState, type Hit, type JudgeEvent } from './judge';
 import { roadLocator } from './locate';
 import type { RoadQuery } from '../../../model/roads/query';
+import { drivingBook } from './records';
 import { FAULT_TEXT, PRAISE_TEXT } from './score';
 import { useDrivingGame } from './store';
 
@@ -46,7 +47,8 @@ export class FreeExam {
       this.q = q;
       this.me.hl = v.def.size.d / 2;
       this.me.hw = v.def.size.w / 2;
-      this.judge = new DriveJudge(roadLocator(q), this.streets.life(0), this.onEvent);
+      // (whoever has no licence yet is only reminded of the signals at first)
+      this.judge = new DriveJudge(roadLocator(q), this.streets.life(0), this.onEvent, drivingBook().licence ? 'full' : 'gentle');
       this.judge.jump();
       this.paid = 0;
     }
@@ -63,6 +65,7 @@ export class FreeExam {
     me.z = this.walk.y;
     me.heading = h.rotation.y;
     me.speed = this.walk.vehicleSpeed;
+    me.signal = this.walk.signalling;
     this.streets.life(dt);
     this.judge.tick(dt, me, roadClock.t);
     if (this.judge.streak < this.paid) this.paid = 0;
@@ -83,7 +86,7 @@ export class FreeExam {
     // (away from the streets nobody is examined)
     if (e.kind === 'fault' && this.judge && !this.judge.place.surface && !this.judge.limit) return;
     const popup = useMiniGame.getState().popup;
-    if (e.kind === 'fault') popup(`−${e.points} · ${FAULT_TEXT[e.code].now}`, '#ff8a7a');
+    if (e.kind === 'fault') popup(`${e.points ? `−${e.points} · ` : ''}${FAULT_TEXT[e.code].now}`, e.points ? '#ff8a7a' : '#ffe08a');
     else popup(`${e.points ? '⭐ ' : ''}${PRAISE_TEXT[e.code]}`, '#a8f0a0');
     this.change(e.kind === 'fault' ? -e.points : e.points);
   };

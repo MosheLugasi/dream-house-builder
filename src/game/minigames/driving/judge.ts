@@ -39,7 +39,10 @@ export type FaultCode =
   | 'pedestrian'
   | 'gap'
   | 'brake'
-  | 'swerve';
+  | 'swerve'
+  | 'no-signal'
+  | 'ring-signal'
+  | 'lane-signal';
 export type PraiseCode = 'stop' | 'wait' | 'ring' | 'clean' | 'blameless';
 
 export const FAULTS: Readonly<Record<FaultCode, { topic: Topic; points: number }>> = {
@@ -66,7 +69,17 @@ export const FAULTS: Readonly<Record<FaultCode, { topic: Topic; points: number }
   gap: { topic: 'safety', points: 3 },
   brake: { topic: 'smooth', points: 2 },
   swerve: { topic: 'smooth', points: 2 },
+  'no-signal': { topic: 'lane', points: 2 },
+  'ring-signal': { topic: 'lane', points: 2 },
+  'lane-signal': { topic: 'lane', points: 1 },
 };
+/**
+ * How the turn signals are judged. 'gentle' (learners): the first one forgotten is only a reminder, the others
+ * cost one point. 'off': not at all (challenges from before there were signals). It is one habit, whatever the
+ * number of turns on the route: more than SIGNAL_MOST points are never lost by it.
+ */
+export type SignalRules = 'full' | 'gentle' | 'off';
+export const SIGNAL_MOST: Readonly<Record<SignalRules, number>> = { full: 12, gentle: 5, off: 0 };
 /** points a good deed gives back (never above 100, see score.ts) */
 export const PRAISE: Readonly<Record<PraiseCode, number>> = { stop: 1, wait: 1, ring: 1, clean: 2, blameless: 0 };
 
@@ -87,6 +100,8 @@ export interface CarState {
   /** half length / half width */
   hl: number;
   hw: number;
+  /** turn signals: 0 off, 1 left, 2 right, 3 hazard lights; null = the vehicle has none */
+  signal?: number | null;
 }
 
 /** Something hit the car. */
@@ -112,6 +127,11 @@ const KMH = 3.6;
 /** m/s that counts as standing */
 const STILL = 0.35;
 const BACK = 14;
+/** a signal counts for a turn that begins this many meters after it last blinked */
+const SIGNAL_REACH = 40;
+/** the car has begun to turn (rad); a bend smaller than a real turn asks for no signal (rad) */
+const TURNING = 0.4;
+const TURN = 0.9;
 /** meters over the pavement of a corner that are still a cut corner and no drive off the road */
 const CORNER_CUT = 7;
 
@@ -201,11 +221,28 @@ export class DriveJudge {
   private leadV = 0;
   /** something stands in our lane: going round it is allowed */
   private roundT = 0;
+  // turn signals: where (meters driven) each side blinked last
+  private litL = -Infinity;
+  private litR = -Infinity;
+  private signalLost = 0;
+  private signalMissed = 0;
+  /** the turn that is being driven: the way before it, and whether either side was signalled when it began */
+  private turning: { ring: boolean; hx: number; hy: number; begun: boolean; left: boolean; right: boolean; t: number } | null = null;
+  private within: Place['junction'] = null;
+  /** the way the last street ran, and when the car was on it */
+  private wayX = 0;
+  private wayY = 1;
+  private wayAt = -99;
+  /** the lane driven in, and when somebody last stood in it */
+  private laneEdge: Place['edge'] = null;
+  private laneOff = 0;
+  private passT = -99;
 
   constructor(
     private loc: RoadLocator,
     private life: StreetLife | null,
     private onEvent: (e: JudgeEvent) => void,
+    private signals: SignalRules = 'full',
   ) {}
 
   /** The car was put somewhere else (a new start, "unstick"): no conclusions from the jump. */
@@ -217,6 +254,8 @@ export class DriveJudge {
     this.approach = this.ahead = null;
     this.entered = false;
     this.ringId = '';
+    this.turning = null;
+    this.laneEdge = null;
     this.grace = 3;
     this.oldLimit = Math.max(this.oldLimit, 30);
     this.slowMute = Math.max(this.slowMute, 8);
@@ -249,6 +288,8 @@ export class DriveJudge {
         if (this.toLine > -0.7 && this.toLine < 3.5) this.neat = true;
       }
     }
+    if (car.signal === 1) this.litL = this.driven;
+    else if (car.signal === 2) this.litR = this.driven;
     this.prevSpeed = car.speed;
     this.acc += dt;
     if (this.acc < LOOK) return;
@@ -265,6 +306,7 @@ export class DriveJudge {
     this.junctions(car, p, clock, v);
     this.speeding(dt, car, p, v);
     this.lanes(dt, car, p, v);
+    if (this.signals !== 'off' && car.signal != null) this.signalling(car, p, hx, hy);
     this.smoothness(dt, car, v);
     if (this.streak >= 300) {
       this.streak = 0;
@@ -436,6 +478,84 @@ export class DriveJudge {
       if (left > 1 && left < o.speed * 1.5 && ahead > 0 && ahead < car.hl + 8) return true;
     }
     return false;
+  }
+
+  // ---- turn signals -----------------------------------------------------------------------------------
+
+  /** forgotten: a reminder first for learners, then points, up to a limit */
+  private unsignalled(car: CarState, code: 'no-signal' | 'ring-signal' | 'lane-signal'): void {
+    const full = this.signals === 'full';
+    const reminder = !full && this.signalMissed === 0;
+    this.signalMissed++;
+    const left = SIGNAL_MOST[this.signals] - this.signalLost;
+    if (left <= 0) return;
+    const points = reminder ? 0 : Math.min(left, full ? FAULTS[code].points : 1);
+    this.signalLost += points;
+    if (points) this.fault(car, code, points);
+    else this.onEvent({ t: this.t, x: car.x, y: car.y, kind: 'fault', code, topic: FAULTS[code].topic, points });
+  }
+
+  private lately = (at: number): boolean => this.driven - at < SIGNAL_REACH;
+
+  /**
+   * Signals before a turn at a junction, on the way out of a roundabout and before a change of lanes. Judged when
+   * it is clear what the driver did, by the way the streets run: following a bend is no turn, and a signal that was
+   * on shortly before counts, however early it went off again.
+   */
+  private signalling(car: CarState, p: Place, hx: number, hy: number): void {
+    const j = p.junction;
+    if (car.speed < -0.5) this.turning = null;
+    else if (j && j !== this.within && j.ends.length > 2 && j.kind !== 'taper') {
+      // (two junctions a few steps apart are driven as one)
+      if (this.turning) this.turning.ring ||= !!j.ring;
+      // (the way before it: from the street that was left a moment ago)
+      else if (this.t - this.wayAt < 1.5) this.turning = { ring: !!j.ring, hx: this.wayX, hy: this.wayY, begun: false, left: false, right: false, t: this.t };
+    }
+    this.within = j;
+    const w = this.turning;
+    if (w) {
+      if (w.ring) {
+        // (the way out is what counts: whatever was signalled until then)
+        w.right = this.lately(this.litR);
+      } else if (!w.begun) {
+        w.left = this.lately(this.litL);
+        w.right = this.lately(this.litR);
+        w.begun = Math.abs(w.hx * hy - w.hy * hx) > Math.sin(TURNING) || w.hx * hx + w.hy * hy < 0;
+      }
+      if (p.edge && p.dir && !j && p.since > 2.5) {
+        this.turning = null;
+        // + = to the right (y runs south)
+        const by = Math.atan2(w.hx * p.hy - w.hy * p.hx, w.hx * p.hx + w.hy * p.hy);
+        if (p.against < 2 && this.t - this.lastHit > 3) {
+          if (w.ring) {
+            if (!w.right) this.unsignalled(car, 'ring-signal');
+          } else if (Math.abs(by) > TURN && Math.abs(by) < 2.5 && !(by > 0 ? w.right : w.left)) this.unsignalled(car, 'no-signal');
+        }
+      } else if (this.t - w.t > 60 || (!p.edge && !j && p.surface !== 'asphalt')) this.turning = null;
+    }
+    if (p.edge && p.dir) {
+      this.wayX = p.hx;
+      this.wayY = p.hy;
+      this.wayAt = this.t;
+    }
+    // from one lane to the one beside it, on the open road
+    const e = p.edge;
+    if (!e || !p.dir || p.against || e.spec.lanes.length < 3 || p.since < 15) {
+      this.laneEdge = null;
+      return;
+    }
+    for (const l of e.spec.lanes) {
+      if (l.dir !== p.dir || Math.abs(l.off - p.off) > 0.8) continue;
+      if (this.laneEdge === e && Math.abs(l.off - this.laneOff) > 1.5) {
+        const right = (l.off - this.laneOff) * p.dir > 0;
+        // (round something that stands there, or out of the way of a wreck: no time for that)
+        if (this.roundT <= 0 && this.t - this.lastHit > 3 && this.t - this.passT > 6 && !this.lately(right ? this.litR : this.litL)) this.unsignalled(car, 'lane-signal');
+      }
+      this.laneEdge = e;
+      this.laneOff = l.off;
+    }
+    // somebody slow or standing right ahead in the lane: whoever goes round him has other things to do
+    if (this.room < 14 && this.leadV < 2) this.passT = this.t;
   }
 
   // ---- speed ------------------------------------------------------------------------------------------

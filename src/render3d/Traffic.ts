@@ -13,10 +13,12 @@ import type { CharacterLook } from './characterTypes';
 import type { WalkBox, WalkController, WalkVehicle } from './WalkController';
 import { riderRig } from './vehicleSpots';
 import { TRAFFIC_TYRES, type DriveIntent } from '../physics/drive';
+import { BLINK, HAZARD, LEFT, RIGHT } from '../physics/turnSignal';
 import { topSpeedOf } from '../physics/vehicleParams';
 import type { ImpactEvent, VehicleState, WalkPhysics } from '../physics/types';
 import { crossingDistance, followingLimit, stopLimit, threatens, walkPhase, type Crossing } from '../model/roads/priority';
 import { dodge, type Mover } from './drive/dodge';
+import { signalLamps, type SignalLamps } from './drive/signalLamps';
 import { budget } from './render/budget';
 import { NapGroup } from './render/napping';
 
@@ -50,7 +52,7 @@ interface Car {
   stopped: number;
   /** physics: seconds left standing still after being hit (hazard lights blink) */
   crashed: number;
-  hazard: THREE.Group | null;
+  lamps: SignalLamps;
   intent: DriveIntent;
   /** the neighbor at the wheel (null while the player has the car) */
   driver: Character | null;
@@ -105,28 +107,11 @@ const BRAKE = 4.2;
 const LATERAL = 2.6;
 /** lanes shorter than this join two streets: what lies behind them counts as next, m */
 const STUB = 4;
+/** drivers signal this far before a turn, and only where somebody could see it, m */
+const SIGNAL_FROM = 32;
+const SIGNAL_SEEN = 120;
 /** how long a driver waits for a car that stands in the way before squeezing past it, s */
 const PATIENCE = 5;
-
-const hazardMaterial = new THREE.MeshBasicMaterial({ color: '#ffae1a', toneMapped: false });
-const hazardGeometry = new THREE.SphereGeometry(0.075, 10, 8);
-
-/** Four blinking orange lamps at the corners of a car (hazard lights after a crash). */
-function makeHazards(def: FurnitureDef): THREE.Group {
-  const g = new THREE.Group();
-  const { w, d, h } = def.size;
-  const y = Math.min(h * 0.5, 0.85);
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      const m = new THREE.Mesh(hazardGeometry, hazardMaterial);
-      m.position.set(sx * (w / 2 - 0.12), y, sz * (d / 2 + 0.01));
-      m.castShadow = false;
-      g.add(m);
-    }
-  }
-  g.visible = false;
-  return g;
-}
 
 interface Walker {
   character: Character;
@@ -186,6 +171,27 @@ function blindLanes(lanes: Lane[]): Set<number> {
   return out;
 }
 
+/** Which side a driver signals for a way through a junction (by lane id): turns, exits of roundabouts, ramps. */
+export function turnSides(lanes: Lane[], junction: (id: string) => { ends: unknown[]; kind: string; ring?: unknown } | undefined): Uint8Array {
+  const out = new Uint8Array(lanes.length);
+  for (const l of lanes) {
+    if (l.kind !== 'link' || !l.node) continue;
+    const j = junction(l.node);
+    if (!j || (j.ends.length < 3 && j.kind !== 'taper')) continue;
+    if (j.ring) {
+      if (l.prev.some((p) => lanes[p].kind === 'ring')) out[l.id] = RIGHT;
+      continue;
+    }
+    laneAt(l, 0, pa);
+    laneAt(l, l.len, pb);
+    // + = to the right (y runs south)
+    const by = Math.atan2(pa.hx * pb.hy - pa.hy * pb.hx, pa.hx * pb.hx + pa.hy * pb.hy);
+    if (j.kind === 'taper') out[l.id] = l.turn === 1 ? RIGHT : l.turn === -1 ? LEFT : 0;
+    else if (Math.abs(by) > 0.6 && Math.abs(by) < 2.5) out[l.id] = by > 0 ? RIGHT : LEFT;
+  }
+  return out;
+}
+
 export class Traffic {
   readonly group = new NapGroup();
   /** obstacles for the walk world (kept up to date every frame) */
@@ -216,6 +222,8 @@ export class Traffic {
   private blind: ReadonlySet<number> = new Set();
   /** lanes that have the right of way into a junction (node id → lanes) */
   private priority = new Map<string, Lane[]>();
+  /** the side to signal for every way through a junction, by lane id */
+  private sides: Uint8Array = new Uint8Array(0);
   /** lane id → meters from its end back to the painted stop line */
   private lines = new Map<number, number>();
   private rnd = 1;
@@ -262,7 +270,7 @@ export class Traffic {
     }
     for (const c of this.cars) {
       c.crashed = 0;
-      if (c.hazard) c.hazard.visible = false;
+      c.lamps.show(0);
     }
   }
 
@@ -315,6 +323,7 @@ export class Traffic {
         }
       }
     }
+    this.sides = turnSides(lanes, (id) => q.geom.junctionById.get(id));
     // where the painted stop lines are
     this.lines.clear();
     for (const l of lanes) {
@@ -339,8 +348,7 @@ export class Traffic {
       holder.userData.body = body;
       holder.rotation.order = 'YXZ';
       this.group.add(holder);
-      const hazard = makeHazards(def);
-      holder.add(hazard);
+      const lamps = signalLamps(holder, def);
       laneAt(spot.lane, spot.s, tmp);
       const heading = Math.atan2(tmp.hx, tmp.hy);
       const car: Car = {
@@ -360,7 +368,7 @@ export class Traffic {
         waited: 0,
         stopped: 0,
         crashed: 0,
-        hazard,
+        lamps,
         intent: { speed: 0, yawRate: 0, ...TRAFFIC_TYRES },
         driver: null,
         handing: -1,
@@ -489,7 +497,7 @@ export class Traffic {
 
   /** After a crash: drive on from where it is, or – knocked off its lane and nobody watching – back onto it. */
   private recover(car: Car, me: Vec2): void {
-    if (car.hazard) car.hazard.visible = false;
+    car.lamps.show(0);
     const pr = projectLane(car.lane, car.pos.x, car.pos.y);
     laneAt(car.lane, pr.s, tmp);
     const off = pr.d > 2 || Math.abs(wrap(Math.atan2(tmp.hx, tmp.hy) - car.heading)) > 1;
@@ -575,7 +583,7 @@ export class Traffic {
     car.borrowed = true;
     car.speed = 0;
     car.vehicle.prompt = undefined;
-    if (car.hazard) car.hazard.visible = false;
+    car.lamps.show(0);
     this.physics?.removeTraffic(car.id);
   }
 
@@ -654,7 +662,7 @@ export class Traffic {
     cars.forEach((c, i) => {
       if (c.offstage) return;
       c.crashed = c.idle = c.retry = c.waited = c.honked = c.jam = 0;
-      if (c.hazard) c.hazard.visible = false;
+      c.lamps.show(0);
       const along = ((i + 0.37) / this.cars.length) * this.roadLength;
       const spot = this.spawnSpot(along, near) ?? this.spawnSpot(along, null);
       if (spot) this.putOn(c, spot.lane, spot.s);
@@ -715,7 +723,7 @@ export class Traffic {
     if (!off) return;
     car.speed = 0;
     car.crashed = 0;
-    if (car.hazard) car.hazard.visible = false;
+    car.lamps.show(0);
     // (far from everything: no box to bump into, no ride to ask for)
     car.pos = { x: 1e5, y: 1e5 };
     car.holder.position.set(1e5, -1e4, 1e5);
@@ -776,6 +784,20 @@ export class Traffic {
       if (Math.abs(rx * fx + ry * fy) < other.box.hd + car.box.hw + 0.25 && Math.abs(-rx * fy + ry * fx) < other.box.hw + car.box.hw + 0.25) return true;
     }
     return false;
+  }
+
+  /** the lamps of a car that blinks are lit now (every car in its own rhythm) */
+  private blink(car: Car): boolean {
+    return (this.time + car.slot * 0.17) % BLINK < BLINK / 2;
+  }
+
+  /** what the driver signals: the turn ahead or being driven, the way out of the roundabout */
+  private signal(car: Car, stub: Lane | null): number {
+    const l = car.lane;
+    if (l.kind === 'link') return this.sides[l.id];
+    const rest = l.len - car.s + (stub?.len ?? 0);
+    const n = stub ? stub.next[0] : car.next?.id;
+    return n !== undefined && rest < SIGNAL_FROM && rest > 0 ? this.sides[n] : 0;
   }
 
   /** a few centimeters of lane between two streets (an avenue that runs into the grid): seen through */
@@ -948,7 +970,7 @@ export class Traffic {
           car.pos.x += Math.sin(car.heading) * car.speed * dt;
           car.pos.y += Math.cos(car.heading) * car.speed * dt;
         }
-        if (car.hazard) car.hazard.visible = Math.sin(this.time * Math.PI * 3) > 0;
+        car.lamps.show(this.blink(car) ? HAZARD : 0);
         if (car.handing < 0) {
           if (Math.abs(car.speed) < 0.35) this.stepOut(car, me);
         } else {
@@ -962,7 +984,7 @@ export class Traffic {
         // hit: brakes on, hazard lights, then back to its lane
         car.crashed -= dt;
         phys.drive(car.id, null, this.rideY(car));
-        if (car.hazard) car.hazard.visible = car.crashed > 0 && Math.sin(this.time * Math.PI * 3) > 0;
+        car.lamps.show(car.crashed > 0 && this.blink(car) ? HAZARD : 0);
         if (car.crashed <= 0) this.recover(car, me);
         this.place(car, 0, dt);
         continue;
@@ -1086,6 +1108,8 @@ export class Traffic {
       const pitch = Math.atan2(z1 - z0, 2.5);
       car.steer = steer;
       car.pitch = pitch;
+      const side = toMe < SIGNAL_SEEN ? this.signal(car, stub) : 0;
+      car.lamps.show(side && this.blink(car) ? side : 0);
       if (phys) {
         // the tyres push towards what the driver wants; the solver handles whoever is in the way
         car.intent.speed = car.speed;

@@ -1,0 +1,66 @@
+/* The turn signals (SignalArrows.tsx): in the free corners over the speedometer. */
+.signal-arrows {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  width: 158px;
+  margin: -14px 0 -26px;
+  direction: ltr;
+}
+.signal-arrows button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  border-radius: 50%;
+  background: rgba(22, 24, 30, 0.85);
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+.signal-arrows svg {
+  width: 58%;
+  fill: rgba(255, 255, 255, 0.72);
+}
+.signal-arrows .on svg {
+  fill: #2f7d45;
+}
+.signal-arrows .lit {
+  border-color: #48ff7f;
+}
+.signal-arrows .lit svg {
+  fill: #48ff7f;
+  filter: drop-shadow(0 0 5px #48ff7f);
+}
+.signal-arrows .want {
+  border-color: #ffd23a;
+  animation: signal-want 0.9s ease-in-out infinite;
+}
+.signal-arrows .want svg {
+  fill: #ffd23a;
+}
+@keyframes signal-want {
+  50% {
+    box-shadow: 0 0 0 8px rgba(255, 210, 58, 0.45);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .signal-arrows .want {
+    animation: none;
+    box-shadow: 0 0 0 5px rgba(255, 210, 58, 0.45);
+  }
+}
+/* for the right thumb (the left one has the stick) */
+@media (pointer: coarse) {
+  .signal-arrows {
+    width: 176px;
+    margin: 0 0 -30px;
+  }
+  .signal-arrows button {
+    width: 58px;
+    height: 58px;
+  }
+}

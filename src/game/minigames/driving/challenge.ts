@@ -19,7 +19,13 @@ export interface Challenge {
   praise: number;
   /** seconds */
   time: number;
+  /**
+   * The rules it was driven by: 1 = before turn signals were judged, 2 = with them. A challenge is always
+   * answered by its own rules, so that an old result stays a fair one to beat.
+   */
+  rules: 1 | 2;
 }
+export const RULES_NOW = 2;
 
 /** the cars of the game; the code names a car by its place here, so new ones go at the end */
 export const DRIVE_CARS: readonly string[] = ['car-compact', 'car-family', 'car-mx5-2019', 'car-fiat500-2016', 'car-defender110-2020', 'car-taxi', 'car-pickup', 'minibus', 'moto-vespa'];
@@ -37,7 +43,7 @@ export function cleanName(text: unknown): string {
 }
 
 const SIZES: readonly RouteSize[] = ['short', 'medium', 'long'];
-const SHAPE = /^1\.([0-9a-z]{1,7})\.([0-2])\.([0-9a-z]{1,6})\.(\d{1,2})\.(\d{1,3})\.(\d{1,3})\.(\d{1,5})\.([A-Za-z0-9_-]{0,120})\.([0-9a-z]{1,4})$/;
+const SHAPE = /^([12])\.([0-9a-z]{1,7})\.([0-2])\.([0-9a-z]{1,6})\.(\d{1,2})\.(\d{1,3})\.(\d{1,3})\.(\d{1,5})\.([A-Za-z0-9_-]{0,120})\.([0-9a-z]{1,4})$/;
 export const MAX_SEED = 36 ** 4 - 1;
 
 /** catches a letter lost while copying (it proves nothing about who wrote it) */
@@ -58,7 +64,7 @@ function fromBase64(text: string): string {
 }
 
 export function encodeChallenge(c: Challenge): string {
-  const body = ['1', c.net.toString(36), SIZES.indexOf(c.size), c.seed.toString(36), Math.max(0, DRIVE_CARS.indexOf(c.car)), Math.round(c.score), Math.min(999, c.praise), Math.min(99999, Math.round(c.time)), toBase64(cleanName(c.name))].join('.');
+  const body = [c.rules, c.net.toString(36), SIZES.indexOf(c.size), c.seed.toString(36), Math.max(0, DRIVE_CARS.indexOf(c.car)), Math.round(c.score), Math.min(999, c.praise), Math.min(99999, Math.round(c.time)), toBase64(cleanName(c.name))].join('.');
   return `${body}.${check(body)}`;
 }
 
@@ -68,19 +74,19 @@ export function decodeChallenge(text: unknown): Challenge | null {
   const at = text.lastIndexOf('#drive=');
   const code = (at >= 0 ? text.slice(at + 7) : text).trim();
   const m = SHAPE.exec(code);
-  if (!m || check(code.slice(0, code.lastIndexOf('.'))) !== m[9]) return null;
-  const net = parseInt(m[1], 36);
-  const seed = parseInt(m[3], 36);
-  const car = DRIVE_CARS[Number(m[4])];
-  const score = Number(m[5]);
+  if (!m || check(code.slice(0, code.lastIndexOf('.'))) !== m[10]) return null;
+  const net = parseInt(m[2], 36);
+  const seed = parseInt(m[4], 36);
+  const car = DRIVE_CARS[Number(m[5])];
+  const score = Number(m[6]);
   if (net > 0xffffffff || seed < 1 || seed > MAX_SEED || !car || score > 100) return null;
   let name = '';
   try {
-    name = cleanName(fromBase64(m[8]));
+    name = cleanName(fromBase64(m[9]));
   } catch {
     return null;
   }
-  return { net, size: SIZES[Number(m[2])], seed, car, name: name || 'שחקן אחר', score, praise: Number(m[6]), time: Number(m[7]) };
+  return { net, size: SIZES[Number(m[3])], seed, car, name: name || 'שחקן אחר', score, praise: Number(m[7]), time: Number(m[8]), rules: m[1] === '1' ? 1 : 2 };
 }
 
 /** The link that opens the challenge in this installation of the game. */

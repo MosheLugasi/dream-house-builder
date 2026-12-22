@@ -11,7 +11,7 @@ import { roadQuery } from '../src/model/roads/query';
 import type { RoadKind, StreetEdge, StreetNode } from '../src/model/roads/types';
 import { drive } from './helpers/simDriver';
 
-const c: Challenge = { net: 853830784, size: 'medium', seed: 123456, car: 'car-family', name: 'דנה 7', score: 87, praise: 5, time: 243 };
+const c: Challenge = { net: 853830784, size: 'medium', seed: 123456, car: 'car-family', name: 'דנה 7', score: 87, praise: 5, time: 243, rules: 2 };
 
 describe('driving contest: challenges between computers', () => {
   it('a code brings back what was put in, also as a link', () => {
@@ -20,6 +20,14 @@ describe('driving contest: challenges between computers', () => {
     expect(decodeChallenge(code)).toEqual(c);
     expect(decodeChallenge(challengeLink(code, { origin: 'https://example.org', pathname: '/game/' }))).toEqual(c);
     expect(decodeChallenge(`  ${code}\n`)).toEqual(c);
+  });
+
+  it('a code from before the turn signals still opens, with the rules of its time', () => {
+    const now = encodeChallenge({ ...c, rules: 1 });
+    expect(now.startsWith('1.')).toBe(true);
+    expect(decodeChallenge(now)).toEqual({ ...c, rules: 1 });
+    expect(decodeChallenge('1.e4ck1s.0.2.1.88.3.95.16DXldei15Q.c6ax')).toMatchObject({ size: 'short', seed: 2, score: 88, rules: 1 });
+    expect(decodeChallenge(encodeChallenge(c).replace(/^2/, '3'))).toBeNull();
   });
 
   it('anything else is refused', () => {

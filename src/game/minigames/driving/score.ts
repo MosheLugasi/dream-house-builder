@@ -45,7 +45,7 @@ export const medalFor = (score: number): Medal | null => MEDALS.find((m) => scor
 
 export const TOPIC_NAME: Readonly<Record<Topic, { icon: string; name: string }>> = {
   speed: { icon: '⏱️', name: 'מהירות' },
-  lane: { icon: '🛣️', name: 'נתיב' },
+  lane: { icon: '🛣️', name: 'נתיב ואיתות' },
   signs: { icon: '🛑', name: 'תמרורים' },
   lights: { icon: '🚦', name: 'רמזורים' },
   safety: { icon: '🛡️', name: 'בטיחות' },
@@ -77,6 +77,9 @@ export const FAULT_TEXT: Readonly<Record<FaultCode, { now: string; tip: string }
   gap: { now: 'קרוב מדי לרכב שלפניכם', tip: 'שמרו מרחק: ספרו שתי שניות אחרי הרכב שלפניכם.' },
   brake: { now: 'בלימה חזקה', tip: 'שחררו את הגז מוקדם, ואז מספיקה בלימה קלה.' },
   swerve: { now: 'פנייה חדה מדי', tip: 'האטו לפני הפנייה, לא באמצע שלה.' },
+  'no-signal': { now: 'שכחתם לאותת לפני הפנייה', tip: 'לפני כל פנייה מאותתים: בחצים שליד מד המהירות, או במקשים ת (שמאלה) ו־ץ (ימינה).' },
+  'ring-signal': { now: 'יוצאים מהכיכר? מאותתים ימינה', tip: 'לפני שיוצאים מכיכר מאותתים ימינה, כך כולם יודעים לאן אתם נוסעים.' },
+  'lane-signal': { now: 'עוברים נתיב? קודם מאותתים', tip: 'לפני שעוברים לנתיב אחר מאותתים לצד שאליו עוברים.' },
 };
 export const PRAISE_TEXT: Readonly<Record<PraiseCode, string>> = {
   stop: 'עצירה מצוינת',
@@ -96,7 +99,10 @@ export class DriveTally {
   private given = 0;
 
   add(e: JudgeEvent): void {
-    if (e.kind === 'fault') {
+    if (e.kind === 'fault' && !e.points) {
+      // (only a reminder; it is worth a tip at the end)
+      this.codes[e.code] = this.codes[e.code] ?? 0;
+    } else if (e.kind === 'fault') {
       this.points[e.topic] += e.points;
       this.faults[e.topic]++;
       this.codes[e.code] = (this.codes[e.code] ?? 0) + 1;
