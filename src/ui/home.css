@@ -497,7 +497,7 @@
   }
   .furnish-panel:not(.trace-panel) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     column-gap: 10px;
   }
   .furnish-panel:not(.trace-panel) header,
@@ -516,7 +516,6 @@
     margin-top: 6px;
   }
   .furnish-panel:not(.trace-panel) footer {
-    max-width: 46vw;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;

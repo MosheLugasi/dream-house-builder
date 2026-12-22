@@ -9,6 +9,7 @@ import { FAMILIES, familyById, type Family } from '../game/residents/families';
 import { useFamily } from '../game/residents/store';
 import { happiness, type Happiness, type WishFix } from '../game/residents/wishes';
 import { BALCONY_STYLES } from '../model/balcony';
+import { getGraph, roomAt } from '../model/graph';
 import { houseFacts, type HouseFacts } from '../model/home/facts';
 import type { RoomKind } from '../model/home/roomKind';
 import { addLevel } from './actions';
@@ -52,7 +53,7 @@ export const fits = (facts: HouseFacts, f: Family): Happiness => happiness(facts
 export function grant(fix: WishFix): void {
   const st = useStore.getState();
   // the panel makes room for the plan, and is back when something was placed
-  if (fix.do !== 'level') useFamily.getState().set({ open: false, granting: true });
+  if (fix.do !== 'level') useFamily.getState().set({ open: false, granting: fix.do === 'item' ? (fix.outside ? 'out' : 'in') : 'other' });
   switch (fix.do) {
     case 'item':
       st.setTool({ type: 'furniture', catalogId: fix.id });
@@ -140,9 +141,23 @@ function celebrate(building: string, family: Family, before: Happiness, now: Hap
   useProgress.getState().setFlash(fresh.length === 1 ? `💝 משאלה התגשמה: ${fresh[0].wish.icon} ${fresh[0].wish.text}` : `💝 ${fresh.length} משאלות של ${family.name} התגשמו!`);
 }
 
+/** What was just placed for a wish stands on the wrong side of the wall: say so. */
+function misplaced(): boolean {
+  const where = useFamily.getState().granting;
+  const { selection: sel, project, levelIndex } = useStore.getState();
+  if (where === 'other' || sel?.kind !== 'furniture') return false;
+  const level = currentBuilding(project).levels[levelIndex];
+  const it = level?.furniture.find((f) => f.id === sel.id);
+  if (!it) return false;
+  const inside = !!roomAt(getGraph(level.walls), it);
+  if (inside === (where === 'in')) return false;
+  useProgress.getState().setFlash(inside ? '🌳 זה עומד בתוך הבית. גררו אותו החוצה לגינה' : '🏠 זה עומד מחוץ לבית. גררו אותו פנימה');
+  return true;
+}
+
 /** The panel that stepped aside is back (on a small screen its chip is enough: what was placed may still be moved). */
-function comeBack(): void {
-  useFamily.getState().set({ open: window.innerWidth >= 900, granting: false });
+function comeBack(open = true): void {
+  useFamily.getState().set({ open: open && window.innerWidth >= 900, granting: null });
 }
 
 /** Follow the building being edited while its editor is open (a moment after the last change). */
@@ -159,7 +174,9 @@ export function watchHome(): () => void {
   const settle = () => {
     if (!useFamily.getState().granting) return;
     setTimeout(() => {
-      if (useFamily.getState().granting && !useFurnish.getState().session && useStore.getState().tool.type === 'select') comeBack();
+      if (!useFamily.getState().granting || useFurnish.getState().session || useStore.getState().tool.type !== 'select') return;
+      // (what has to be dragged elsewhere must not lie under the panel)
+      comeBack(!misplaced());
     }, 700);
   };
   compute();

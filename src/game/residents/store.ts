@@ -4,8 +4,8 @@ import { create } from 'zustand';
 interface FamilyState {
   /** the panel is open */
   open: boolean;
-  /** a wish is being fulfilled right now (the panel stepped aside and comes back afterwards) */
-  granting: boolean;
+  /** a wish is being fulfilled right now, by something for indoors / outdoors (the panel stepped aside and comes back afterwards) */
+  granting: 'in' | 'out' | 'other' | null;
   /** building whose new family still has to say hello (the next visit) */
   welcome: string | null;
   /** wishes and dream homes already celebrated: `building:family:wish` */
@@ -15,7 +15,7 @@ interface FamilyState {
 
 export const useFamily = create<FamilyState>((set) => ({
   open: false,
-  granting: false,
+  granting: null,
   welcome: null,
   celebrated: new Set(),
   set: (patch) => set(patch),

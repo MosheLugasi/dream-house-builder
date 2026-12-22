@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { roomKindInfo, type RoomKind } from '../model/home/roomKind';
 import { getGraph, roomAt, styleOfRoom } from '../model/graph';
 import { STYLES, type FurnishStyle } from '../model/furnish/styles';
@@ -42,6 +42,10 @@ export default function FurnishPanel() {
   const ref = useRef<HTMLElement>(null);
   const open = !!s;
   useDock(ref, open);
+  // (on a narrow screen the rows scroll: what is chosen should be in sight)
+  useEffect(() => {
+    if (open) for (const el of ref.current?.querySelectorAll('.fp-row .on') ?? []) el.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }, [open, s?.point]);
   if (!s) return null;
   const toggle = (k: RoomKind) => {
     const has = s.kinds.includes(k);
