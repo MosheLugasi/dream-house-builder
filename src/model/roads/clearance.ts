@@ -223,3 +223,15 @@ function crosses(q: RoadQuery, scope: RoadScope, b: Building): boolean {
   return false;
 }
 
+
+/** Does a building (its ground floor) reach into a rectangle of the site? */
+export function buildingIn(b: Building, x0: number, y0: number, x1: number, y1: number): boolean {
+  const inside = (p: Vec2) => p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1;
+  for (const w of b.levels[0]?.walls ?? []) {
+    const A = toSite(b, w.a);
+    const B = toSite(b, w.b);
+    const n = Math.max(1, Math.ceil(Math.hypot(B.x - A.x, B.y - A.y)));
+    for (let k = 0; k <= n; k++) if (inside({ x: A.x + ((B.x - A.x) * k) / n, y: A.y + ((B.y - A.y) * k) / n })) return true;
+  }
+  return insideBuilding(b, { x: (x0 + x1) / 2, y: (y0 + y1) / 2 });
+}

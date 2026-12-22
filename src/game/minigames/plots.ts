@@ -1,4 +1,5 @@
 import { getFurniture } from '../../catalog';
+import { buildingIn } from '../../model/roads/clearance';
 import { buildTemplate } from '../../model/templates';
 import { newId, type Building, type FurnitureItem, type Project, type Vec2 } from '../../model/types';
 import type { MiniGameId } from './meta';
@@ -72,13 +73,13 @@ function districtRoads(): Array<[number, number]> {
   return out;
 }
 
-/** Add the district's streets (and their lamps) to a project if they are missing. */
+/** Add the district's streets (and their lamps) to a project if they are missing (never through a building). */
 export function ensureDistrictRoads(p: Project): void {
   const have = new Set(p.site.roads.map(([i, j]) => `${i},${j}`));
   const added: Array<[number, number]> = [];
   for (const c of districtRoads()) {
     const k = `${c[0]},${c[1]}`;
-    if (have.has(k)) continue;
+    if (have.has(k) || p.buildings.some((b) => buildingIn(b, c[0] * 10, c[1] * 10, c[0] * 10 + 10, c[1] * 10 + 10))) continue;
     have.add(k);
     p.site.roads.push(c);
     added.push(c);
@@ -118,6 +119,12 @@ export interface VenueBuilder {
   sign(x: number, y: number, rotation?: number): void;
   /** plot-local → site */
   toSite(x: number, y: number): Vec2;
+}
+
+/** The player's own buildings standing where a plot is. */
+export function buildingsOnPlot(p: Project, plotId: Plot['id']): Building[] {
+  const { x0, y0, w, h } = plotById(plotId);
+  return p.buildings.filter((b) => !b.id.startsWith('v-') && buildingIn(b, x0, y0, x0 + w, y0 + h));
 }
 
 const venuePrefix = (game: MiniGameId | 'missions') => `v-${game}-`;
