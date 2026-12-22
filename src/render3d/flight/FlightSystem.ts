@@ -137,7 +137,10 @@ export class FlightSystem implements FlightHooks {
   private hudT = 0;
   private bumpT = 0;
   private smokeT = 0;
+  /** of the aircraft being flown (0–1) */
   private damage = 0;
+  /** what the others that were flown before are left with (the damage is the aircraft's, not the pilot's) */
+  private damaged = new WeakMap<WalkVehicle, number>();
   private autoLanding = false;
   /** the take-off hint was shown in this run */
   private rotateTold = false;
@@ -186,6 +189,7 @@ export class FlightSystem implements FlightHooks {
     this.s.groundY = h.position.y;
     // the engine may still be turning (got out and back in)
     this.s.rpm = this.rig?.pose.rpm ?? 0;
+    this.damage = this.damaged.get(v) ?? 0;
     this.controls = { pitch: 0, roll: 0, yaw: 0, power: 0, brake: false };
     useFlight.getState().set({ active: true, kind: spec.kind, top: spec.vMax * 3.6, power: 0, autoLand: false, damage: this.damage, onGround: true });
     this.autoLanding = false;
@@ -218,6 +222,7 @@ export class FlightSystem implements FlightHooks {
       b.y0 = v.holder.position.y;
     }
     this.rig?.set({ airborne: false, landingLight: false, gear: 1 });
+    this.damaged.set(v, this.damage);
     this.v = null;
     this.s = null;
     this.rig = null;
@@ -409,8 +414,8 @@ export class FlightSystem implements FlightHooks {
     c.yaw = approach(c.yaw, yawIn, 4, dt);
     c.brake = k.has('Space');
     let power = st.power;
-    // damage: a little less power
-    if (this.damage > 0.3 && power > 1) power = Math.max(1, power - (this.damage > 0.7 ? 2 : 1));
+    // damage: a little less power, never so much that it cannot take off (on 3 a helicopter only hovers)
+    if (this.damage > 0.3 && power > 1) power--;
     // ---- the automatic landing
     if (this.autoLanding) {
       assist = 'easy';
