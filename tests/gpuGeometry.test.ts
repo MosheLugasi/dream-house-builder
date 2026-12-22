@@ -7,14 +7,22 @@ import { StaticBatches } from '../src/render3d/StaticBatches';
 /** Just the buffers of a WebGL 2 context, in memory. */
 class FakeGl {
   FLOAT = 5126; UNSIGNED_INT = 5125; INT = 5124; UNSIGNED_SHORT = 5123; SHORT = 5122; UNSIGNED_BYTE = 5121; BYTE = 5120;
-  COPY_READ_BUFFER = 1; COPY_WRITE_BUFFER = 2; STATIC_DRAW = 3;
+  COPY_READ_BUFFER = 1; COPY_WRITE_BUFFER = 2; STATIC_DRAW = 3; ELEMENT_ARRAY_BUFFER = 4; VERTEX_ARRAY_BINDING = 5;
+  vao: unknown = 'the renderer’s';
   bound: Record<number, any> = {};
   alive = new Set<any>();
   sent = 0;
   copied = 0;
   createBuffer(): any { const b = { bytes: new Uint8Array(0) }; this.alive.add(b); return b; }
   deleteBuffer(b: any): void { this.alive.delete(b); }
-  bindBuffer(t: number, b: any): void { this.bound[t] = b; }
+  getParameter(p: number): unknown { return p === this.VERTEX_ARRAY_BINDING ? this.vao : null; }
+  bindVertexArray(v: unknown): void { this.vao = v; }
+  /** (Chrome's rule: what a buffer is bound as first says whether it can ever be an index) */
+  bindBuffer(t: number, b: any): void {
+    if (t === this.ELEMENT_ARRAY_BUFFER && this.vao) throw new Error('the renderer’s vertex array object was changed');
+    if (b) b.first ??= t;
+    this.bound[t] = b;
+  }
   bufferData(t: number, n: number): void { this.bound[t].bytes = new Uint8Array(n); }
   bufferSubData(t: number, at: number, a: any, from: number, n: number): void {
     const src = new Uint8Array(a.buffer, a.byteOffset + from * a.BYTES_PER_ELEMENT, n * a.BYTES_PER_ELEMENT);
@@ -37,6 +45,7 @@ function read(b: CulledBatch, id: number, name: string, C: any): number[] {
   const ix = b.geometry.index as any;
   const I = ix.elementSize === 4 ? new Uint32Array(ix.buffer.bytes.buffer) : new Uint16Array(ix.buffer.bytes.buffer);
   const a = b.geometry.attributes[name] as any;
+  if (ix.buffer.first !== 4 || a.buffer.first === 4) throw new Error('INVALID_OPERATION');
   const V = new C(a.buffer.bytes.buffer);
   const out: number[] = [];
   for (let k = at.start; k < at.start + at.count; k++) for (let c = 0; c < a.itemSize; c++) out.push(V[I[k] * a.itemSize + c]);

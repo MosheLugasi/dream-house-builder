@@ -185,7 +185,7 @@ export class GpuGeometry {
       this.icap = Math.ceil(i * SPARE) + 192;
       // (65535 is the restart mark of 16-bit indices)
       this.wide = this.vcap > 65535;
-      this.index = this.buffer(this.icap * (this.wide ? 4 : 2));
+      this.index = this.buffer(this.icap * (this.wide ? 4 : 2), true);
       out = new THREE.BufferGeometry();
       this.dress(out);
       old.dispose();
@@ -200,10 +200,19 @@ export class GpuGeometry {
     return out;
   }
 
-  private buffer(bytes: number): WebGLBuffer {
+  private buffer(bytes: number, index = false): WebGLBuffer {
     // (the "copy" binding points are nobody else's: three's state stays as it is)
     const gl = this.gl;
     const b = gl.createBuffer()!;
+    if (index) {
+      // (a browser takes a buffer for an index only if it was bound as one first; that binding belongs to
+      // the vertex array object in use, so it is made without one)
+      const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null;
+      gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+      gl.bindVertexArray(vao);
+    }
     gl.bindBuffer(gl.COPY_WRITE_BUFFER, b);
     gl.bufferData(gl.COPY_WRITE_BUFFER, bytes, gl.STATIC_DRAW);
     return b;
