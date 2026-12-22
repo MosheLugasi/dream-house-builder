@@ -9,7 +9,7 @@ import { report, useProgress } from '../game/progress';
 import { underlay } from '../editor2d/underlay';
 import { listProjects } from '../io/storage';
 import { deletePicture, getPicture, pictureKeys, putPicture } from '../io/pictures';
-import { detectWalls, WORK } from '../model/trace/detect';
+import { detectWalls, skewOf, WORK, type GrayImage } from '../model/trace/detect';
 import { pictureToPlan, wallsToLevel, type PicturePlace } from '../model/trace/toLevel';
 import { getGraph } from '../model/graph';
 import type { Vec2 } from '../model/types';
@@ -87,6 +87,27 @@ async function read(file: Blob): Promise<{ picture: ImageBitmap; blob: Blob }> {
   full.close();
   const small = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.88));
   return { picture: await createImageBitmap(c), blob: small ?? file };
+}
+
+/** The picture as it lies on the plan, in gray, at `step` meters per pixel. */
+function gray(picture: CanvasImageSource, place: PicturePlace, step: number): GrayImage {
+  const c = Math.abs(Math.cos(place.rotation));
+  const s = Math.abs(Math.sin(place.rotation));
+  const canvas = document.createElement('canvas');
+  const w = (canvas.width = Math.max(1, Math.round(((place.w * c + place.h * s) * place.scale) / step)));
+  const h = (canvas.height = Math.max(1, Math.round(((place.w * s + place.h * c) * place.scale) / step)));
+  const g = canvas.getContext('2d', { willReadFrequently: true })!;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, w, h);
+  g.imageSmoothingQuality = 'high';
+  g.translate(w / 2, h / 2);
+  g.rotate(place.rotation);
+  g.scale(place.scale / step, place.scale / step);
+  g.drawImage(picture, -place.w / 2, -place.h / 2);
+  const rgba = g.getImageData(0, 0, w, h).data;
+  const data = new Uint8Array(w * h);
+  for (let i = 0; i < data.length; i++) data[i] = (rgba[i * 4] * 77 + rgba[i * 4 + 1] * 150 + rgba[i * 4 + 2] * 29) >> 8;
+  return { w, h, data };
 }
 
 export const useTrace = create<TraceState>((set, get) => {
@@ -189,28 +210,13 @@ export const useTrace = create<TraceState>((set, get) => {
       }
       set({ busy: true, confirm: false, message: '' });
       await new Promise((r) => setTimeout(r, 30));
-      // the picture, turned level, at the working resolution
-      const c = Math.abs(Math.cos(place.rotation));
-      const s = Math.abs(Math.sin(place.rotation));
-      const wm = (place.w * c + place.h * s) * place.scale;
-      const hm = (place.w * s + place.h * c) * place.scale;
-      const step = Math.max(WORK, Math.max(wm, hm) / 2600);
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(wm / step));
-      canvas.height = Math.max(1, Math.round(hm / step));
-      const g = canvas.getContext('2d', { willReadFrequently: true })!;
-      g.fillStyle = '#fff';
-      g.fillRect(0, 0, canvas.width, canvas.height);
-      g.imageSmoothingQuality = 'high';
-      g.translate(canvas.width / 2, canvas.height / 2);
-      g.rotate(place.rotation);
-      g.scale(place.scale / step, place.scale / step);
-      g.drawImage(picture, -place.w / 2, -place.h / 2);
-      const rgba = g.getImageData(0, 0, canvas.width, canvas.height).data;
-      const data = new Uint8Array(canvas.width * canvas.height);
-      for (let i = 0; i < data.length; i++) data[i] = (rgba[i * 4] * 77 + rgba[i * 4 + 1] * 150 + rgba[i * 4 + 2] * 29) >> 8;
-      const found = detectWalls({ w: canvas.width, h: canvas.height, data }, step);
-      const got = wallsToLevel(found, { x: place.x, y: place.y, rotation: 0, scale: step, w: canvas.width, h: canvas.height });
+      // a hand-drawn measuring line is never quite right: the walls themselves say what is level
+      const skew = skewOf(gray(picture, place, Math.max(place.w, place.h) * place.scale / 700));
+      const level: Place = { ...place, rotation: place.rotation - skew };
+      const step = Math.max(WORK, (Math.max(place.w, place.h) * place.scale) / 2600);
+      const img = gray(picture, level, step);
+      const found = detectWalls(img, step);
+      const got = wallsToLevel(found, { x: place.x, y: place.y, rotation: 0, scale: step, w: img.w, h: img.h });
       set({ busy: false });
       if (got.walls.length < 3) {
         set({ message: 'לא מצאנו כאן קירות (זה עובד כשהקירות מלאים בצבע כהה). אפשר לצייר מעל התמונה עם הכלי "חדר".' });
@@ -229,7 +235,7 @@ export const useTrace = create<TraceState>((set, get) => {
       audio.play('fanfare', { volume: 0.8 });
       const n = got.openings.length;
       set({ message: `🎉 מצאנו ${got.walls.length} קירות${n ? `, ${n} דלתות וחלונות` : ''} ו־${rooms} חדרים. מה שלא מדויק – גוררים ומתקנים.` });
-      replace({ opacity: Math.min(place.opacity, 0.45) });
+      replace({ rotation: level.rotation, opacity: Math.min(place.opacity, 0.45) });
     },
     drawOver: () => {
       set({ open: false, moving: false });

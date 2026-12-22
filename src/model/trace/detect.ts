@@ -54,6 +54,49 @@ export function inkThreshold(img: GrayImage): number {
   return Math.max(50, Math.min(190, at + 1));
 }
 
+/**
+ * How far a scan is from level, radians (positive: its lines run down to the right). Turned level, the ink
+ * gathers in few rows and columns; the turn with the sharpest rows and columns within ±`max` wins.
+ */
+export function skewOf(img: GrayImage, max = 0.09, threshold = inkThreshold(img)): number {
+  const { w, h, data } = img;
+  const pts: number[] = [];
+  let n = 0;
+  for (let i = 0; i < data.length; i++) if (data[i] < threshold) n++;
+  if (n < 200) return 0;
+  const every = Math.max(1, Math.floor(n / 24000));
+  let k = 0;
+  for (let i = 0; i < data.length; i++) if (data[i] < threshold && k++ % every === 0) pts.push(i % w, Math.floor(i / w));
+  const size = Math.ceil(Math.hypot(w, h)) * 2 + 4;
+  const rows = new Float64Array(size);
+  const cols = new Float64Array(size);
+  const sharp = (a: number): number => {
+    rows.fill(0);
+    cols.fill(0);
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    for (let i = 0; i < pts.length; i += 2) {
+      rows[Math.round(pts[i + 1] * c - pts[i] * s + size / 2)]++;
+      cols[Math.round(pts[i] * c + pts[i + 1] * s + size / 2)]++;
+    }
+    let sum = 0;
+    for (let i = 0; i < size; i++) sum += rows[i] * rows[i] + cols[i] * cols[i];
+    return sum;
+  };
+  let best = 0;
+  // (level already unless another turn is clearly better)
+  let top = sharp(0) * 1.02;
+  const search = (from: number, to: number, step: number) => {
+    for (let a = from; a <= to; a += step) {
+      const v = sharp(a);
+      if (v > top) [top, best] = [v, a];
+    }
+  };
+  search(-max, max, 0.005);
+  search(best - 0.005, best + 0.005, 0.001);
+  return best;
+}
+
 /** Lengths of the dark run each pixel belongs to, along rows (`horizontal`) or columns. */
 function runs(mask: Uint8Array, w: number, h: number, horizontal: boolean): Uint16Array {
   const out = new Uint16Array(w * h);

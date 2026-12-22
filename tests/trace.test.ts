@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectWalls, WORK, type GrayImage } from '../src/model/trace/detect';
+import { detectWalls, skewOf, WORK, type GrayImage } from '../src/model/trace/detect';
 import { pictureToPlan, planToPicture, wallsToLevel, type PicturePlace } from '../src/model/trace/toLevel';
 import { getGraph } from '../src/model/graph';
 import { buildTemplate } from '../src/model/templates';
@@ -105,6 +105,24 @@ describe('reading a floor plan from a picture', () => {
     const l = buildTemplate('house-family')!.levels[0];
     const { graph, want } = read(l, 45);
     expect(graph.rooms.length).toBe(want.rooms.length);
+  });
+
+  it('sees how far a scan is turned', () => {
+    const { img } = draw(buildTemplate('house-family')!.levels[0]);
+    const turned = (a: number): GrayImage => {
+      const data = new Uint8Array(img.data.length).fill(248);
+      const [c, s] = [Math.cos(a), Math.sin(a)];
+      for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
+        const [u, v] = [x - img.w / 2, y - img.h / 2];
+        const i = Math.round(u * c + v * s + img.w / 2);
+        const j = Math.round(-u * s + v * c + img.h / 2);
+        if (i >= 0 && j >= 0 && i < img.w && j < img.h) data[y * img.w + x] = img.data[j * img.w + i];
+      }
+      return { w: img.w, h: img.h, data };
+    };
+    expect(skewOf(img)).toBe(0);
+    for (const a of [-0.06, -0.02, 0.012, 0.045]) expect(Math.abs(skewOf(turned(a)) - a)).toBeLessThan(0.004);
+    expect(skewOf({ w: 50, h: 50, data: new Uint8Array(2500).fill(255) })).toBe(0);
   });
 
   it('finds nothing on a blank page, in text or in thin lines', () => {
