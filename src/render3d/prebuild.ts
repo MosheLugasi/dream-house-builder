@@ -197,11 +197,12 @@ export class Prebuilder {
         }, paused ? 2000 : 400);
         return;
       }
-      // at least one job per slot; another only while a good part of the slot is left
-      do {
+      // at least one job per slot; another only while a good part of the slot is left (a 3D view that opened
+      // since this slot was asked for may have built everything already)
+      for (let first = true; this.left && (first || deadline.timeRemaining() > 8); first = false) {
         this.next()!();
         this.done++;
-      } while (this.left && deadline.timeRemaining() > 8);
+      }
       this.schedule();
     });
   }

@@ -324,6 +324,24 @@ describe('prebuilding the 3D view', () => {
     // (running them needs a browser: the finishes draw their textures on canvases)
   });
 
+  it('an idle slot that comes when everything is built already does nothing', () => {
+    const g = globalThis as { requestIdleCallback?: unknown };
+    const before = g.requestIdleCallback;
+    let slot: ((d: { timeRemaining(): number }) => void) | null = null;
+    g.requestIdleCallback = (f: typeof slot) => ((slot = f), 1);
+    try {
+      const p = new Prebuilder();
+      p.listVehicles();
+      while (p.buildVehicles(1e9));
+      const done = p.done;
+      expect(slot).not.toBeNull();
+      slot!({ timeRemaining: () => 50 });
+      expect(p.done).toBe(done);
+    } finally {
+      g.requestIdleCallback = before;
+    }
+  });
+
   it('builds every vehicle once, first – or on demand while walk mode prepares', () => {
     const p = new Prebuilder();
     p.listVehicles();
