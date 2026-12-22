@@ -10,7 +10,7 @@ import { buildTemplate, TEMPLATES } from '../src/model/templates';
 import { levelElevation, newId, toSite, type Building, type FurnitureItem, type Level } from '../src/model/types';
 import { cover, onTile, RIM, Tiles } from '../src/render3d/photos/tiles';
 import { duplicateSelection } from '../src/store/actions';
-import { changePhoto, findFrame, framePlaced, hangHere, takeDown } from '../src/store/hangPhoto';
+import { changePhoto, findFrame, framePlaced, hangHere, takeDown, hangPhoto } from '../src/store/hangPhoto';
 import { cleanHung, photoIn, photoName, usePhotos, withHung } from '../src/store/photos';
 import { useStore } from '../src/store/store';
 
@@ -193,6 +193,24 @@ describe('hanging a photo', () => {
     expect(hangHere('ph_wide', { at: { x: 0, y: 0 }, floor: 0, look: { x: 0, y: 1 } })).toBe(false);
     expect(usePhotos.getState().holding).toBe('ph_wide');
     expect(hangHere('ph_wide', stand(3, 2, 0, -1))).toBe(true);
+    expect(usePhotos.getState().holding).toBeNull();
+  });
+
+  it('the hand is empty again when the tour ends, or with another tool while planning', () => {
+    const st = useStore.getState();
+    st.setMode('walk');
+    const outside = { at: { x: 0, y: 0 }, floor: 0, look: { x: 0, y: 1 } };
+    hangPhoto('ph_wide', outside);
+    hangPhoto('ph_wide', outside);
+    st.update((d) => void (d.name = 'x'));
+    expect(usePhotos.getState().holding).toBe('ph_wide');
+    st.setMode('site');
+    expect(usePhotos.getState().holding).toBeNull();
+    hangPhoto('ph_tall', null);
+    expect(useStore.getState().mode).toBe('plan');
+    expect(useStore.getState().tool).toEqual({ type: 'furniture', catalogId: PHOTO_FRAME });
+    expect(usePhotos.getState().holding).toBe('ph_tall');
+    st.setTool({ type: 'select' });
     expect(usePhotos.getState().holding).toBeNull();
   });
 

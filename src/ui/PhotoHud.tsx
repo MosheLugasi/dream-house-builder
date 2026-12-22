@@ -95,7 +95,6 @@ function FreshCard() {
 function InHand({ photo }: { photo: string }) {
   const info = usePhotos((s) => s.list?.find((p) => p.id === photo));
   const url = useBlobUrl(info?.thumb);
-  useEffect(() => () => usePhotos.setState((s) => (s.holding === photo ? { holding: null } : s)), [photo]);
   return (
     <div className="photo-hand" role="status">
       <img src={url} alt="" />

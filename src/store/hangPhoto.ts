@@ -32,6 +32,18 @@ export function standingIn(p: Pick<Project, 'buildings'>, me: Standing): { build
   return null;
 }
 
+let forget = () => {};
+/** The photo stays in the hand for as long as this holds. */
+function inHand(photo: string, holds: (s: ReturnType<typeof useStore.getState>) => boolean): void {
+  forget();
+  usePhotos.setState({ holding: photo, fresh: null, album: null });
+  forget = useStore.subscribe((s) => {
+    if (holds(s)) return;
+    forget();
+    if (usePhotos.getState().holding === photo) usePhotos.setState({ holding: null });
+  });
+}
+
 /** Hang it on the wall in front; false when there is none (the photo then stays in the hand). */
 export function hangHere(photo: string, me: Standing): boolean {
   const p = useStore.getState().project;
@@ -54,7 +66,7 @@ export function hangHere(photo: string, me: Standing): boolean {
       return true;
     }
   }
-  usePhotos.setState({ holding: photo, fresh: null, album: null });
+  inHand(photo, (s) => s.mode === 'walk');
   say(here ? 'כאן אין מקום על הקיר. עומדים מול קיר פנוי ולוחצים שוב' : 'נכנסים לבית, עומדים מול קיר ולוחצים שוב');
   return false;
 }
@@ -68,14 +80,9 @@ export function hangPhoto(photo: string, me: Standing | null): void {
   }
   // (from the map: into the house that was open last)
   if (st.scope !== 'building') st.setMode('plan');
-  usePhotos.setState({ holding: photo, fresh: null, album: null });
   useStore.getState().setTool({ type: 'furniture', catalogId: PHOTO_FRAME });
   // (another tool, Esc, another view: the photo goes back into the album)
-  const off = useStore.subscribe(({ tool }) => {
-    if (tool.type === 'furniture' && tool.catalogId === PHOTO_FRAME) return;
-    off();
-    if (usePhotos.getState().holding === photo) usePhotos.setState({ holding: null });
-  });
+  inHand(photo, ({ tool }) => tool.type === 'furniture' && tool.catalogId === PHOTO_FRAME);
   say('לוחצים על קיר כדי לתלות את התמונה');
 }
 
