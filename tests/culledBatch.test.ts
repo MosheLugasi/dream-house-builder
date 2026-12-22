@@ -95,10 +95,14 @@ describe('a batch that culls its instances cheaply', () => {
     const cam = camAt(0, 0, new THREE.Vector3(50, 0, 10));
     const sun = cam.clone();
     own.onBeforeShadow(null as any, own, cam, sun, own.geometry);
+    own.onBeforeRender(null as any, null as any, cam, own.geometry);
     own.setInstanceCount(120);
     own.onBeforeShadow(null as any, own, cam, sun, own.geometry);
     own.onBeforeRender(null as any, null as any, cam, own.geometry);
     expect((own as any)._indirectTexture.image.width).toBe(Math.ceil(Math.sqrt(120)));
+    // (the new, larger list has to go to the graphics card even though its contents are the same)
+    expect((own as any)._indirectTexture.version).toBeGreaterThan(0);
+    expect((own as any).shadowIds.version).toBeGreaterThan(0);
     expect((own as any)._multiDrawCount).toBeGreaterThan(0);
     for (let i = 0; i < 30; i++) own.setVisibleAt(i, false);
     expect(own.sees(cam)).toBe(false);

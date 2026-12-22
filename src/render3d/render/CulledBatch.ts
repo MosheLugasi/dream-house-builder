@@ -133,7 +133,8 @@ export class CulledBatch extends THREE.BatchedMesh {
       }
       n++;
     }
-    if (changed) {
+    // (a list made anew – the batch grew – is not on the graphics card yet, whatever it holds)
+    if (changed || t._indirectTexture.version === 0) {
       t._indirectTexture.needsUpdate = true;
       batchStats.uploads++;
     }
@@ -156,7 +157,6 @@ export class CulledBatch extends THREE.BatchedMesh {
       this.shadowIds?.dispose();
       if (!this.mainIds || this.mainIds.image.width !== size) this.mainIds = t._indirectTexture;
       this.shadowIds = new THREE.DataTexture(new Uint32Array(size * size) as unknown as Uint8Array<ArrayBuffer>, size, size, THREE.RedIntegerFormat, THREE.UnsignedIntType);
-      this.shadowIds.needsUpdate = true;
     }
     t._indirectTexture = this.shadowIds;
     this.look(shadowCamera, geometry);
