@@ -69,7 +69,7 @@ export default function FurnishPanel() {
           ✕
         </button>
       </header>
-      <div className="fp-row" role="group" aria-label="סגנון">
+      <div className="fp-row fp-styles" role="group" aria-label="סגנון">
         {STYLES.map((st) => (
           <StyleCard key={st.id} style={st} on={s.style === st.id} onPick={() => F.change({ style: st.id })} />
         ))}

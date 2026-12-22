@@ -363,7 +363,9 @@ export class Residents {
     const open = free(doing);
     const uses = DOINGS[doing].uses;
     // the best kind of place first (the piano before the desk), then rather one on this floor
-    const rank = (s: Spot): number => uses.findIndex((u) => s.fact.uses.has(u)) * 3 + (s.floor === p.floor ? 0 : 1) + Math.random() * 2;
+    // (and everybody to a bed of their own size)
+    const own = (s: Spot): number => (doing === 'sleep' && s.fact.uses.has(p.m.age === 'child' ? 'double-bed' : 'kids-bed') ? 4 : 0);
+    const rank = (s: Spot): number => uses.findIndex((u) => s.fact.uses.has(u)) * 3 + own(s) + (s.floor === p.floor ? 0 : 1) + Math.random() * 2;
     return open.map((s) => ({ s, r: rank(s) })).sort((a, b) => a.r - b.r)[0].s;
   }
 

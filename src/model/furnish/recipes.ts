@@ -3,7 +3,7 @@
  * flank the bed, chairs tuck under the table. Each function adds one group to a `Layout` and says
  * whether it found a place.
  */
-import { getFurniture } from '../../catalog';
+import { clampSize, getFurniture } from '../../catalog';
 import type { FurnitureDef } from '../../catalog/types';
 import { dot, sub } from '../geom';
 import { usesOf, type RoomKind } from '../home/roomKind';
@@ -581,7 +581,8 @@ export function curtains(L: Layout): void {
         L.solids.push(rect(c.x, c.y, w, dcur, rot));
       } else {
         const bw = Math.min(2.6, g.t1 - g.t0 + 0.12);
-        const h = Math.min(1.7, g.top - g.sill + 0.2);
+        // (pulled up: the day comes in under it)
+        const h = clampSize(blind, { h: Math.min(0.75, (g.top - g.sill) * 0.42) }).h;
         const el = Math.min(L.sp.height - h - 0.02, g.top + 0.12 - h);
         L.add(blind, at(blind.size.d), rot, { size: { w: bw, h }, elevation: Math.max(0, Math.round(el * 100) / 100) });
       }

@@ -488,3 +488,68 @@
     display: none;
   }
 }
+/* a phone held sideways: little height, so everything of the panel goes into two rows that scroll sideways */
+@media (max-height: 520px) {
+  .furnish-panel {
+    padding: 7px 10px;
+    border-radius: 13px;
+    bottom: 6px;
+  }
+  .furnish-panel:not(.trace-panel) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+  }
+  .furnish-panel:not(.trace-panel) header,
+  .furnish-panel:not(.trace-panel) .fp-styles {
+    grid-column: 1 / -1;
+  }
+  .furnish-panel header .btn {
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+  .furnish-panel h3 {
+    font-size: 14px;
+  }
+  .fp-row,
+  .furnish-panel footer {
+    margin-top: 6px;
+  }
+  .furnish-panel:not(.trace-panel) footer {
+    max-width: 46vw;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .furnish-panel footer .chip {
+    flex: none;
+    padding: 6px 10px;
+  }
+  .fp-style {
+    grid-template-columns: 34px auto;
+    align-items: center;
+    padding: 3px 8px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  .fp-kinds button {
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
+  .trace-text {
+    margin-top: 2px;
+    font-size: 12.5px;
+  }
+  .trace-row {
+    margin-top: 5px;
+  }
+  .stage:has(.furnish-panel) .level-bar {
+    display: none;
+  }
+  .family-dock.open {
+    top: 8px;
+    max-height: calc(100% - 16px);
+    z-index: 8;
+  }
+}
