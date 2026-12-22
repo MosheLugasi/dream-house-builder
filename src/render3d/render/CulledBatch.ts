@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GpuGeometry, type Piece } from './GpuGeometry';
+import { indoorView } from './indoorView';
 
 /**
  * A `BatchedMesh` that is cheap to look through. three's own one, for every batch and every pass, takes
@@ -92,6 +93,9 @@ export const batchStats = { uploads: 0, passes: 0, empty: 0 };
 export class CulledBatch extends THREE.BatchedMesh {
   /** world-space bounding sphere per instance: x, y, z, r */
   private spheres = new Float32Array(64);
+  /** the main picture leaves an instance out from this far (m; 0: never) × `farScale` */
+  private fars: Float32Array | null = null;
+  farScale = 1;
   /** the list of the shadow maps (made when the batch first casts) */
   private shadowIds: THREE.DataTexture | null = null;
   private mainIds: THREE.DataTexture | null = null;
@@ -203,21 +207,60 @@ export class CulledBatch extends THREE.BatchedMesh {
     s[k + 3] = radius;
   }
 
-  /**
-   * Is any instance in the camera's view (`all`: hidden ones too)? An empty list would still cost a pass
-   * the batch's program and uniforms.
-   */
-  sees(camera: THREE.Camera, all = false): boolean {
-    setPlanes(camera);
-    const info = (this as unknown as Internals)._instanceInfo;
+  setFarAt(id: number, far: number): void {
+    if (!this.fars || id >= this.fars.length) {
+      const more = new Float32Array(Math.max(16, id * 2));
+      if (this.fars) more.set(this.fars);
+      this.fars = more;
+    }
+    this.fars[id] = far;
+  }
+
+  private tooFar(i: number, camera: THREE.Camera): boolean {
+    const far = this.fars![i] * this.farScale;
+    if (!far) return false;
+    const e = camera.matrixWorld.elements;
     const s = this.spheres;
-    for (let i = 0, l = info.length; i < l; i++) if ((all || info[i].visible) && info[i].active && inside(s, i * 4)) return true;
+    const x = s[i * 4] - e[12];
+    const y = s[i * 4 + 1] - e[13];
+    const z = s[i * 4 + 2] - e[14];
+    return x * x + y * y + z * z > far * far;
+  }
+
+  /** Does any instance (hidden or not) reach into the sphere? */
+  near(sphere: THREE.Sphere): boolean {
+    const { x, y, z } = sphere.center;
+    const s = this.spheres;
+    for (let k = 0, l = (this as unknown as Internals)._instanceInfo.length * 4; k < l; k += 4) {
+      const r = s[k + 3] + sphere.radius;
+      if ((s[k] - x) ** 2 + (s[k + 1] - y) ** 2 + (s[k + 2] - z) ** 2 < r * r) return true;
+    }
     return false;
   }
 
-  private look(camera: THREE.Camera, geometry: THREE.BufferGeometry): void {
+  /**
+   * Is any instance in the camera's view (`all`: hidden ones too; `main`: for the picture itself – not behind
+   * the walls of the room the camera is in, not too far)? An empty list would still cost a pass the batch's program and uniforms.
+   */
+  sees(camera: THREE.Camera, all = false, main = false): boolean {
+    setPlanes(camera);
+    const walls = main && indoorView.now ? indoorView : null;
+    const far = main && !!this.fars;
+    const info = (this as unknown as Internals)._instanceInfo;
+    const s = this.spheres;
+    for (let i = 0, l = info.length; i < l; i++) {
+      if (!((all || info[i].visible) && info[i].active && inside(s, i * 4))) continue;
+      if (far && this.tooFar(i, camera)) continue;
+      if (!walls || walls.sees(s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3])) return true;
+    }
+    return false;
+  }
+
+  private look(camera: THREE.Camera, geometry: THREE.BufferGeometry, main: boolean): void {
     const t = this as unknown as Internals;
     setPlanes(camera);
+    const walls = main && indoorView.now ? indoorView : null;
+    const far = main && !!this.fars;
     batchStats.passes++;
     const info = t._instanceInfo;
     const geos = t._geometryInfo;
@@ -232,6 +275,8 @@ export class CulledBatch extends THREE.BatchedMesh {
       const it = info[i];
       if (!it.visible || !it.active) continue;
       if (!inside(s, i * 4)) continue;
+      if (far && this.tooFar(i, camera)) continue;
+      if (walls && !walls.sees(s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3])) continue;
       const g = geos[it.geometryIndex];
       starts[n] = g.start * bytes;
       counts[n] = g.count;
@@ -255,7 +300,7 @@ export class CulledBatch extends THREE.BatchedMesh {
   override onBeforeRender = (_r: THREE.WebGLRenderer, _s: THREE.Scene, camera: THREE.Camera, geometry: THREE.BufferGeometry, _m?: THREE.Material): void => {
     const t = this as unknown as Internals;
     if (this.mainIds) t._indirectTexture = this.mainIds;
-    this.look(camera, geometry);
+    this.look(camera, geometry, true);
   };
 
   override onBeforeShadow = (_r: THREE.WebGLRenderer, _o: THREE.Object3D, _c: THREE.Camera, shadowCamera: THREE.Camera, geometry: THREE.BufferGeometry): void => {
@@ -267,7 +312,7 @@ export class CulledBatch extends THREE.BatchedMesh {
       this.shadowIds = new THREE.DataTexture(new Uint32Array(size * size) as unknown as Uint8Array<ArrayBuffer>, size, size, THREE.RedIntegerFormat, THREE.UnsignedIntType);
     }
     t._indirectTexture = this.shadowIds;
-    this.look(shadowCamera, geometry);
+    this.look(shadowCamera, geometry, false);
   };
 
   /** Draw it `layer` steps behind in depth, as `buildSite.ts#setDepthLayer` does for a mesh. */

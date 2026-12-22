@@ -26,6 +26,7 @@ import { acquireHumanMaterials, releaseHumanMaterials } from './character/human/
 import { type PropParts, buildProp, disposeProp } from './character/props';
 import { specOf } from './character/spec';
 import { FACE_COUNT, SHOE_STYLE_OPTIONS, modestLook } from './character/options';
+import { indoorView } from './render/indoorView';
 
 export { DEFAULT_LOOK } from './characterTypes';
 export type { Activity, BodyBuildStyle, CharacterLook, CharacterMotion, Gesture, HairStyle, LegacyLook, Pose, Prop, VehicleRig } from './characterTypes';
@@ -487,6 +488,12 @@ export class Character {
     // the pose changes every frame: keep the generous static bounds of the geometry
     mesh.boundingSphere = geometry.boundingSphere!.clone();
     mesh.boundingBox = geometry.boundingBox!.clone();
+    // (behind the walls of the room the camera is in: up to nine draw calls each)
+    mesh.intersectsFrustum = function (frustum) {
+      const e = this.matrixWorld.elements;
+      if (indoorView.listing && !indoorView.sees(e[12], e[13] + 0.9, e[14], 1.6)) return false;
+      return THREE.SkinnedMesh.prototype.intersectsFrustum.call(this, frustum);
+    };
     // optional stature: scale the body type uniformly
     const h = this.look.height;
     this.scale = h && Number.isFinite(h) ? THREE.MathUtils.clamp(h / bb.spec.H, 0.7, 1.35) : 1;

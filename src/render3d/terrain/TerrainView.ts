@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CHUNK_N, TERRAIN_CHUNK, lakeDist, type TerrainField } from '../../model/terrain/field';
 import { waterMaterial } from '../effects';
+import type { Offstage } from '../render/indoorView';
 import { ChunkPool } from './ChunkPool';
 import { TerrainMaterial } from './TerrainMaterial';
 import { FOREST_RANGES, TerrainForest } from './TerrainForest';
@@ -255,6 +256,13 @@ export class TerrainView {
     for (const m of this.water) this.group.add(m);
     this.forest.setField(field, list);
     this.changed = true;
+  }
+
+  /** Before a picture is drawn: what of it has no part in it (a level of detail without trees, chunks that are all out of view). */
+  leaveOut(camera: THREE.Camera, off: Offstage): void {
+    if (!this.field) return;
+    for (const p of [this.coarse, this.fine]) if (p && p.mesh.visible && !p.mesh.sees(camera, false, true)) off.hide(p.mesh);
+    for (const m of this.forest.group.children) if ((m as THREE.InstancedMesh).count === 0) off.hide(m);
   }
 
   private clear(): void {

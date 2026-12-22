@@ -378,16 +378,31 @@ export class StaticBatches {
     napClock.wake = true;
   }
 
+  /** Batches made elsewhere, of things that are no items (the streets' furniture): sent, culled and kept out of shadow maps like the others. */
+  private guests = new Map<CulledBatch, { sphere: THREE.Sphere; casts: boolean }>();
+
+  addGuest(mesh: CulledBatch): void {
+    mesh.computeBoundingSphere();
+    mesh.frustumCulled = true;
+    this.guests.set(mesh, { sphere: mesh.boundingSphere!.clone(), casts: mesh.castShadow });
+    this.onCreate?.(mesh as unknown as THREE.BatchedMesh);
+  }
+
+  removeGuest(mesh: CulledBatch): void {
+    this.guests.delete(mesh);
+  }
+
   /** The graphics card lost everything it had (the browser gave its memory to somebody else): send it again. */
   restore(): void {
     for (const b of this.batches.values()) b.mesh.forget();
+    for (const m of this.guests.keys()) m.forget();
   }
 
   /** bytes of geometry the batches hold on the graphics card, and use (diagnostics) */
   gpuBytes(): { held: number; used: number } {
     const sum = { held: 0, used: 0 };
-    for (const b of this.batches.values()) {
-      const n = b.mesh.gpuBytes;
+    for (const mesh of [...[...this.batches.values()].map((b) => b.mesh), ...this.guests.keys()]) {
+      const n = mesh.gpuBytes;
       sum.held += n.held;
       sum.used += n.used;
     }
@@ -655,6 +670,11 @@ export class StaticBatches {
       if (b.mesh.castShadow !== cast) b.mesh.castShadow = cast;
       if (cast && b.mesh.visible) n++;
     }
+    for (const [mesh, g] of this.guests) {
+      const cast = g.casts && volumes.some((v) => ('camera' in v ? mesh.sees(v.camera, true) : mesh.near(v.sphere)));
+      if (mesh.castShadow !== cast) mesh.castShadow = cast;
+      if (cast) n++;
+    }
     this.shadowBatches = n;
   }
 
@@ -760,8 +780,16 @@ export class StaticBatches {
       if (b.mesh.visible !== on) b.mesh.visible = on;
       // (nothing of it in view, and no shadow map wants it: the renderer passes it by. Not `visible`: a new
       // batch behind the camera still gets its shader prepared, see ShaderWarmup)
-      const wanted = on && (b.mesh.castShadow || b.mesh.sees(camera));
+      // (one that only casts a shadow into the picture: found by the shadow maps alone, see `forShadows`)
+      const wanted = on && b.mesh.sees(camera, false, true);
       b.mesh.boundingSphere = wanted ? b.sphere : NOWHERE;
+      if (wanted) drawn++;
+    }
+    for (const [mesh, g] of this.guests) {
+      mesh.flush();
+      mesh.farScale = this.lodScale;
+      const wanted = mesh.sees(camera, false, true);
+      mesh.boundingSphere = wanted ? g.sphere : NOWHERE;
       if (wanted) drawn++;
     }
     st.meshes = this.total.shown;
@@ -769,6 +797,12 @@ export class StaticBatches {
     st.batches = drawn;
     napClock.frame++;
     napClock.wake = false;
+  }
+
+  /** The renderer has listed what the camera sees and turns to the shadow maps: what casts one is found again. */
+  forShadows(): void {
+    for (const b of this.batches.values()) if (b.mesh.castShadow && b.shown > 0) b.mesh.boundingSphere = b.sphere;
+    for (const [mesh, g] of this.guests) if (mesh.castShadow) mesh.boundingSphere = g.sphere;
   }
 
   /** Before the renderer looks for what to draw: until `endRender` it sees only the items that draw something by themselves. */

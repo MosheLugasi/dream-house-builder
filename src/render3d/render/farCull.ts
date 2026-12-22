@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Quality } from '../../store/quality';
+import { indoorView } from './indoorView';
 import { Nap, napOf, setNap } from './napping';
 
 /**
@@ -46,7 +47,7 @@ export interface CullEntry {
   obj: THREE.Object3D;
   /** bounding radius (m) */
   r: number;
-  /** never hidden nearer than this (m) */
+  /** never hidden nearer than this (m; Infinity: only behind the walls of a room) */
   minDist: number;
   /** where it is, for an object that never moves and whose origin is not its middle (world; else its matrixWorld) */
   center?: THREE.Vector3;
@@ -69,6 +70,8 @@ interface Entry extends CullEntry {
 const MARK = 'farCulled';
 const now: () => number = typeof performance !== 'undefined' ? () => performance.now() : () => Date.now();
 const DETAIL = 'farDetail';
+/** from this far (m) an object behind the walls of the room the camera is in is not drawn; nearer, its shadow may fall into the picture */
+const WALL_DIST = 30;
 
 /** the stand-in replaces the object's own meshes when it is this many times the cull size on screen */
 export const PROXY_FACTOR = 5;
@@ -191,13 +194,14 @@ export class FarCuller {
       if (this.at >= n) this.at = 0;
       const e = list[this.at++];
       const o = e.obj;
-      let d: number;
-      if (e.center) d = e.center.distanceTo(eye);
-      else {
-        const m = o.matrixWorld.elements;
-        d = Math.hypot(m[12] - eye.x, m[13] - eye.y, m[14] - eye.z);
-      }
-      const far = d > farLimit(e.r, theta, e.minDist) * (e.hidden ? 0.92 : 1);
+      const m = o.matrixWorld.elements;
+      const x = e.center ? e.center.x : m[12];
+      const y = e.center ? e.center.y : m[13];
+      const z = e.center ? e.center.z : m[14];
+      const d = Math.hypot(x - eye.x, y - eye.y, z - eye.z);
+      // (an object's origin is at its foot: twice its radius holds all of it)
+      const behind = indoorView.on && d - e.r > WALL_DIST && !indoorView.sees(x, y, z, e.center ? e.r : e.r * 2);
+      const far = behind || d > farLimit(e.r, theta, e.minDist) * (e.hidden ? 0.92 : 1);
       if (far) {
         if (!e.hidden && o.visible && !o.userData[MARK]) {
           o.visible = false;

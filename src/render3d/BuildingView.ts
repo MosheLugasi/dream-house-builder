@@ -42,6 +42,11 @@ export function stairRects(level: Level): OrientedRect[] {
 
 const sameKey = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
 
+/** the middles of the holes to the floor above: stairs and lifts (render/indoorView.ts) */
+export function wayUp(level: Level, index: number, levels: readonly Level[]): { x: number; y: number }[] {
+  return [...stairRects(level), ...liftHoles(levels, index).ceiling];
+}
+
 /** The 3D representation of one building: every level's architecture and furniture, plus the roof. */
 export class BuildingView {
   readonly group = new NapGroup();
