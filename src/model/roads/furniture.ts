@@ -1,4 +1,4 @@
-import { groupOf, lineAt, type EdgeEnd, type EdgeGeom, type JunctionGeom } from './geometry';
+import { besideArm, groupOf, lineAt, type EdgeEnd, type EdgeGeom, type JunctionGeom } from './geometry';
 import type { RoadQuery } from './query';
 
 /**
@@ -74,7 +74,8 @@ export function hashStr(s: string, salt = 0): number {
   return (h >>> 0) / 4294967296;
 }
 
-const at = (j: { x: number; y: number }, e: EdgeEnd, t: number, off: number) => ({ x: j.x + e.dx * t - e.dy * off, y: j.y + e.dy * t + e.dx * off });
+/** (along the road as it runs: on a curve, straight out from the junction may be the middle of its lanes) */
+const at = (_j: unknown, e: EdgeEnd, t: number, off: number) => besideArm(e, t, off);
 
 export function roadFurniture(q: RoadQuery): RoadFurniture {
   const g = q.geom;
@@ -83,8 +84,9 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
   const taken: Array<[number, number, number]> = [];
   const free = (x: number, y: number, r: number) => taken.every(([tx, ty, tr]) => Math.hypot(tx - x, ty - y) > r + tr);
   const take = (x: number, y: number, r: number) => taken.push([x, y, r]);
-  /** a spot on a sidewalk / median of this edge, not on another road's asphalt */
-  const clear = (e: EdgeGeom, x: number, y: number, z: number) => !q.onOtherAsphalt(e, x, y, z) && !onJunction(g.junctions, x, y);
+  /** a spot on a sidewalk / median of this edge, not on another road's asphalt (grid streets too) */
+  // (nor up through a bridge that passes over)
+  const clear = (e: EdgeGeom, x: number, y: number, z: number) => !q.onOtherAsphalt(e, x, y, z) && !onJunction(g.junctions, x, y) && !q.hits(x, y).some((h) => h.z > z + 1);
 
   // ---- traffic lights and signs at junctions (first: they own the corners)
   for (const j of g.junctions) {
@@ -93,12 +95,15 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
         const sp = e.edge.spec;
         // entries: give way + roundabout sign on the right of the incoming traffic
         if (!incoming(e)) continue;
+        const here = (kind: SignKind, p: { x: number; y: number }) => {
+          if (q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) return;
+          out.signs.push({ kind, x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy });
+          take(p.x, p.y, 0.8);
+        };
         const p = at(j, e, e.trim + 3, -(e.aL + Math.min(1.2, sp.sidewalk * 0.6 || 0.6)));
-        out.signs.push({ kind: 'yield', x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy });
+        here('yield', p);
         const p2 = at(j, e, e.trim + 9, -(e.aL + Math.min(1.2, sp.sidewalk * 0.6 || 0.6)));
-        out.signs.push({ kind: 'roundabout', x: p2.x, y: p2.y, z: j.z, fx: e.dx, fy: e.dy });
-        take(p.x, p.y, 0.8);
-        take(p2.x, p2.y, 0.8);
+        here('roundabout', p2);
       }
       // an olive tree on the island and bushes around it
       if (j.ring && j.ring.island > 3.5) {
@@ -118,6 +123,7 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
       const sp = e.edge.spec;
       const side = -(e.aL + (sp.sidewalk > 0 ? Math.min(0.9, sp.sidewalk * 0.4) : 0.7));
       const p = at(j, e, e.trim + 4.6, side);
+      if (q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) continue;
       if (j.signals) {
         const lanesW = e.aL - (sp.median?.half ?? 0);
         out.signals.push({ x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy, group: groupOf(j, e), arm: sp.lanes.length >= 4 || lanesW > 5 ? Math.max(2.5, lanesW * 0.75) : 0 });
@@ -131,6 +137,7 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
     for (const e of j.ends) {
       if (!e.edge.spec.oneWay || outgoing(e)) continue;
       const p = at(j, e, e.trim + 1.5, e.aR + Math.min(0.9, e.edge.spec.sidewalk * 0.45 || 0.6));
+      if (q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) continue;
       out.signs.push({ kind: 'no-entry', x: p.x, y: p.y, z: j.z, fx: -e.dx, fy: -e.dy });
       take(p.x, p.y, 0.8);
     }
@@ -152,7 +159,8 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
         const rx = -p.ty;
         const ry = p.tx;
         if (sp.median) {
-          // double-headed lamps in the median
+          // double-headed lamps in the median (which starts where the road has widened out of a grid street)
+          if (s < e.mouthA + 1.5 || s > e.len - e.mouthB - 1.5) continue;
           if (!clear(e, p.x, p.y, p.z) || !free(p.x, p.y, 1)) continue;
           out.lamps.push({ x: p.x, y: p.y, z: p.z + (sp.median.kind === 'grass' ? 0.16 : 0.82), ax: rx, ay: ry, double: true });
           take(p.x, p.y, 1);
@@ -174,7 +182,8 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
       const n = Math.floor(L / 13);
       for (let k = 0; k < n; k++) {
         const s = s0 + 6.5 + k * 13;
-        if (s > s1 - 6) break;
+        if (s > s1 - 6 || s > e.len - e.mouthB - 2) break;
+        if (s < e.mouthA + 2) continue;
         const p = lineAt(e.body, s);
         if (!free(p.x, p.y, 2.2) || !clear(e, p.x, p.y, p.z) || p.z > 0.3) continue;
         out.trees.push({ catalogId: 'palm-tree', x: p.x, y: p.y, z: p.z + 0.16, rotation: hashStr(e.id, k) * 6.28 });

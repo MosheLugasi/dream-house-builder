@@ -4,7 +4,8 @@ import { newId, type Building, type Level, type Project } from '../model/types';
 import type { RoadKind } from '../model/roads/types';
 import { emptyProject } from '../model/defaults';
 import { sampleProject } from '../model/neighborhood';
-import { changedElsewhere, isStored, loadCurrentProject, loadProject, lostOwnSave, saveProject, watchOtherTabs } from '../io/storage';
+import { useProgress } from '../game/progress';
+import { changedElsewhere, isStored, loadCurrentProject, loadProject, lostOwnSave, saveProject, storedDiffers, watchOtherTabs } from '../io/storage';
 import { loadQuality, loadQualityChoice, type Quality } from './quality';
 
 export type Mode = 'site' | 'plan' | 'view3d' | 'walk';
@@ -95,6 +96,15 @@ function initialProject(): Project {
   return loadCurrentProject() ?? sampleProject();
 }
 
+/** Undo / redo may add or take away buildings and floors: stay with the building and floor being edited. */
+function sameBuilding(from: Project, to: Project): Pick<State, 'buildingIndex' | 'levelIndex'> {
+  const { buildingIndex, levelIndex } = useStore.getState();
+  const id = from.buildings[Math.min(buildingIndex, from.buildings.length - 1)]?.id;
+  const at = to.buildings.findIndex((b) => b.id === id);
+  const index = at < 0 ? Math.min(buildingIndex, to.buildings.length - 1) : at;
+  return { buildingIndex: index, levelIndex: at < 0 ? 0 : Math.min(levelIndex, to.buildings[index].levels.length - 1) };
+}
+
 export const useStore = create<State>((set, get) => ({
   project: initialProject(),
   past: [],
@@ -129,11 +139,12 @@ export const useStore = create<State>((set, get) => ({
   },
   update: (fn, opts) => {
     const { project, past } = get();
-    const next = produce(project, (d) => {
-      fn(d);
+    // (nothing changed: no undo step, or "undo" would seem dead)
+    const changed = produce(project, (d) => void fn(d));
+    if (changed === project) return;
+    const next = produce(changed, (d) => {
       d.updatedAt = Date.now();
     });
-    if (next === project) return;
     if (opts?.transient) set({ project: next });
     else set({ project: next, past: [...past, project].slice(-MAX_HISTORY), future: [] });
   },
@@ -143,14 +154,18 @@ export const useStore = create<State>((set, get) => ({
     set({ past: [...past, project].slice(-MAX_HISTORY), future: [] });
   },
   undo: () => {
-    const { project, past, future } = get();
-    if (!past.length) return;
-    set({ project: past[past.length - 1], past: past.slice(0, -1), future: [project, ...future], selection: null });
+    const { project, future } = get();
+    let past = get().past;
+    // (a gesture that was begun but changed nothing left a step identical to now)
+    while (past.length && past[past.length - 1] === project) past = past.slice(0, -1);
+    if (!past.length) return set({ past });
+    const to = past[past.length - 1];
+    set({ project: to, past: past.slice(0, -1), future: [project, ...future], selection: null, ...sameBuilding(project, to) });
   },
   redo: () => {
     const { project, past, future } = get();
     if (!future.length) return;
-    set({ project: future[0], past: [...past, project], future: future.slice(1), selection: null });
+    set({ project: future[0], past: [...past, project], future: future.slice(1), selection: null, ...sameBuilding(project, future[0]) });
   },
   loadProject: (project) =>
     set({ project, past: [], future: [], selection: null, levelIndex: 0, buildingIndex: 0, tool: { type: 'select' } }),
@@ -177,6 +192,9 @@ export function newProject(kind: 'empty' | 'sample'): void {
 // tab). When another tab saves the project this tab has open, a tab without unsaved changes simply
 // shows the newer version; if both tabs changed it, this tab keeps its work as a copy.
 
+/** (a message on every screen: the hint line belongs to the 3D view and changes all the time in walk mode) */
+const tell = (text: string): void => useProgress.getState().setFlash(text);
+
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Save the open project now if this tab changed it. */
@@ -187,7 +205,18 @@ export function flushSave(): void {
   if (isStored(project)) return;
   const r = saveProject(project);
   if (r === 'conflict') keepAsCopy();
-  else if (r === 'failed') useStore.getState().setHint('⚠️ לא הצלחנו לשמור בדפדפן (אולי אין מקום). כדאי לגבות לקובץ בכפתור "גיבוי לקובץ".');
+  else if (r === 'failed') tell('⚠️ לא הצלחנו לשמור בדפדפן (אולי אין מקום). כדאי לגבות לקובץ בכפתור "גיבוי לקובץ".');
+}
+
+/**
+ * Open a backup file. When the browser holds another version of the same project (work done since the backup),
+ * that version stays as it is and the file opens as a copy next to it. Returns the name it opened under.
+ */
+export function openBackup(file: Project): string {
+  flushSave();
+  const project = storedDiffers(file) ? { ...file, id: newId('prj'), name: `${file.name} (מגיבוי)` } : file;
+  useStore.getState().loadProject(project);
+  return project.name;
 }
 
 /** Both this tab and another one changed the project: keep this tab's version under a new id. */
@@ -199,7 +228,7 @@ function keepAsCopy(): void {
   const copy = fix(project);
   useStore.setState({ project: copy, past: past.map(fix), future: future.map(fix) });
   saveProject(copy);
-  useStore.getState().setHint(`הפרויקט שונה גם בלשונית אחרת – השינויים שלכם נשמרו בעותק "${name}"`);
+  tell(`הפרויקט שונה גם בלשונית אחרת – השינויים שלכם נשמרו בעותק "${name}"`);
 }
 
 useStore.subscribe((state, prev) => {

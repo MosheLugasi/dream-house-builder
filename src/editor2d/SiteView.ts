@@ -1,3 +1,4 @@
+import { FirstTouch } from './firstTouch';
 import { getFurniture, itemSize, resolveColors } from '../catalog';
 import { finishes } from '../materials/finishes';
 import { rotate, snapTo, sub } from '../model/geom';
@@ -9,7 +10,7 @@ import { addArea, addBuilding, addProp, deleteSelection, setRoad, updateArea, up
 import { useStore, type Selection } from '../store/store';
 import { useVehicles } from '../store/vehicles';
 import { nearestEdge, nearestNode } from '../model/roads/edit';
-import { bendStreet, deleteStreet, drawStreet, moveStreetNode, roundaboutAt, streetTarget, type StreetTarget } from '../store/streetActions';
+import { bendStreet, deleteStreet, drawStreet, makeWay, moveStreetNode, roundaboutAt, streetChanged, streetTarget, type StreetTarget } from '../store/streetActions';
 import { drawStreetNames, drawStreets, drawStreetSelection, streetHandle } from './streets2d';
 import { drawTerrainLines, terrainMap } from './terrainMap';
 import { roadQuery } from '../model/roads/query';
@@ -20,7 +21,7 @@ type Drag =
   | { kind: 'rotate'; id: string; moved: boolean }
   | { kind: 'building'; id: string; grab: Vec2; moved: boolean }
   | { kind: 'area-move'; id: string; grab: Vec2; moved: boolean }
-  | { kind: 'road'; on: boolean; started: boolean }
+  | { kind: 'road'; on: boolean; started: boolean; cells: Set<string> }
   | { kind: 'bend'; id: string; moved: boolean }
   | { kind: 'street-node'; id: string; moved: boolean }
   | { kind: 'area'; start: Vec2 };
@@ -71,6 +72,7 @@ export class SiteView {
   private height = 0;
   private drag: Drag | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
+  private readonly firstTouch = new FirstTouch();
   private pinch: { d: number; cx: number; cy: number } | null = null;
   private cursor: Vec2 = { x: 0, y: 0 };
   private cursorOn = false;
@@ -281,7 +283,8 @@ export class SiteView {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.state().mode !== 'site') return;
     const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    // (Ctrl+R reloads the page: it does not turn what is selected first)
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey) return;
     if (e.code === 'Space') {
       this.spaceDown = true;
       e.preventDefault();
@@ -351,11 +354,14 @@ export class SiteView {
     this.canvas.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, pos);
     if (this.pointers.size === 2) {
+      this.firstTouch.second(e);
       const [p1, p2] = [...this.pointers.values()];
       this.pinch = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), cx: (p1.x + p2.x) / 2, cy: (p1.y + p2.y) / 2 };
       this.drag = null;
       return;
     }
+    const { chain } = this;
+    this.firstTouch.down(e, () => void (this.chain = chain));
     const world = this.toWorld(pos.x, pos.y);
     this.cursor = world;
     this.cursorOn = true;
@@ -423,7 +429,7 @@ export class SiteView {
         const on = !roadSet(st.project.site).has(`${i},${j}`);
         st.checkpoint();
         setRoad(i, j, on, true);
-        this.drag = { kind: 'road', on, started: true };
+        this.drag = { kind: 'road', on, started: true, cells: new Set([`${i},${j}`]) };
         break;
       }
       case 'area':
@@ -563,6 +569,7 @@ export class SiteView {
         case 'road': {
           const [i, j] = this.cell(world);
           setRoad(i, j, drag.on, true);
+          drag.cells.add(`${i},${j}`);
           break;
         }
         case 'bend':
@@ -607,6 +614,10 @@ export class SiteView {
       }
       return;
     }
+    // (once the gesture is over: things on the road make way, in the same undo step)
+    if (drag?.kind === 'road' && drag.on) makeWay({ cells: drag.cells });
+    else if (drag?.kind === 'bend' && drag.moved) streetChanged({ edge: drag.id });
+    else if (drag?.kind === 'street-node' && drag.moved) streetChanged({ node: drag.id });
     if (drag?.kind === 'area') {
       const st = this.state();
       const tool = st.tool;

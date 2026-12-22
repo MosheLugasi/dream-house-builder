@@ -233,6 +233,40 @@ export function bendEdge(net: StreetNetwork, edgeId: string, h: Vec2): void {
   e.c1 = round({ x: 2 * h.x - mid.x, y: 2 * h.y - mid.y });
 }
 
+/** The way out of a grid street at one of its open ends (see `portalNear`); null when there is none there. */
+export function portalOut(roads: ReadonlyArray<[number, number]>, at: Vec2): Vec2 | null {
+  const set = new Set(roads.map(([i, j]) => `${i},${j}`));
+  const cellAt = (x: number, y: number) => set.has(`${Math.floor(x / ROAD_CELL)},${Math.floor(y / ROAD_CELL)}`);
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    if (cellAt(at.x - dx * 5, at.y - dy * 5) && !cellAt(at.x + dx * 5, at.y + dy * 5) && Math.abs(((dx ? at.x : at.y) / ROAD_CELL) % 1) < 1e-6) return { x: dx, y: dy };
+  }
+  return null;
+}
+
+/**
+ * A new street that leaves (or reaches) a grid street at an open side goes straight out of it and then
+ * curves to where it is going: without this it would turn on the spot, sharper than a car can.
+ */
+export function squareToGrid(net: StreetNetwork, edgeId: string, roads: ReadonlyArray<[number, number]>): void {
+  const e = net.edges.find((x) => x.id === edgeId);
+  const a = e && nodeOf(net, e.a);
+  const b = e && nodeOf(net, e.b);
+  if (!e || !a || !b || e.c1 || e.c2) return;
+  const len = dist(a, b);
+  const side = (n: StreetNode, far: StreetNode): Vec2 | null => {
+    const out = portalOut(roads, n);
+    // (straight on already: it stays a straight line)
+    if (!out || (out.x * (far.x - n.x) + out.y * (far.y - n.y)) / len > 0.998) return null;
+    const r = Math.min(len * 0.42, 32);
+    return { x: n.x + out.x * r, y: n.y + out.y * r };
+  };
+  const c1 = side(a, b);
+  const c2 = side(b, a);
+  if (!c1 && !c2) return;
+  e.c1 = round(c1 ?? { x: a.x + (c2!.x - a.x) / 3, y: a.y + (c2!.y - a.y) / 3 });
+  e.c2 = round(c2 ?? { x: b.x + (c1!.x - b.x) / 3, y: b.y + (c1!.y - b.y) / 3 });
+}
+
 /** the middle of an edge's curve (its bend handle) */
 export function edgeMiddle(net: StreetNetwork, e: StreetEdge): Vec2 | null {
   const c = edgeCubic(net, e);

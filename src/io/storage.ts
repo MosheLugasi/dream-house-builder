@@ -1,6 +1,8 @@
-import type { FurnitureItem, Project } from '../model/types';
+import type { Project } from '../model/types';
 import { sanitizeBalconies } from '../model/balcony';
+import { separateIds } from '../model/ids';
 import { sanitizeStreets } from '../model/roads/types';
+import { cleanBuildings, cleanHeader, cleanSite } from './sanitize';
 
 /**
  * Local persistence (localStorage) + backup files.
@@ -118,6 +120,17 @@ export function storedRev(id: string): string | undefined {
 /** True when this exact project object was loaded from or written to storage by this tab. */
 export function isStored(project: Project): boolean {
   return stored.has(project);
+}
+
+/** Does the browser hold another version of this project (worked on since a backup of it was made)? */
+export function storedDiffers(project: Project): boolean {
+  const raw = storage()?.getItem(projectKey(project.id));
+  if (!raw) return false;
+  try {
+    return (JSON.parse(raw) as Project).updatedAt !== project.updatedAt;
+  } catch {
+    return false;
+  }
 }
 
 /** True when another tab saved this project after this tab last loaded / saved it. */
@@ -257,21 +270,7 @@ export function watchOtherTabs(onChange: (id: string, rev: string | undefined, b
   return () => window.removeEventListener('storage', handler);
 }
 
-/** Validates and normalizes project JSON (from storage or a backup file). Throws on invalid input. */
-/** Optional per-item size / mirror (added within v2): drop anything that is not a sane value. */
-function cleanItem(f: FurnitureItem): void {
-  const sz = f.size as unknown;
-  const ok = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0.005 && v < 1000;
-  if (sz !== undefined) {
-    const o = sz as Record<string, unknown> | null;
-    if (!o || typeof o !== 'object' || !ok(o.w) || !ok(o.d) || !ok(o.h)) delete f.size;
-    else f.size = { w: o.w as number, d: o.d as number, h: o.h as number };
-  }
-  if (f.mirror !== undefined && typeof f.mirror !== 'boolean') delete f.mirror;
-  // lifts: the highest level served (optional, absent = top of the building)
-  if (f.liftTop !== undefined && !(Number.isInteger(f.liftTop) && f.liftTop >= 0 && f.liftTop < 100)) delete f.liftTop;
-}
-
+/** Validates and normalizes project JSON (from storage or a backup file). Throws (in Hebrew) on invalid input. */
 export function parseProject(raw: string): Project {
   let data: Partial<Project>;
   try {
@@ -285,43 +284,24 @@ export function parseProject(raw: string): Project {
   }
   const version = (data as { version?: number }).version;
   if (version !== 1 && version !== 2) throw new Error('גרסת קובץ לא נתמכת');
-  // v1 -> v2: buildings gained a position, the site gained roads / areas / props
-  const site = (data.site ?? {}) as Partial<Project['site']>;
-  site.ground ??= 'grass';
-  site.size = Math.max(site.size ?? 0, 150);
-  site.roads ??= [];
-  site.areas ??= [];
-  site.props ??= [];
-  site.props.forEach(cleanItem);
+  // v1 -> v2: buildings gained a position, the site gained roads / areas / props (all filled in below)
+  const site = cleanSite(data.site);
   // the street network (optional): drop what does not hold together
   const streets = sanitizeStreets(site.streets);
   if (streets) site.streets = streets;
   else delete site.streets;
-  // terrain (optional, within v2): dropped when it is not the expected shape
-  const t = site.terrain as Partial<NonNullable<Project['site']['terrain']>> | undefined;
-  if (t && !(Array.isArray(t.features) && Array.isArray(t.keep) && typeof t.margin === 'number' && typeof t.roll === 'number')) delete site.terrain;
-  data.site = site as Project['site'];
+  data.site = site;
+  data.buildings = cleanBuildings(data.buildings);
+  if (!data.buildings.length) throw new Error('קובץ פגום: חסרות קומות');
   for (const b of data.buildings) {
-    if (!Array.isArray(b.levels) || !b.levels.length) throw new Error('קובץ פגום: חסרות קומות');
-    b.x ??= 0;
-    b.y ??= 0;
-    b.rotation ??= 0;
-    // who lives here (optional, within v2)
-    if (b.family !== undefined && !(typeof b.family === 'string' && /^[a-z0-9-]{1,40}$/.test(b.family))) delete b.family;
-    b.roof ??= { type: 'flat', finish: 'roof-gravel' };
-    b.roof.pitch ??= 30;
-    b.roof.overhang ??= 0.45;
     for (const l of b.levels) {
-      l.walls ??= [];
-      l.openings ??= [];
-      l.furniture ??= [];
-      l.furniture.forEach(cleanItem);
-      l.roomStyles ??= [];
       const balconies = sanitizeBalconies(l.balconies, l.walls);
       if (balconies) l.balconies = balconies;
       else delete l.balconies;
     }
   }
+  separateIds(data as Project);
+  cleanHeader(data as Record<string, unknown>);
   data.version = 2;
   return data as Project;
 }

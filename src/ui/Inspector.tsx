@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { getFurniture } from '../catalog';
 import { getOpeningDef, OPENINGS } from '../catalog/openings';
 import { finishes } from '../materials/finishes';
@@ -147,6 +148,7 @@ export function Inspector() {
   const levelIndex = useStore((s) => s.levelIndex);
   const scope = useStore((s) => s.scope);
   useStore((s) => s.buildingIndex);
+  const [open, setOpen] = useState(false);
   const update = useStore((s) => s.update);
   const building = currentBuilding(project);
   const lvl = currentLevel(project, levelIndex);
@@ -445,9 +447,18 @@ export function Inspector() {
   }
 
   return (
-    <aside className="inspector">
-      <h3>{title}</h3>
-      {body}
-    </aside>
+    <>
+      {/* narrow windows and tablets: the panel is a drawer over the map, behind this button */}
+      <button className="inspector-tab" aria-expanded={open} onClick={() => setOpen(true)} hidden={open}>
+        ✏️ {title}
+      </button>
+      <aside className={`inspector ${open ? 'open' : ''}`}>
+        <button className="inspector-close" aria-label="סגירה" title="סגירה" onClick={() => setOpen(false)}>
+          <Icon name="close" size={18} />
+        </button>
+        <h3>{title}</h3>
+        {body}
+      </aside>
+    </>
   );
 }

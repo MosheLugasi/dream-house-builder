@@ -6,6 +6,7 @@ import { applyDrive, applySkid, PLAYER_TYRES, yawOfQuat, type PlanarVelocity } f
 import { overlapDepth, projectBox, type PlanBox } from '../src/physics/footprint';
 import { bodyGroups, GROUP, inferMass, physicsProfile, PUSHABLE_MASS } from '../src/physics/profile';
 import { crashLevel, crashPlan } from '../src/physics/feedback';
+import { physicsFailure } from '../src/physics';
 import type { ImpactEvent } from '../src/physics/types';
 import { emptyWorld, type WalkBox, type WalkWorld } from '../src/render3d/WalkController';
 
@@ -241,6 +242,53 @@ function driveFor(physics: Awaited<ReturnType<typeof makeWorld>>['physics'], id:
 }
 
 describe('rigid-body world (Rapier)', () => {
+  it('that breaks down is given up without a word and a new one takes over where the car stands', async () => {
+    const { physics, world, place } = await makeWorld();
+    const car = place('car', 'car-compact', 0, 0);
+    const parked = place('other', 'car-compact', 20, 0);
+    physics.setWorld(world);
+    physics.ensureVehicle({ id: 'car', def: def('car-compact'), holder: car });
+    physics.setDriven('car');
+    physics.addTraffic('t1', def('car-compact'), new THREE.Group());
+    car.position.set(3, 0, 40);
+    // what a failure inside the engine is like: this call and every one after it fails
+    const raw = (physics as unknown as { world: import('@dimforge/rapier3d-compat').World }).world;
+    const { RigidBodyDesc } = (await import('@dimforge/rapier3d-compat')).default;
+    const body = raw.createRigidBody(RigidBodyDesc.dynamic());
+    raw.removeRigidBody(body);
+    const failure = (run: () => void): unknown => {
+      try {
+        run();
+      } catch (e) {
+        return e;
+      }
+      return null;
+    };
+    const step = () => physics.step(1 / 60, { x: 0, y: 0, z: 0, active: true });
+    expect(physicsFailure(failure(() => body.isEnabled()))).toBe(true);
+    expect(physicsFailure(failure(step))).toBe(true);
+    expect(physicsFailure(new TypeError('x is not a function'))).toBe(false);
+    physics.dispose(true);
+    physics.removeTraffic('t1');
+    expect([car.position.z, parked.position.x]).toEqual([40, 20]);
+    const { createPhysics } = await import('../src/physics/world');
+    const next = await createPhysics();
+    next.setWorld(world);
+    expect(next.ensureVehicle({ id: 'car', def: def('car-compact'), holder: car })).toBe(true);
+    next.setDriven('car');
+    next.step(1 / 60, { x: 0, y: 0, z: 0, active: true });
+    expect(car.position.z).toBeCloseTo(40, 1);
+    next.dispose();
+  });
+
+  it('two things with one id do not bring it down', async () => {
+    const { physics, world, place } = await makeWorld();
+    place('twin', 'race-cone', 0, 0);
+    place('twin', 'race-cone', 0.2, 0);
+    for (let k = 0; k < 3; k++) physics.setWorld(world);
+    for (let k = 0; k < 30; k++) physics.step(1 / 60, { x: 0, y: 0, z: 0, active: true });
+  });
+
   it('a car sends a cone flying and barely slows down', async () => {
     const { physics, world, place } = await makeWorld();
     const car = place('car', 'car-compact', 0, 0);

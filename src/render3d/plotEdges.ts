@@ -3,6 +3,7 @@ import { getFurniture } from '../catalog';
 import { finishes } from '../materials/finishes';
 import { ROAD_CELL, toSite, type Building, type FurnitureItem, type Site, type Vec2 } from '../model/types';
 import { makeItemHolder } from './ItemLayer';
+import { roadQuery, SOLID_DECK } from '../model/roads/query';
 import { MeshBuilder } from './MeshBuilder';
 import { detailMaterial, frameBox, hash01, TRIM } from './facadeDetails';
 import { itemBatches } from './StaticBatches';
@@ -88,7 +89,7 @@ interface Span {
  * path to the front door – generated, not stored: the neighborhood's plots read as gardens instead of
  * lawns running into the street. The wall turns the plot's corner, and neighbours' walls on one street
  * meet half-way. Pieces are catalog items (stone wall / hedge). Nothing is placed where a prop already
- * stands on the line.
+ * stands on the line, or where a street of the network passes.
  */
 export function plotEdgeItems(site: Site, buildings: readonly Building[]): FurnitureItem[] {
   const edges = sidewalkEdges(site);
@@ -167,6 +168,7 @@ export function plotEdgeItems(site: Site, buildings: readonly Building[]): Furni
       b.lo = mid + 0.02;
     }
   }
+  const streets = site.streets?.edges.length ? roadQuery(site) : null;
   const out: FurnitureItem[] = [];
   const count = homes.map(() => 0);
   for (const { e, c, lo, hi, home } of spans) {
@@ -187,6 +189,12 @@ export function plotEdgeItems(site: Site, buildings: readonly Building[]): Furni
       if (Math.abs(dot(p, e.n) - c) > r + 0.3) continue;
       const u = dot(p, e.d);
       gaps.push([u - r - 0.1, u + r + 0.1]);
+    }
+    if (streets) {
+      for (let u = lo; u <= hi; u += 0.5) {
+        const q = P(u);
+        if (streets.hits(q.x, q.y).some((x) => x.z < SOLID_DECK)) gaps.push([u - 0.6, u + 0.6]);
+      }
     }
     gaps.sort((x, y) => x[0] - y[0]);
     // runs between the gaps, cut into pieces about one catalog item long
@@ -238,7 +246,7 @@ export class PlotEdges {
 
   /** Returns true when the walls changed. */
   update(site: Site, buildings: readonly Building[]): boolean {
-    const key: unknown[] = [site.roads, site.props];
+    const key: unknown[] = [site.roads, site.streets, site.props];
     for (const b of buildings) key.push(b.id, b.x, b.y, b.rotation, b.kind, b.exterior, b.levels[0]?.walls, b.levels[0]?.openings);
     if (key.length === this.key.length && key.every((v, i) => v === this.key[i])) return false;
     this.key = key;

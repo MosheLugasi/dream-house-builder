@@ -6,8 +6,10 @@ import { buildTemplate } from '../model/templates';
 import { getOpeningDef } from '../catalog/openings';
 import { closestOnSegment, dist, dot, norm, perp, sub } from '../model/geom';
 import { getGraph, roomAt, uncoveredParts } from '../model/graph';
+import { claimIds, projectIds } from '../model/ids';
 import {
   newId,
+  toSite,
   type Building,
   type FurnitureItem,
   type Level,
@@ -159,7 +161,11 @@ export function duplicateSelection(): void {
     if (!src) return;
     const copy = JSON.parse(JSON.stringify(src)) as Building;
     copy.id = newId('bld');
-    copy.x += 14;
+    // everything in it is a thing of its own (the walk world and its physics go by id)
+    claimIds(copy, projectIds(S().project));
+    // beside the original, however wide that is
+    const xs = src.levels.flatMap((l) => l.walls.flatMap((w) => [toSite(src, w.a).x, toSite(src, w.b).x]));
+    copy.x += xs.length ? Math.max(14, Math.ceil(xs.reduce((m, x) => Math.max(m, x)) - xs.reduce((m, x) => Math.min(m, x)) + 2)) : 14;
     copy.name = `${src.name} (עותק)`;
     // (the family stays in its house; the copy waits for another one)
     delete copy.family;

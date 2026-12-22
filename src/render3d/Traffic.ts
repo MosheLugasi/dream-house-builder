@@ -163,6 +163,18 @@ function segOf(l: Lane, s: number): number {
  * the sidewalks, crossing at the crossings. They are not part of the project – they appear wherever
  * there are roads (grid streets and the street network alike: model/roads).
  */
+/** The lanes from which every way ends somewhere without going on. */
+function blindLanes(lanes: Lane[]): Set<number> {
+  const out = new Set<number>();
+  const open = lanes.map((l) => l.next.length);
+  const list = lanes.filter((l) => !l.next.length);
+  for (let l = list.pop(); l; l = list.pop()) {
+    out.add(l.id);
+    for (const p of l.prev) if (--open[p] === 0) list.push(lanes[p]);
+  }
+  return out;
+}
+
 export class Traffic {
   readonly group = new THREE.Group();
   /** obstacles for the walk world (kept up to date every frame) */
@@ -186,6 +198,8 @@ export class Traffic {
   /** road lanes, weighted by length (spawning) */
   private roadLanes: Lane[] = [];
   private roadLength = 0;
+  /** lanes that lead to a dead end without a place to turn: nobody drives into them */
+  private blind: ReadonlySet<number> = new Set();
   /** lanes that have the right of way into a junction (node id → lanes) */
   private priority = new Map<string, Lane[]>();
   private rnd = 1;
@@ -268,7 +282,9 @@ export class Traffic {
     this.vehicles.length = 0;
     this.priority.clear();
     const lanes = q.geom.lanes;
-    this.roadLanes = lanes.filter((l) => l.kind === 'road' && l.len > 12 && l.next.length);
+    this.blind = blindLanes(lanes);
+    this.roadLanes = lanes.filter((l) => l.kind === 'road' && l.len > 12 && !this.blind.has(l.id));
+    if (!this.roadLanes.length) this.roadLanes = lanes.filter((l) => l.kind === 'road' && l.len > 12 && l.next.length);
     this.roadLength = this.roadLanes.reduce((s, l) => s + l.len, 0);
     for (const l of lanes) {
       if (l.kind !== 'road') continue;
@@ -383,8 +399,11 @@ export class Traffic {
 
   /** Where to go after a lane: mostly straight on, sometimes a turn (U-turns only where nothing else goes). */
   private chooseNext(lane: Lane): Lane | null {
-    const opts = lane.next.map((id) => this.q.geom.lanes[id]);
+    let opts = lane.next.map((id) => this.q.geom.lanes[id]);
     if (!opts.length) return null;
+    // (an avenue or a one-way street that just ends: the cars went in and stood there for good, one behind the other)
+    const through = opts.filter((l) => !this.blind.has(l.id));
+    if (through.length) opts = through;
     if (opts.length === 1) return opts[0];
     const fine = opts.filter((l) => !this.isUTurn(l));
     const pool = fine.length ? fine : opts;
@@ -820,7 +839,7 @@ export class Traffic {
       }
       this.track(car);
       // dead end without a way on (a one-way street ending): turn up somewhere else out of sight
-      if (!car.next && car.lane.len - car.s < car.box.hd + 1.5 && toMe > 60) {
+      if (!car.next && car.lane.len - car.s < car.box.hd + 1.5 && (toMe > 60 || (car.stopped > 8 && toMe > 25))) {
         const spot = this.spawnSpot(this.random() * this.roadLength, me) ?? this.spawnSpot(this.random() * this.roadLength, null);
         if (spot) this.putOn(car, spot.lane, spot.s);
         continue;
