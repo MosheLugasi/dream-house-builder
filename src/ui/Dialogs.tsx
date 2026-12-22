@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useProgress } from '../game/progress';
 import { deleteProject, listProjects, loadProject, type ProjectMeta } from '../io/storage';
 import { emptyProject } from '../model/defaults';
 import { sampleProject } from '../model/neighborhood';
