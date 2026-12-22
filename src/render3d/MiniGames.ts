@@ -291,7 +291,7 @@ export class MiniGames {
     if (!this.examWanted || !streets) return;
     void loadPart(() => import('../game/minigames/driving/free')).then(
       (m) => {
-        if (this.examWanted && !this.exam) this.exam = new m.FreeExam(this.host.walk, streets);
+        if (this.examWanted && !this.exam) this.exam = new m.FreeExam(this.host.walk, streets, () => useStore.getState().project);
       },
       () => (this.examWanted = false),
     );

@@ -30,6 +30,8 @@ export interface SignalPlace {
   group: number;
   /** an arm over the lanes, this long (0 = none) */
   arm: number;
+  /** the approach it speaks to (`rules.ts#Approach.id`) */
+  approach: string;
 }
 
 export type SignKind = 'stop' | 'yield' | 'roundabout' | 'no-entry' | 'one-way' | 'speed-20' | 'speed-30' | 'speed-50' | 'speed-90' | 'crossing' | 'gantry';
@@ -47,6 +49,8 @@ export interface SignPlace {
   /** gantry: span across, text */
   span?: number;
   text?: string;
+  /** stop / give way: the approach it speaks to; no entry: the end of the one-way street it stands at */
+  approach?: string;
 }
 
 export interface TreePlace {
@@ -77,6 +81,9 @@ export interface RoadFurniture {
   stopLines: StopLine[];
 }
 
+/** widths of the trees of the sidewalks (catalog/items) */
+const TREE_W = { tree: 3.5, 'tree-cypress': 1.06 };
+
 /** deterministic 0…1 from a string */
 export function hashStr(s: string, salt = 0): number {
   let h = 2166136261 ^ salt;
@@ -93,7 +100,23 @@ export function hashStr(s: string, salt = 0): number {
 /** (along the road as it runs: on a curve, straight out from the junction may be the middle of its lanes) */
 const at = (_j: unknown, e: EdgeEnd, t: number, off: number) => besideArm(e, t, off);
 
+/** a sign or a light finds no room at its place (another street runs there): this much farther from the junction, m */
+const POST_SHIFTS = [0, 2, 4, 7, 10];
+/** drivers read a sign from this far, and look at it from about this far beside it (towards the road), m */
+const READ_FROM = 26;
+const READ_BESIDE = 3.4;
+/** how much of the width of a tree is leaves one cannot see through */
+const LEAVES = 0.45;
+
+const made = new WeakMap<RoadQuery, RoadFurniture>();
+
 export function roadFurniture(q: RoadQuery): RoadFurniture {
+  let f = made.get(q);
+  if (!f) made.set(q, (f = furnish(q)));
+  return f;
+}
+
+function furnish(q: RoadQuery): RoadFurniture {
   const g = q.geom;
   const out: RoadFurniture = { lamps: [], signals: [], signs: [], trees: [], stopLines: [] };
   // keep things apart (a lamp and a tree on one spot)
@@ -104,6 +127,38 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
   // (nor up through a bridge that passes over)
   const clear = (e: EdgeGeom, x: number, y: number, z: number) => !q.onOtherAsphalt(e, x, y, z) && !onJunction(g.junctions, x, y) && !q.hits(x, y).some((h) => h.z > z + 1);
 
+  /** where the post of an approach stands: its place, or the next free one along the street */
+  const post = (j: JunctionGeom, e: EdgeEnd, t: number, side: number): { x: number; y: number } | null => {
+    for (const more of POST_SHIFTS) {
+      if (more && e.trim + t + more > e.edge.len * 0.6) break;
+      const p = at(j, e, e.trim + t + more, side);
+      if (!q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) return p;
+    }
+    return null;
+  };
+  const idOf = (e: EdgeEnd) => `${e.edge.id}|${e.end}`;
+  /** something this wide would stand between a sign and the drivers it is for */
+  const hides = (x: number, y: number, r: number, s: { x: number; y: number; fx: number; fy: number }): boolean => {
+    // (from the sign to an eye READ_FROM in front of it and READ_BESIDE towards the road)
+    const ux = s.fx * READ_FROM - s.fy * READ_BESIDE;
+    const uy = s.fy * READ_FROM + s.fx * READ_BESIDE;
+    const k = ((x - s.x) * ux + (y - s.y) * uy) / (ux * ux + uy * uy);
+    return k > 0 && k < 0.95 && Math.hypot(x - s.x - ux * k, y - s.y - uy * k) < r;
+  };
+  const inSight = (x: number, y: number, r: number) => !out.signals.some((s) => hides(x, y, r, s)) && !out.signs.some((s) => s.kind !== 'gantry' && hides(x, y, r, s));
+
+  // ---- one-way streets: "no entry" where they come out, for whoever may arrive there from another street
+  for (const j of g.junctions) {
+    if (j.kind === 'cell' || j.kind === 'taper') continue;
+    for (const e of j.ends) {
+      if (!e.edge.spec.oneWay || outgoing(e) || !j.ends.some((o) => o !== e && incoming(o))) continue;
+      const p = at(j, e, e.trim + 1.5, e.aR + Math.min(0.9, e.edge.spec.sidewalk * 0.45 || 0.6));
+      if (q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) continue;
+      out.signs.push({ kind: 'no-entry', x: p.x, y: p.y, z: j.z, fx: -e.dx, fy: -e.dy, approach: idOf(e) });
+      take(p.x, p.y, 0.8);
+    }
+  }
+
   // ---- traffic lights and signs at junctions (first: they own the corners)
   for (const j of g.junctions) {
     if (j.kind === 'roundabout') {
@@ -111,15 +166,15 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
         const sp = e.edge.spec;
         // entries: give way + roundabout sign on the right of the incoming traffic
         if (!incoming(e)) continue;
-        const here = (kind: SignKind, p: { x: number; y: number }) => {
-          if (q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) return;
-          out.signs.push({ kind, x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy });
+        const side = -(e.aL + Math.min(1.2, sp.sidewalk * 0.6 || 0.6));
+        const here = (kind: SignKind, p: { x: number; y: number } | null) => {
+          if (!p) return;
+          out.signs.push({ kind, x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy, ...(kind === 'yield' ? { approach: idOf(e) } : {}) });
           take(p.x, p.y, 0.8);
         };
-        const p = at(j, e, e.trim + 3, -(e.aL + Math.min(1.2, sp.sidewalk * 0.6 || 0.6)));
-        here('yield', p);
-        const p2 = at(j, e, e.trim + 9, -(e.aL + Math.min(1.2, sp.sidewalk * 0.6 || 0.6)));
-        here('roundabout', p2);
+        here('yield', post(j, e, 3, side));
+        const p2 = at(j, e, e.trim + 9, side);
+        here('roundabout', q.onOtherAsphalt(e.edge, p2.x, p2.y, j.z) ? null : p2);
       }
       // an olive tree on the island and bushes around it
       if (j.ring && j.ring.island > 3.5) {
@@ -139,7 +194,7 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
         const a = approachOf(j, e);
         if (a?.kind !== 'stop') continue;
         const p = at(j, e, e.trim + 1.9, -(e.aL + 0.5));
-        out.signs.push({ kind: 'stop', x: p.x, y: p.y, z: 0.12, fx: e.dx, fy: e.dy });
+        out.signs.push({ kind: 'stop', x: p.x, y: p.y, z: 0.12, fx: e.dx, fy: e.dy, approach: idOf(e) });
         take(p.x, p.y, 0.8);
         const l = at(j, e, e.trim + CELL_LINE - 0.225, -e.aL / 2);
         out.stopLines.push({ x: l.x, y: l.y, z: j.z, ux: -e.dy, uy: e.dx, half: e.aL / 2 - 0.12 });
@@ -152,24 +207,16 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
       if (!a) continue;
       const sp = e.edge.spec;
       const side = -(e.aL + (sp.sidewalk > 0 ? Math.min(0.9, sp.sidewalk * 0.4) : 0.7));
-      const p = at(j, e, e.trim + 4.6, side);
-      if (q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) continue;
+      const p = a.kind === 'free' ? null : post(j, e, 4.6, side);
+      if (!p) continue;
       if (a.kind === 'signal') {
         const lanesW = e.aL - (sp.median?.half ?? 0);
-        out.signals.push({ x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy, group: a.group, arm: sp.lanes.length >= 4 || lanesW > 5 ? Math.max(2.5, lanesW * 0.75) : 0 });
+        out.signals.push({ x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy, group: a.group, arm: sp.lanes.length >= 4 || lanesW > 5 ? Math.max(2.5, lanesW * 0.75) : 0, approach: idOf(e) });
         take(p.x, p.y, 1);
       } else if (a.kind === 'stop') {
-        out.signs.push({ kind: 'stop', x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy });
+        out.signs.push({ kind: 'stop', x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy, approach: idOf(e) });
         take(p.x, p.y, 0.8);
       }
-    }
-    // one-way streets: "no entry" where they come out
-    for (const e of j.ends) {
-      if (!e.edge.spec.oneWay || outgoing(e)) continue;
-      const p = at(j, e, e.trim + 1.5, e.aR + Math.min(0.9, e.edge.spec.sidewalk * 0.45 || 0.6));
-      if (q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) continue;
-      out.signs.push({ kind: 'no-entry', x: p.x, y: p.y, z: j.z, fx: -e.dx, fy: -e.dy });
-      take(p.x, p.y, 0.8);
     }
   }
 
@@ -229,8 +276,9 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
         const off = side * ((side > 0 ? sp.right : sp.left) + sp.sidewalk - 0.55);
         const x = p.x - p.ty * off;
         const y = p.y + p.tx * off;
-        if (!free(x, y, 2.6) || !clear(e, x, y, p.z)) continue;
-        out.trees.push({ catalogId: hashStr(e.id, k) < 0.35 ? 'tree-cypress' : 'tree', x, y, z: p.z + 0.12, rotation: hashStr(e.id, k + 7) * 6.28 });
+        const kind = hashStr(e.id, k) < 0.35 ? 'tree-cypress' : 'tree';
+        if (!free(x, y, 2.6) || !clear(e, x, y, p.z) || !inSight(x, y, TREE_W[kind] * LEAVES)) continue;
+        out.trees.push({ catalogId: kind, x, y, z: p.z + 0.12, rotation: hashStr(e.id, k + 7) * 6.28 });
         take(x, y, 1.8);
       }
     }

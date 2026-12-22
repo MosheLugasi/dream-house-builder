@@ -74,6 +74,10 @@ interface Car {
   idle?: number;
   /** seconds it has been waiting for another car that stands in its way (and may be waiting for this one) */
   jam?: number;
+  /** seconds it has been waiting for the player's car that stands near, but not on its way */
+  shy?: number;
+  /** seconds it has been standing before a crossing for somebody who does not set out */
+  polite?: number;
   /** spreads those decisions over the ticks */
   slot: number;
 }
@@ -224,6 +228,8 @@ export class Traffic {
   private priority = new Map<string, Lane[]>();
   /** the side to signal for every way through a junction, by lane id */
   private sides: Uint8Array = new Uint8Array(0);
+  /** lanes of the narrow alleys (by lane id) */
+  private tight = new Uint8Array(0);
   /** lane id → meters from its end back to the painted stop line */
   private lines = new Map<number, number>();
   private rnd = 1;
@@ -324,6 +330,8 @@ export class Traffic {
       }
     }
     this.sides = turnSides(lanes, (id) => q.geom.junctionById.get(id));
+    this.tight = new Uint8Array(lanes.length);
+    for (const l of lanes) if (l.kind === 'road' && l.edge && q.geom.edgeById.get(l.edge)?.spec.lanes.every((x) => x.w < 2.6)) this.tight[l.id] = 1;
     // where the painted stop lines are
     this.lines.clear();
     for (const l of lanes) {
@@ -774,16 +782,35 @@ export class Traffic {
   }
 
   /** the next meters of the car's own way touch the other car */
-  private inTheWay(car: Car, other: Car): boolean {
-    const fx = Math.sin(other.heading);
-    const fy = Math.cos(other.heading);
+  private inTheWay(car: Car, x: number, y: number, heading: number, hw: number, hd: number): boolean {
+    const fx = Math.sin(heading);
+    const fy = Math.cos(heading);
     for (let d = 1; d <= 7; d += 1.5) {
       const p = this.ahead(car, d, pa);
-      const rx = p.x - other.pos.x;
-      const ry = p.y - other.pos.y;
-      if (Math.abs(rx * fx + ry * fy) < other.box.hd + car.box.hw + 0.25 && Math.abs(-rx * fy + ry * fx) < other.box.hw + car.box.hw + 0.25) return true;
+      const rx = p.x - x;
+      const ry = p.y - y;
+      if (Math.abs(rx * fx + ry * fy) < hd + car.box.hw + 0.25 && Math.abs(-rx * fy + ry * fx) < hw + car.box.hw + 0.25) return true;
     }
     return false;
+  }
+
+  /**
+   * The player's car is near the front, but no reason to stop for: it comes the other way beside us (a narrow
+   * alley), or it stands where we do not have to go – after a moment, in case it moves on.
+   */
+  private passesPlayer(car: Car, dt: number): boolean {
+    const m = this.mover;
+    if (!m) return false;
+    const fx = Math.sin(car.heading);
+    const fy = Math.cos(car.heading);
+    const across = Math.abs(-(m.x - car.pos.x) * fy + (m.y - car.pos.y) * fx);
+    if (Math.cos(m.heading - car.heading) < -0.94 && across > m.hw + car.box.hw - 0.05) return true;
+    if (Math.abs(m.speed) > 0.3 || this.inTheWay(car, m.x, m.y, m.heading, m.hw, m.hd)) {
+      car.shy = 0;
+      return false;
+    }
+    car.shy = (car.shy ?? 0) + dt;
+    return car.shy > PATIENCE / 2;
   }
 
   /** the lamps of a car that blinks are lit now (every car in its own rhythm) */
@@ -1032,15 +1059,18 @@ export class Traffic {
         const across = Math.abs(-rx * fy + ry * fx);
         return along > 0 && along < 5 + car.speed * 0.9 + margin && across < 1.5 + margin * 0.3;
       };
-      if (inFront(me, myY, walker.driving ? 1.5 : 0)) blocked = true;
+      if (inFront(me, myY, walker.driving ? 1.5 : 0) && !(walker.driving && this.passesPlayer(car, dt))) blocked = true;
       let crossingRoom = Infinity;
       for (const w of this.walkers) {
         const stripe = w.stripe;
         if (!stripe || (w.waitingFor !== undefined && !walkPhase(stripe, roadClock.t, w.speed))) continue;
         const dist = crossingDistance(stripe, car.pos.x, car.pos.y, carY, fx, fy, car.box.hw);
-        if (dist > 0 && dist < 65 && (w.waitingFor === undefined || dist > car.box.hd + 1))
+        // (somebody at the kerb who waits for us as we wait for them: after a while we go)
+        if (dist > 0 && dist < 65 && (w.waitingFor === undefined || (dist > car.box.hd + 1 && (car.polite ?? 0) < PATIENCE)))
           crossingRoom = Math.min(crossingRoom, dist - car.box.hd - 1.55);
       }
+      if (car.speed > 2) car.polite = 0;
+      else if (crossingRoom < 1) car.polite = (car.polite ?? 0) + dt;
       // stopped for a child who walks up to it: the driver waits a little (they may ask for a ride)
       const askReach = Math.max(car.def.size.w, car.def.size.d) / 2 + 1.6;
       const waiting = !walker.driving && Math.abs(myY - carY) < 1.5 && toMe < askReach && car.speed < 1.5 && car.waited < 10;
@@ -1054,7 +1084,7 @@ export class Traffic {
         if (inFront(other.pos, other.holder.position.y, 0.6) && (other.borrowed || Math.abs(wrap(other.heading - car.heading)) > 0.4))
           // (one that stands – at its stop line, waiting for this very car to pass – only if it is in the way)
           if (other.borrowed || Math.abs(other.speed) > 0.3) blocked = true;
-          else if (this.inTheWay(car, other)) {
+          else if (this.inTheWay(car, other.pos.x, other.pos.y, other.heading, other.box.hw, other.box.hd)) {
             // (two who wait for each other: after a while one of them squeezes past)
             jammed = true;
             if ((car.jam ?? 0) < (car.slot < other.slot ? PATIENCE : PATIENCE * 2)) blocked = true;
@@ -1097,6 +1127,12 @@ export class Traffic {
       // steering: pure pursuit of a point ahead on the route
       const look = Math.max(4, 2.5 + Math.abs(car.speed) * 0.7);
       const p = this.ahead(car, look, pa);
+      if (this.tight[car.lane.id]) {
+        // (an alley: as far to the right as the kerb allows, so that two can pass)
+        const over = Math.max(0, Math.min(0.2, 1.15 - car.box.hw));
+        p.x -= fy * over;
+        p.y += fx * over;
+      }
       const alpha = wrap(Math.atan2(p.x - car.pos.x, p.y - car.pos.y) - car.heading);
       const dist = Math.max(1, Math.hypot(p.x - car.pos.x, p.y - car.pos.y));
       const curvature = (2 * Math.sin(alpha)) / dist;

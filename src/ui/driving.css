@@ -6,6 +6,7 @@
 .modal.dv-panel {
   width: min(600px, calc(100vw - 24px));
   max-height: calc(100vh - 28px);
+  max-height: calc(100dvh - 28px);
   border-top: 5px solid #1f7fd1;
 }
 .dv-panel header {
@@ -325,20 +326,208 @@
   background: #d8f5dd;
 }
 
-@media (max-width: 700px) {
+.dv-coach.signal {
+  background: #ffe08a;
+  color: #4a3500;
+}
+.dv-coach kbd {
+  margin-inline-start: 4px;
+  padding: 0 6px;
+  border: 1px solid #b9992f;
+  border-radius: 5px;
+  background: #fffdf3;
+  color: #23262d;
+  font: 700 13px/1.5 system-ui, sans-serif;
+}
+
+/* ---- phones: one row at the top (score, time, way out), the way to go under or beside it, the map over the
+   stick. The buttons of the walk mode wait until the drive is over. */
+@media (pointer: coarse) {
+  .app:has(> .mg-hud[data-game='driving']) :is(.view-controls, .time-control) {
+    display: none;
+  }
+  .dv-coach kbd {
+    display: none;
+  }
+}
+@media (max-width: 700px), (max-height: 560px) {
   .dv-topics {
     grid-template-columns: repeat(2, 1fr);
   }
+  .mg-hud[data-game='driving'] {
+    top: 64px;
+    inset-inline-end: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 12px;
+    min-width: 0;
+    max-width: calc(100vw - 16px);
+    padding: 4px 8px 9px;
+    border-top-width: 3px;
+  }
+  .mg-hud[data-game='driving'] .mg-hud-title {
+    order: 1;
+    font-size: 0;
+  }
+  .mg-hud[data-game='driving'] .mg-hud-title > span,
+  .mg-hud[data-game='driving'] .mg-score small {
+    display: none;
+  }
+  .mg-hud[data-game='driving'] .mg-quit {
+    width: 34px;
+    height: 34px;
+    font-size: 15px;
+  }
+  .mg-hud[data-game='driving'] .mg-hud-main {
+    align-items: center;
+    margin: 0;
+  }
+  .mg-hud[data-game='driving'] .mg-timer {
+    font-size: 16px;
+  }
+  .mg-hud[data-game='driving'] .mg-line {
+    margin: 0;
+    font-size: 12px;
+  }
+  .mg-hud[data-game='driving'] .mg-bar {
+    position: absolute;
+    inset: auto 8px 3px;
+    margin: 0;
+  }
+  .mg-hud[data-game='driving'] .mg-bar i {
+    height: 4px;
+    margin: 0;
+  }
   .dv-guide {
-    top: 92px;
-    gap: 8px;
-    padding: 6px 10px;
+    top: 114px;
+    left: 8px;
+    right: 8px;
+    width: max-content;
+    max-width: calc(100vw - 16px);
+    margin-inline: auto;
+    transform: none;
+    gap: 10px;
+    padding: 5px 12px;
+  }
+  .mg-hud:has(.mg-line) ~ .dv-guide {
+    top: 136px;
   }
   .dv-guide svg {
-    width: 38px;
-    height: 38px;
+    width: 36px;
+    height: 36px;
+  }
+  .dv-guide strong {
+    font-size: 17px;
+  }
+  .dv-guide span {
+    font-size: 15px;
   }
   .dv-coach {
+    padding: 5px 9px;
     font-size: 13px;
+  }
+}
+@media (max-width: 700px) {
+  /* no room for both: the arrow over the speedometer glows anyway */
+  .dv-coach.signal:has(~ .dv-coach) {
+    display: none;
+  }
+}
+@media (max-height: 560px) and (min-width: 600px) {
+  .dv-topics {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .mg-hud[data-game='driving'] {
+    max-width: 216px;
+    column-gap: 8px;
+  }
+  .dv-guide,
+  .mg-hud:has(.mg-line) ~ .dv-guide {
+    top: 64px;
+    left: 232px;
+    right: 10px;
+    max-width: calc(100vw - 242px);
+  }
+  .app:has(> .mg-hud[data-game='driving']) .touch-stick ~ .miniAtlas,
+  .app:has(> .mg-hud[data-game='driving']) .miniAtlas:has(~ .touch-stick) {
+    top: auto;
+    bottom: 146px;
+  }
+  .dv-panel {
+    padding-block: 12px 14px;
+  }
+  .dv-head h2 {
+    font-size: 19px;
+  }
+  .dv-score {
+    width: 74px;
+    height: 74px;
+    border-width: 5px;
+  }
+  .dv-score strong {
+    font-size: 28px;
+  }
+  .dv-news {
+    margin: 6px 0;
+    padding: 4px 12px;
+  }
+  .dv-topics {
+    gap: 6px;
+    margin: 8px 0;
+  }
+  .dv-topics li {
+    padding: 4px 9px;
+  }
+  .dv-tips p {
+    margin: 4px 0;
+    padding: 4px 12px;
+    font-size: 14px;
+  }
+  .dv-over .dv-panel > .row {
+    position: sticky;
+    bottom: -14px;
+    margin-top: 8px;
+    padding-block: 4px 8px;
+    background: var(--panel);
+  }
+  /* the route beside the choices instead of over them */
+  .dv-setup .dv-panel {
+    display: grid;
+    grid-template-columns: minmax(150px, 32%) 1fr;
+    column-gap: 16px;
+    align-items: start;
+    width: min(780px, calc(100vw - 24px));
+  }
+  .dv-setup .dv-panel > * {
+    grid-column: 2;
+  }
+  .dv-setup .dv-panel > :is(header, .dv-invite) {
+    grid-column: 1 / -1;
+  }
+  .dv-setup .dv-panel > .dv-map {
+    grid-column: 1;
+    grid-row: 2 / span 7;
+    height: min(58vh, 240px);
+    margin-top: 4px;
+  }
+  .dv-setup .dv-panel > .dv-invite ~ .dv-map {
+    grid-row: 3 / span 7;
+  }
+  .dv-setup .dv-row,
+  .dv-setup .dv-check {
+    margin: 5px 0;
+  }
+  .dv-setup .chip {
+    min-width: 34px;
+    padding-inline: 8px;
+  }
+  /* always in reach, whatever is above it */
+  .dv-setup .dv-go {
+    position: sticky;
+    bottom: -14px;
+    margin-top: 6px;
+    padding: 9px;
+    box-shadow: 0 -6px 12px #fff;
   }
 }

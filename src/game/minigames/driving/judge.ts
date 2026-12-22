@@ -1,7 +1,7 @@
 import type { Approach } from '../../../model/roads/rules';
 import { signalState, type SignalColor } from '../../../model/roads/signals';
 import type { RoadUser, StreetLife } from '../../../model/roads/users';
-import { newPlace, type Place, type RoadLocator } from './locate';
+import { newPlace, noEntryId, type Place, type RoadLocator } from './locate';
 
 /**
  * The examiner: watches one car on the streets and reports what it did well and badly. Pure – poses, speeds,
@@ -115,12 +115,15 @@ export interface Hit {
   side: number;
   /** heading of the other car */
   heading?: number;
+  /** the other car stood, or was coming to a stop */
+  waits?: boolean;
   /** something no higher than a kerb touched the underside (the wheels on the pavement are judged by themselves) */
   low?: boolean;
   /** a thing that stands on the road, where nothing should stand */
   astray?: boolean;
 }
 
+const NONE: ReadonlySet<string> = new Set();
 /** seconds between two looks at the situation */
 const LOOK = 0.1;
 const KMH = 3.6;
@@ -132,6 +135,8 @@ const SIGNAL_REACH = 40;
 /** the car has begun to turn (rad); a bend smaller than a real turn asks for no signal (rad) */
 const TURNING = 0.4;
 const TURN = 0.9;
+/** a street with less asphalt on the driver's side than this is an alley where two cars hardly pass, m */
+const NARROW = 2.6;
 /** meters over the pavement of a corner that are still a cut corner and no drive off the road */
 const CORNER_CUT = 7;
 
@@ -221,6 +226,9 @@ export class DriveJudge {
   private leadV = 0;
   /** something stands in our lane: going round it is allowed */
   private roundT = 0;
+  /** when somebody was right before us or beside us, whatever he does there, and when he came towards us in an alley */
+  private company = -99;
+  private meeting = -99;
   // turn signals: where (meters driven) each side blinked last
   private litL = -Infinity;
   private litR = -Infinity;
@@ -243,6 +251,8 @@ export class DriveJudge {
     private life: StreetLife | null,
     private onEvent: (e: JudgeEvent) => void,
     private signals: SignalRules = 'full',
+    /** signs and lights that nobody can see (`sight.ts`): there is nothing to blame the driver for */
+    private unseen: ReadonlySet<string> = NONE,
   ) {}
 
   /** The car was put somewhere else (a new start, "unstick"): no conclusions from the jump. */
@@ -340,6 +350,10 @@ export class DriveJudge {
           this.leadV = o.speed * dot;
         }
       }
+      if (along > -2 && along < 32 && Math.abs(side) < 5) {
+        if (along < 14) this.company = this.t;
+        if (dot < -0.7 && this.place.edge && this.place.edge.spec.right < NARROW) this.meeting = this.t;
+      }
       // it stands in the way (broken down, or for a long while away from any junction): round it is fine
       if (o.blocking && along > -10 && along < 26 && Math.abs(side) < 7) this.roundT = 3.5;
     }
@@ -358,9 +372,14 @@ export class DriveJudge {
     // someone on a crossing right before the wheels
     for (let i = 0; i < life.nWalkers; i++) {
       const w = life.walkers[i];
-      if (!w.crossing || Math.abs(w.z - car.z) > 1.8) continue;
+      if (Math.abs(w.z - car.z) > 1.8) continue;
       const rx = w.x - car.x;
       const ry = w.y - car.y;
+      if (!w.crossing) {
+        // (somebody at the kerb: whoever stops to let him go first is a good driver)
+        if (v < 1 && Math.abs(rx) + Math.abs(ry) < 12 && rx * hx + ry * hy > 0) this.company = this.t;
+        continue;
+      }
       const along = (rx * hx + ry * hy) * (car.speed < 0 ? -1 : 1) - car.hl;
       if (along < -0.3 || along > 25) continue;
       const side = Math.abs(-rx * hy + ry * hx);
@@ -404,7 +423,7 @@ export class DriveJudge {
       if (this.toLine < 0 && !this.crossed) this.crossed = this.isRed(a, clock) ? 'red' : 'green';
       if (c === 'red' && v < STILL && this.toLine < 14) {
         if (this.toLine > -0.7) this.waitedRed = true;
-        else if (this.toLine < -1.6 && this.crossed === 'red' && !this.overLine) {
+        else if (this.toLine < -1.6 && this.crossed === 'red' && !this.overLine && !this.unseen.has(a.id)) {
           this.overLine = true;
           this.fault(car, 'over-line');
         }
@@ -428,7 +447,9 @@ export class DriveJudge {
     this.lastKind = a.kind;
     this.lastEnter = this.t;
     if (car.speed < 0.3) return; // (pushed, or rolling back)
-    if (a.kind === 'stop') {
+    if (this.unseen.has(a.id)) {
+      if (a.kind === 'stop' && this.stopped && this.neat) this.praise(car, 'stop');
+    } else if (a.kind === 'stop') {
       if (this.stopped) {
         if (this.cutsOff(car)) this.fault(car, 'give-way');
         else if (this.neat) this.praise(car, 'stop');
@@ -597,13 +618,13 @@ export class DriveJudge {
     }
     // too slow for no reason: an empty street, nothing to stop for
     const a = p.edge ? this.loc.approach(p.edge, p.dir) : null;
-    const reason = this.room < 30 || this.t - this.hazard < 6 || this.t - this.lastFault < 5 || this.t - this.lastHit < 10;
+    const reason = this.room < 30 || this.t - this.meeting < 4 || this.t - this.hazard < 6 || this.t - this.lastFault < 5 || this.t - this.lastHit < 10;
     const open = p.edge !== null && p.since > 25 && p.left > (a && a.kind !== 'free' ? 45 : 15);
     if (open && !reason && v > STILL && kmh < limit * 0.45 && this.grace <= 0) this.slowT += dt;
     else this.slowT = Math.max(0, this.slowT - dt);
     const mustWait = a?.kind === 'signal' && this.color !== 'green';
     if (v < STILL && (this.room < 30 || mustWait || this.t - this.hazard < 1)) this.held += dt;
-    if (v < STILL && !reason && !mustWait) this.standT += dt;
+    if (v < STILL && !reason && !mustWait && this.t - this.company > 4) this.standT += dt;
     else this.standT = 0;
     if ((this.slowT > 9 || this.standT > 18) && this.slowMute <= 0) {
       this.slowT = this.standT = 0;
@@ -654,8 +675,11 @@ export class DriveJudge {
       if (this.wayT > 1.2 && this.wayD > 6 && this.wayMute <= 0) {
         this.wayMute = 12;
         this.sideMute = 6;
-        // (a sign at the mouth of a one-way street says it)
-        this.fault(car, street.edge!.spec.oneWay && street.since < 45 ? 'no-entry' : 'wrong-way');
+        // (a sign at the mouth of a one-way street says it; where there is none to be seen, this is the first word)
+        const e = street.edge!;
+        const mouth = e.spec.oneWay && street.since < 45;
+        if (mouth && this.unseen.has(noEntryId(e.id, street.dir > 0 ? 'a' : 'b'))) this.onEvent({ t: this.t, x: car.x, y: car.y, kind: 'fault', code: 'no-entry', topic: 'signs', points: 0 });
+        else this.fault(car, mouth ? 'no-entry' : 'wrong-way');
       }
     } else if (p.edge && p.against === 0 && p.dir) {
       this.wayT = this.wayD = 0;
@@ -675,7 +699,7 @@ export class DriveJudge {
 
     // two wheels on the pavement, away from the tight corners
     const e = p.edge;
-    if (on && e && forward && this.roundT <= 0 && p.dir && p.since > 9 && p.left > 9 && e.spec.sidewalk > 0) {
+    if (on && e && forward && this.roundT <= 0 && this.t - this.meeting > 2 && p.dir && p.since > 9 && p.left > 9 && e.spec.sidewalk > 0) {
       const sp = e.spec;
       const reach = car.hw * 0.8;
       const kerb = p.off + reach > sp.right + 0.12 || p.off - reach < -sp.left - 0.12 || (sp.median && Math.abs(p.off) - reach < sp.median.half - 0.12);
@@ -779,7 +803,9 @@ export class DriveJudge {
       const across = h.heading !== undefined && Math.abs(Math.cos(h.heading - car.heading)) < 0.75;
       const gaveWay = this.t - this.lastEnter < 6 && (this.lastKind === 'stop' || this.lastKind === 'yield');
       const lawful = !recent && this.place.against === 0 && this.place.surface === 'asphalt';
-      if ((behind && car.speed > -0.3) || (lawful && (flank || across) && !gaveWay)) mine = false;
+      if ((behind && car.speed > -0.3) || (lawful && (across ? !gaveWay : flank))) mine = false;
+      // (two mirrors that touch in an alley too narrow for two)
+      if (lawful && h.dv < 3 && this.t - this.meeting < 2) mine = false;
     }
     if (h.astray && !recent && this.place.against === 0 && this.place.surface === 'asphalt') mine = false;
     if (!cont) this.hitPoints = 0;
@@ -789,6 +815,11 @@ export class DriveJudge {
       return;
     }
     const code = h.dv < 3 ? 'bump' : 'crash';
+    // (the corners of the small streets are tight: brushing who waits at the line there is worth a word, no points)
+    if (code === 'bump' && h.waits && !recent && (this.place.junction || (this.place.edge && this.place.since < 10))) {
+      if (!cont) this.onEvent({ t: this.t, x: car.x, y: car.y, kind: 'fault', code, topic: FAULTS[code].topic, points: 0 });
+      return;
+    }
     const points = FAULTS[code].points - this.hitPoints;
     if (points <= 0) return;
     this.hitPoints = FAULTS[code].points;

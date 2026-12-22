@@ -20,7 +20,8 @@ export interface Challenge {
   /** seconds */
   time: number;
   /**
-   * The rules it was driven by: 1 = before turn signals were judged, 2 = with them. A challenge is always
+   * The rules it was driven by: 1 = before turn signals were judged (and any
+   * mistake could be made good), 2 = with them. A challenge is always
    * answered by its own rules, so that an old result stays a fair one to beat.
    */
   rules: 1 | 2;

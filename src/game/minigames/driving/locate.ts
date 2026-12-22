@@ -35,6 +35,10 @@ export interface Place {
   limit: number;
 }
 
+/** the "no entry" where a one-way street comes out, in the set of `sight.ts#unseenSigns` */
+export const NO_ENTRY = 'no-entry|';
+export const noEntryId = (edge: string, end: 'a' | 'b'): string => `${NO_ENTRY}${edge}|${end}`;
+
 export const newPlace = (): Place => ({ surface: null, edge: null, off: 0, dir: 0, hx: 0, hy: 1, since: 0, left: 0, junction: null, against: 0, limit: 0 });
 
 type Entry = { e: EdgeGeom; k: number; j: null } | { e: null; k: number; j: JunctionGeom };

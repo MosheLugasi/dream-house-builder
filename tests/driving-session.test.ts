@@ -44,6 +44,7 @@ function round(q: RoadQuery) {
     walk,
     groundAt: () => 0.04,
     world: () => ({ vehicles: [] }),
+    project: () => ({ site: { props: [] }, buildings: [] }),
     random: () => 0.42,
     sfx: () => {},
     note: () => {},
@@ -203,7 +204,7 @@ describe('driving around freely with a score', () => {
     const holder = new THREE.Group();
     const vehicle = { id: 'v', def: getFurniture('car-family')!, holder };
     const walk = { y: 0.04, vehicleSpeed: 0, currentVehicle: vehicle as unknown, physics: null };
-    const exam = new FreeExam(walk as never, { query: () => q, life: () => newStreetLife() } as never);
+    const exam = new FreeExam(walk as never, { query: () => q, life: () => newStreetLife() } as never, () => ({ site: { props: [] }, buildings: [] }) as never);
     const score = () => useDrivingGame.getState().free;
     expect(score()).toBe(100);
     holder.position.set(20, 0.04, 6.6);

@@ -194,7 +194,7 @@ export function MiniGameHud() {
   return (
     <>
       {m && (
-        <div className="mg-hud" style={{ ['--mg' as string]: m.color }}>
+        <div className="mg-hud" data-game={active} style={{ ['--mg' as string]: m.color }}>
           <div className="mg-hud-title">
             <span>{m.icon}</span> {m.name}
             <button className="mg-quit" title="יציאה מהמשחק (Esc)" onClick={() => engine()?.games.stop()}>

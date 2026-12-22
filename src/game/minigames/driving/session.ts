@@ -16,6 +16,7 @@ import { routeMap } from './map';
 import { drivingBook, keepDrive, raiseLicence, recordKey, rememberNames } from './records';
 import { lineAt, networkFingerprint, planRoute, project, wayBack, type Line, type RoutePlan, type RouteStep, type SignalCue } from './route';
 import { DriveTally, FAULT_TEXT, licenceFor, MEDALS, PRAISE_TEXT } from './score';
+import { unseenSigns } from './sight';
 import { useDrivingGame, type DrivingLive, type DrivingSetup } from './store';
 
 /**
@@ -122,7 +123,7 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
   const startTurn = (): void => {
     if (!plan || !loc || !streets) return;
     const { setup } = state();
-    tally = new DriveTally();
+    tally = new DriveTally(rulesNow() > 1);
     judge = null;
     time = waited = s = done = skipped = offT = hudT = 0;
     onRoute = true;
@@ -172,7 +173,7 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
     roadClock.t = plan.phase;
     // (a challenge from before the turn signals is answered without them; the short course is the learners')
     const rules = rulesNow() === 1 ? 'off' : plan.size === 'short' ? 'gentle' : 'full';
-    judge = new DriveJudge(loc, streets.life(0), onEvent, rules);
+    judge = new DriveJudge(loc, streets.life(0), onEvent, rules, unseenSigns(loc, ctx.project()));
     judge.jump();
     impacts = walk.physics?.impacts ?? null;
     impacts?.add(onImpact);
