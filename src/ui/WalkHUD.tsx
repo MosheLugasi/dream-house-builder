@@ -11,6 +11,7 @@ import { VehiclesButton } from './VehiclePicker';
 import { FlightHud } from './FlightHud';
 import { useFlight } from '../store/flight';
 import { LiftPanel } from './LiftPanel';
+import { TouchStick, useTouch } from './TouchStick';
 import { useStore } from '../store/store';
 import { useWalk } from '../store/walk';
 import { sound } from '../audio/sound';
@@ -159,6 +160,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
   const [helpOpen, setHelpOpen] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
   const driving = useDriving(engine);
+  const touch = useTouch();
   useEffect(() => {
     if (!flash) return;
     setFlashOn(true);
@@ -169,6 +171,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
   return (
     <>
       {engine && !instrument && <CityMap engine={engine} />}
+      {touch && !instrument && <TouchStick engine={engine} driving={driving} flying={flying} />}
       <div className="view-controls">
         <WalkExtras />
         <MiniGamesButton />
