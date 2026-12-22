@@ -1,11 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DriveJudge, type CarState, type JudgeEvent } from '../src/game/minigames/driving/judge';
-import { roadLocator, type RoadLocator } from '../src/game/minigames/driving/locate';
+import { newPlace, roadLocator, type RoadLocator } from '../src/game/minigames/driving/locate';
 import { planRoute, type RoutePlan } from '../src/game/minigames/driving/route';
 import { DriveTally, type DriveScore } from '../src/game/minigames/driving/score';
 import { unseenSigns } from '../src/game/minigames/driving/sight';
 import { sampleProject } from '../src/model/neighborhood';
 import { roadFurniture } from '../src/model/roads/furniture';
+import { laneAt } from '../src/model/roads/geometry';
 import { roadQuery } from '../src/model/roads/query';
 import { roadClock } from '../src/model/roads/signals';
 import { newStreetLife, type StreetLife } from '../src/model/roads/users';
@@ -19,9 +20,10 @@ import { town } from './helpers/town';
  * a careless one gets a low one; and nobody pays for what he could not see or not avoid.
  */
 
-type Place = Pick<Project, 'site' | 'buildings'>;
+type Setting = Pick<Project, 'site' | 'buildings'>;
+const place = newPlace();
 const sample = sampleProject();
-const drawn = (n: number): Place => ({ buildings: [], site: { ...sample.site, terrain: undefined, props: [], areas: [], roads: [], streets: town(n) } });
+const drawn = (n: number): Setting => ({ buildings: [], site: { ...sample.site, terrain: undefined, props: [], areas: [], roads: [], streets: town(n) } });
 
 function grade(d: Drive, plan: RoutePlan): DriveScore {
   const t = new DriveTally();
@@ -38,7 +40,7 @@ describe('a fair grade', () => {
   });
 
   /** a drive among the traffic of the game, whose drivers see this car as they see the player's */
-  const among = (p: Place, loc: RoadLocator, plan: RoutePlan, seed: number, h: Habits = {}): Drive => {
+  const among = (p: Setting, loc: RoadLocator, plan: RoutePlan, seed: number, h: Habits = {}): Drive => {
     const t = new Traffic();
     t.setRoads(p.site.roads, (x, y) => loc.q.groundAt(x, y), () => look, loc.q);
     const mover = { x: 0, y: 0, heading: 0, speed: 0, hw: 0.92, hd: 2.15 };
@@ -65,7 +67,7 @@ describe('a fair grade', () => {
 
   it('careful drivers among the traffic arrive, with a high grade', () => {
     let met = 0;
-    for (const [p, seeds] of [[sample, [3, 10]], [drawn(5), [5]]] as Array<[Place, number[]]>) {
+    for (const [p, seeds] of [[sample, [3, 10]], [drawn(5), [5]]] as Array<[Setting, number[]]>) {
       const loc = roadLocator(roadQuery(p.site));
       for (const seed of seeds)
         for (const keys of [undefined, 'car-compact']) {
@@ -80,6 +82,41 @@ describe('a fair grade', () => {
     // (they did have to wait for lights and for others)
     expect(met).toBeGreaterThan(30);
   }, 90000);
+
+  it('the traffic stops behind the tail of a long vehicle, and vans keep out of the alleys', () => {
+    const p = drawn(9);
+    const loc = roadLocator(roadQuery(p.site));
+    const t = new Traffic();
+    t.setRoads(p.site.roads, (x, y) => loc.q.groundAt(x, y), () => look, loc.q);
+    const lane = loc.q.geom.lanes.find((l) => l.kind === 'road' && l.len > 50 && l.next.length > 0 && loc.q.geom.edgeById.get(l.edge!)?.spec.right === 3)!;
+    const at = laneAt(lane, lane.len - 8, { x: 0, y: 0, z: 0, hx: 0, hy: 1 });
+    // (a bus: the driver sits 4 m before the middle)
+    const mover = { x: at.x, y: at.y, heading: Math.atan2(at.hx, at.hy), speed: 0, hw: 1.25, hd: 5.5 };
+    const me = { pos: { x: at.x + at.hx * 4, y: at.y + at.hy * 4 }, y: at.z, driving: true, currentVehicle: {}, vehicleMover: mover };
+    const life = t.life(0);
+    const alley = loc.q.geom.edges.filter((e) => e.spec.right < 2.6);
+    let nearest = Infinity;
+    let vans = 0;
+    for (const seed of [1, 2, 3]) {
+      t.restart(seed, me.pos);
+      for (let i = 0; i < 20 * 150; i++) {
+        roadClock.t += 0.05;
+        t.update(0.05, me as unknown as WalkController, () => {});
+        t.life(0.05);
+        for (let k = 0; k < life.nCars; k++) {
+          const c = life.cars[k];
+          const along = (c.x - at.x) * at.hx + (c.y - at.y) * at.hy;
+          const side = Math.abs(-(c.x - at.x) * at.hy + (c.y - at.y) * at.hx);
+          if (along < 0 && side < 1.4) nearest = Math.min(nearest, -along - mover.hd - c.hl);
+          if (i % 40 === 0 && c.hw > 1.1 && alley.some((e) => loc.at(c.x, c.y, c.z, Math.sin(c.heading), Math.cos(c.heading), place).edge === e)) vans++;
+        }
+      }
+    }
+    // (somebody did come up behind it, and nobody touched it)
+    expect(nearest).toBeLessThan(4);
+    expect(nearest).toBeGreaterThan(0.4);
+    expect(vans).toBe(0);
+  }, 60000);
 
   it('careless drivers get a low grade, and every bad habit costs something', () => {
     const nets = [roadLocator(roadQuery(sample.site)), roadLocator(roadQuery(drawn(2).site)), roadLocator(roadQuery(drawn(9).site))];
@@ -223,6 +260,42 @@ describe('nobody pays for what the others do', () => {
     });
     expect(hit).toBe(true);
     expect(r.faults).toEqual([]);
+  });
+
+  it('oncoming: whoever keeps to his half is not blamed, whoever is over the line is; a kerb is no crash', () => {
+    const loc = street('residential');
+    const run = (y: number, h: Partial<Parameters<DriveJudge['hit']>[1]>) => {
+      let done = false;
+      return go(loc, newStreetLife(), () => y, () => 7, 12, (judge, car, t) => {
+        if (done || t < 8) return;
+        done = true;
+        judge.hit(car, { dv: 4, other: 'traffic', forward: 2.1, side: 0.8, heading: -Math.PI / 2, speed: 8, ...h });
+      }).faults;
+    };
+    expect(run(1.5, {})).toEqual([]);
+    expect(run(0.5, {})).toEqual(['crash']);
+    // somebody who catches up and cuts in too early
+    expect(run(1.5, { heading: Math.PI / 2, speed: 14 })).toEqual([]);
+    expect(run(1.5, { heading: Math.PI / 2, speed: 2, side: 0 })).toEqual(['crash']);
+    expect(run(1.5, { other: 'thing', heading: undefined, low: true })).toEqual([]);
+    expect(run(1.5, { other: 'thing', heading: undefined })).toEqual(['crash']);
+  });
+
+  it('one mishap is one mistake: over the kerb, into the post and back costs what the worst of it costs', () => {
+    const loc = street('residential');
+    const events: JudgeEvent[] = [];
+    const r = go(loc, newStreetLife(), (x) => 1.5 + 4.5 * Math.min(1, Math.max(0, (x - 120) / 8)) * Math.min(1, Math.max(0, (146 - x) / 8)), () => 7, 20, (judge, car) => {
+      if (car.x > 131 && car.x < 131.4) judge.hit(car, { dv: 2, other: 'thing', forward: 2.1, side: -0.8 });
+    });
+    events.push(...r.events);
+    const lost = events.reduce((a, e) => a + (e.kind === 'fault' ? e.points : 0), 0);
+    expect(r.faults.length).toBeGreaterThan(0);
+    expect(lost).toBeLessThanOrEqual(6);
+  });
+
+  it('stuck beside the road is no dawdling', () => {
+    const r = go(street('residential'), newStreetLife(), (x) => 1.5 + 6 * Math.min(1, Math.max(0, (x - 120) / 10)), (x) => (x > 140 ? 0 : 7), 90);
+    expect(r.faults).toEqual(['off-road']);
   });
 
   it('two lanes into a roundabout: who is touched by the car beside is not blamed; who drives into it is', () => {

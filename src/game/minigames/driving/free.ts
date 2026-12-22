@@ -123,7 +123,7 @@ export function hitOf(e: ImpactEvent, holder: { position: { x: number; y: number
   hit.other = e.otherKind === 'traffic' ? 'traffic' : 'thing';
   hit.forward = dx * s + dy * c;
   hit.side = dx * c - dy * s;
-  hit.heading = undefined;
+  hit.heading = hit.speed = undefined;
   hit.waits = false;
   hit.low = e.otherKind === 'static' && e.y < holder.position.y + KERB_TOP;
   hit.astray = e.otherKind === 'prop' && streets.query().onAsphalt(e.x, e.z);
@@ -138,6 +138,7 @@ export function hitOf(e: ImpactEvent, holder: { position: { x: number; y: number
         hit.heading = life.cars[i].heading;
         // (as he was before the hit, or a moment after it)
         hit.waits = Math.abs(life.cars[i].speed) < 1.5;
+        hit.speed = life.cars[i].speed;
       }
     }
   }

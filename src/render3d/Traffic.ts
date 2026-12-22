@@ -78,6 +78,10 @@ interface Car {
   shy?: number;
   /** seconds it has been standing before a crossing for somebody who does not set out */
   polite?: number;
+  /** seconds it has been nose to nose with somebody, on and off (two that cannot get past each other) */
+  wedged?: number;
+  /** the driver would like to move on */
+  wants?: boolean;
   /** spreads those decisions over the ticks */
   slot: number;
 }
@@ -116,6 +120,10 @@ const SIGNAL_FROM = 32;
 const SIGNAL_SEEN = 120;
 /** how long a driver waits for a car that stands in the way before squeezing past it, s */
 const PATIENCE = 5;
+/** … and before it gives up on a street two cars have closed for each other, s */
+const WEDGED = 24;
+/** half width of the vehicles that keep out of the alleys (vans, pickups), m */
+const WIDE = 1.1;
 
 interface Walker {
   character: Character;
@@ -163,12 +171,13 @@ function segOf(l: Lane, s: number): number {
  * the sidewalks, crossing at the crossings. They are not part of the project – they appear wherever
  * there are roads (grid streets and the street network alike: model/roads).
  */
-/** The lanes from which every way ends somewhere without going on. */
-function blindLanes(lanes: Lane[]): Set<number> {
+/** The lanes from which every way ends somewhere without going on (or leads into a `closed` one). */
+function blindLanes(lanes: Lane[], closed?: Uint8Array): Set<number> {
   const out = new Set<number>();
   const open = lanes.map((l) => l.next.length);
-  const list = lanes.filter((l) => !l.next.length);
+  const list = lanes.filter((l) => !l.next.length || closed?.[l.id]);
   for (let l = list.pop(); l; l = list.pop()) {
+    if (out.has(l.id)) continue;
     out.add(l.id);
     for (const p of l.prev) if (--open[p] === 0) list.push(lanes[p]);
   }
@@ -224,6 +233,8 @@ export class Traffic {
   private roadLength = 0;
   /** lanes that lead to a dead end without a place to turn: nobody drives into them */
   private blind: ReadonlySet<number> = new Set();
+  /** the lanes that lead a van into an alley sooner or later */
+  private slim: ReadonlySet<number> = new Set();
   /** lanes that have the right of way into a junction (node id → lanes) */
   private priority = new Map<string, Lane[]>();
   /** the side to signal for every way through a junction, by lane id */
@@ -332,6 +343,7 @@ export class Traffic {
     this.sides = turnSides(lanes, (id) => q.geom.junctionById.get(id));
     this.tight = new Uint8Array(lanes.length);
     for (const l of lanes) if (l.kind === 'road' && l.edge && q.geom.edgeById.get(l.edge)?.spec.lanes.every((x) => x.w < 2.6)) this.tight[l.id] = 1;
+    this.slim = blindLanes(lanes, this.tight);
     // where the painted stop lines are
     this.lines.clear();
     for (const l of lanes) {
@@ -347,7 +359,7 @@ export class Traffic {
     for (let n = 0; n < carCount; n++) {
       const def = getFurniture(MODELS[n % MODELS.length]) ?? getFurniture('car-compact');
       if (!def?.vehicle) continue;
-      const spot = this.spawnSpot(((n + 0.37) / carCount) * this.roadLength, null);
+      const spot = this.spawnSpot(((n + 0.37) / carCount) * this.roadLength, null, def.size.w / 2 > WIDE);
       if (!spot) continue;
       const colors = resolveColors(def, RECOLOR.has(def.id) ? { body: CAR_COLORS[(n * 3 + 1) % CAR_COLORS.length] } : undefined);
       const body = def.build({ colors });
@@ -384,7 +396,7 @@ export class Traffic {
         vehicle: { id: `traffic-${n}`, def, holder, transient: true, prompt: ASK },
         slot: n,
       };
-      car.next = this.chooseNext(car.lane);
+      car.next = this.chooseNext(car.lane, car.box.hw > WIDE);
       car.vehicle.handover = () => this.handover(car);
       this.seatDriver(car);
       this.place(car, 0, 0);
@@ -415,7 +427,7 @@ export class Traffic {
    * A place on a road lane `along` meters into the list of lanes (wrapping), clear of the other cars
    * and – when `near` is given – between 45 and BUBBLE·0.8 meters from it.
    */
-  private spawnSpot(along: number, near: Vec2 | null): { lane: Lane; s: number } | null {
+  private spawnSpot(along: number, near: Vec2 | null, wide = false): { lane: Lane; s: number } | null {
     if (!this.roadLanes.length) return null;
     for (let attempt = 0; attempt < 40; attempt++) {
       let a = (((along + attempt * 97.3) % this.roadLength) + this.roadLength) % this.roadLength;
@@ -427,6 +439,7 @@ export class Traffic {
         }
         a -= l.len;
       }
+      if (wide && this.slim.has(lane.id) && attempt < 30) continue;
       const s = Math.max(4, Math.min(lane.len - 6, a));
       laneAt(lane, s, tmp);
       if (near) {
@@ -440,9 +453,14 @@ export class Traffic {
   }
 
   /** Where to go after a lane: mostly straight on, sometimes a turn (U-turns only where nothing else goes). */
-  private chooseNext(lane: Lane): Lane | null {
+  private chooseNext(lane: Lane, wide = false): Lane | null {
     let opts = lane.next.map((id) => this.q.geom.lanes[id]);
     if (!opts.length) return null;
+    if (wide) {
+      // (two vans do not get past each other in an alley)
+      const roomy = opts.filter((l) => !this.slim.has(l.id) && !this.isUTurn(l));
+      if (roomy.length) opts = roomy;
+    }
     // (an avenue or a one-way street that just ends: the cars went in and stood there for good, one behind the other)
     const through = opts.filter((l) => !this.blind.has(l.id));
     if (through.length) opts = through;
@@ -489,7 +507,7 @@ export class Traffic {
   private putOn(car: Car, lane: Lane, s: number): void {
     car.lane = lane;
     car.s = s;
-    car.next = this.chooseNext(lane);
+    car.next = this.chooseNext(lane, car.box.hw > WIDE);
     laneAt(lane, s, tmp);
     car.pos = { x: tmp.x, y: tmp.y };
     car.z = tmp.z;
@@ -497,7 +515,7 @@ export class Traffic {
     car.passing = false;
     car.speed = 0;
     car.stopped = 0;
-    car.jam = 0;
+    car.jam = car.wedged = 0;
     car.holder.rotation.set(0, car.heading, 0);
     this.place(car, 0, 0);
     this.physics?.place(car.id, car.pos.x, this.rideY(car), car.pos.y, car.heading, 0);
@@ -602,7 +620,7 @@ export class Traffic {
     const near = this.q.nearestLane(car.pos.x, car.pos.y, car.holder.position.y, 40, (l) => l.kind === 'road');
     if (near && (!me || Math.hypot(car.pos.x - me.x, car.pos.y - me.y) > 30))
       spot = { lane: near.lane, s: Math.max(2, Math.min(near.lane.len - 4, near.s)) };
-    spot ??= this.spawnSpot(this.random() * this.roadLength, me);
+    spot ??= this.spawnSpot(this.random() * this.roadLength, me, car.box.hw > WIDE);
     car.borrowed = false;
     car.handing = -1;
     car.crashed = 0;
@@ -669,10 +687,10 @@ export class Traffic {
     for (const c of cars) if (!c.offstage) c.pos = { x: 1e5, y: 1e5 };
     cars.forEach((c, i) => {
       if (c.offstage) return;
-      c.crashed = c.idle = c.retry = c.waited = c.honked = c.jam = 0;
+      c.crashed = c.idle = c.retry = c.waited = c.honked = c.jam = c.wedged = 0;
       c.lamps.show(0);
       const along = ((i + 0.37) / this.cars.length) * this.roadLength;
-      const spot = this.spawnSpot(along, near) ?? this.spawnSpot(along, null);
+      const spot = this.spawnSpot(along, near, c.box.hw > WIDE) ?? this.spawnSpot(along, null, c.box.hw > WIDE);
       if (spot) this.putOn(c, spot.lane, spot.s);
     });
     const ped = this.q.geom.ped;
@@ -716,7 +734,7 @@ export class Traffic {
       if (far) this.setOffstage(far, true);
     } else if (on < want && (this.backT -= dt) <= 0) {
       const car = this.cars.find((c) => c.offstage);
-      const spot = car && this.spawnSpot(this.random() * this.roadLength, me);
+      const spot = car && this.spawnSpot(this.random() * this.roadLength, me, car.box.hw > WIDE);
       if (car && spot) {
         this.setOffstage(car, false);
         this.putOn(car, spot.lane, spot.s);
@@ -752,7 +770,7 @@ export class Traffic {
       const p = projectLane(n, car.pos.x, car.pos.y, 0, 6);
       car.lane = n;
       car.s = Math.max(0, p.s);
-      car.next = this.chooseNext(n);
+      car.next = this.chooseNext(n, car.box.hw > WIDE);
       if (n.kind !== 'road' || n.len >= STUB) car.stopped = 0;
     }
     laneAt(car.lane, car.s, tmp);
@@ -792,6 +810,24 @@ export class Traffic {
       if (Math.abs(rx * fx + ry * fy) < hd + car.box.hw + 0.25 && Math.abs(-rx * fy + ry * fx) < hw + car.box.hw + 0.25) return true;
     }
     return false;
+  }
+
+  /**
+   * Up to the player's bumper. (`me` is the driver's seat, meters away from the tail of a bus: who stopped by that
+   * alone pushed it slowly over the stop line.)
+   */
+  private upTo(car: Car, carY: number): boolean {
+    const m = this.mover;
+    if (!m || Math.abs(this.moverY - carY) > 2.2) return false;
+    const fx = Math.sin(car.heading);
+    const fy = Math.cos(car.heading);
+    const rx = m.x - car.pos.x;
+    const ry = m.y - car.pos.y;
+    const c = Math.abs(Math.cos(m.heading - car.heading));
+    const side = Math.sqrt(1 - c * c);
+    const along = rx * fx + ry * fy;
+    if (along < 0 || Math.abs(-rx * fy + ry * fx) > car.box.hw + m.hw * c + m.hd * side) return false;
+    return along - car.box.hd - m.hd * c - m.hw * side < 1.2 + Math.abs(car.speed) * 0.9;
   }
 
   /**
@@ -1020,7 +1056,7 @@ export class Traffic {
       // (no street in reach – the player flies over the open country –: the search, up to 40 tries over
       // every lane, waits a moment before the next look instead of running for every car on every tick)
       if (toMe > BUBBLE && this.roadLength > BUBBLE * 4 && (car.retry = (car.retry ?? 0) - dt) <= 0) {
-        const spot = this.spawnSpot(this.random() * this.roadLength, me);
+        const spot = this.spawnSpot(this.random() * this.roadLength, me, car.box.hw > WIDE);
         if (spot) {
           car.retry = 0;
           this.putOn(car, spot.lane, spot.s);
@@ -1031,7 +1067,7 @@ export class Traffic {
       this.track(car);
       // dead end without a way on (a one-way street ending): turn up somewhere else out of sight
       if (!car.next && car.lane.len - car.s < car.box.hd + 1.5 && (toMe > 60 || (car.stopped > 8 && toMe > 25))) {
-        const spot = this.spawnSpot(this.random() * this.roadLength, me) ?? this.spawnSpot(this.random() * this.roadLength, null);
+        const spot = this.spawnSpot(this.random() * this.roadLength, me, car.box.hw > WIDE) ?? this.spawnSpot(this.random() * this.roadLength, null, car.box.hw > WIDE);
         if (spot) this.putOn(car, spot.lane, spot.s);
         continue;
       }
@@ -1059,7 +1095,13 @@ export class Traffic {
         const across = Math.abs(-rx * fy + ry * fx);
         return along > 0 && along < 5 + car.speed * 0.9 + margin && across < 1.5 + margin * 0.3;
       };
-      if (inFront(me, myY, walker.driving ? 1.5 : 0) && !(walker.driving && this.passesPlayer(car, dt))) blocked = true;
+      const m = this.mover;
+      // nose to nose with the player's car, both standing (their queue behind them at a light is another matter)
+      let facing = false;
+      if ((inFront(me, myY, walker.driving ? 1.5 : 0) || this.upTo(car, carY)) && !(walker.driving && this.passesPlayer(car, dt))) {
+        blocked = true;
+        facing = !!m && Math.abs(m.speed) < 0.3 && Math.abs(car.speed) < 0.3 && Math.cos(m.heading - car.heading) < 0.3;
+      }
       let crossingRoom = Infinity;
       for (const w of this.walkers) {
         const stripe = w.stripe;
@@ -1091,8 +1133,13 @@ export class Traffic {
           }
       }
       car.jam = jammed ? (car.jam ?? 0) + dt : 0;
-      if (car.jam > PATIENCE && toMe > 70) {
-        const spot = this.spawnSpot(this.random() * this.roadLength, me);
+      const stuck = jammed || facing || (car.wants && Math.abs(car.speed) < 0.3);
+      car.wedged = stuck ? (car.wedged ?? 0) + (facing ? dt * 2 : dt) : Math.max(0, (car.wedged ?? 0) - dt / 2);
+      // (out of sight it turns up elsewhere; at last also before the player's eyes: better than a street that is
+      // closed for good)
+      const seen = m ? (car.pos.x - m.x) * Math.sin(m.heading) + (car.pos.y - m.y) * Math.cos(m.heading) > -4 : true;
+      if ((car.jam > PATIENCE && toMe > 70) || car.wedged > (seen && toMe < 70 ? WEDGED : WEDGED / 2)) {
+        const spot = this.spawnSpot(this.random() * this.roadLength, me, car.box.hw > WIDE);
         if (spot) {
           this.putOn(car, spot.lane, spot.s);
           continue;
@@ -1119,6 +1166,7 @@ export class Traffic {
       target = Math.min(target * (1 - 0.13 * wet), this.followingSpeed(car, wet), stopLimit(crossingRoom, wet));
       if (jammed) target = Math.min(target, 1.6);
       if (blocked) target = 0;
+      car.wants = target > 1;
       if (Math.abs(car.speed) < 0.15 && room < 0.8) car.stopped += dt;
       else if (room >= 0.8) car.stopped = 0;
       car.speed += Math.max(-(9 - 2 * wet) * dt, Math.min(2.5 * dt, target - car.speed));

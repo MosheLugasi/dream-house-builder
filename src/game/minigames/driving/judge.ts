@@ -115,6 +115,8 @@ export interface Hit {
   side: number;
   /** heading of the other car */
   heading?: number;
+  /** … and how fast it goes, m/s */
+  speed?: number;
   /** the other car stood, or was coming to a stop */
   waits?: boolean;
   /** something no higher than a kerb touched the underside (the wheels on the pavement are judged by themselves) */
@@ -127,6 +129,9 @@ const NONE: ReadonlySet<string> = new Set();
 /** seconds between two looks at the situation */
 const LOOK = 0.1;
 const KMH = 3.6;
+/** what happens to a car within a few seconds of losing the road is one mistake */
+const MISHAP: ReadonlySet<FaultCode> = new Set<FaultCode>(['wheels', 'off-road', 'wrong-side', 'bump', 'crash']);
+const MISHAP_TIME = 4;
 /** m/s that counts as standing */
 const STILL = 0.35;
 const BACK = 14;
@@ -211,6 +216,13 @@ export class DriveJudge {
   private hazard = -99;
   private lastFault = -99;
   private lastHit = -99;
+  /** hit from behind (and pushed on, maybe over a stop line) */
+  private shoved = -99;
+  /** the last change of lanes */
+  private laneAt = -99;
+  /** the mishap being lived through: when it began, and the points it has cost so far */
+  private mishapAt = -99;
+  private mishap = 0;
   private hitPoints = 0;
   private gapT = 0;
   private gapMute = 0;
@@ -226,6 +238,10 @@ export class DriveJudge {
   private leadV = 0;
   /** something stands in our lane: going round it is allowed */
   private roundT = 0;
+  /** the last street it was on is an alley */
+  private alley = false;
+  /** the speed a moment ago */
+  private easeV = 0;
   /** when somebody was right before us or beside us, whatever he does there, and when he came towards us in an alley */
   private company = -99;
   private meeting = -99;
@@ -274,6 +290,16 @@ export class DriveJudge {
 
   private fault(car: CarState, code: FaultCode, points = FAULTS[code].points): void {
     this.lastFault = this.t;
+    if (MISHAP.has(code)) {
+      // (over the kerb, into the post, back over the grass: one mishap, and the worst of it counts)
+      if (this.t - this.mishapAt > MISHAP_TIME) {
+        this.mishapAt = this.t;
+        this.mishap = 0;
+      }
+      points = Math.min(points, FAULTS[code].points - this.mishap);
+      if (points <= 0) return;
+      this.mishap += points;
+    }
     this.streak = 0;
     this.onEvent({ t: this.t, x: car.x, y: car.y, kind: 'fault', code, topic: FAULTS[code].topic, points });
   }
@@ -352,7 +378,7 @@ export class DriveJudge {
       }
       if (along > -2 && along < 32 && Math.abs(side) < 5) {
         if (along < 14) this.company = this.t;
-        if (dot < -0.7 && this.place.edge && this.place.edge.spec.right < NARROW) this.meeting = this.t;
+        if (dot < -0.7 && this.alley) this.meeting = this.t;
       }
       // it stands in the way (broken down, or for a long while away from any junction): round it is fine
       if (o.blocking && along > -10 && along < 26 && Math.abs(side) < 7) this.roundT = 3.5;
@@ -420,7 +446,7 @@ export class DriveJudge {
       // it has just changed: braking hard is right
       if (c !== this.color && c !== 'green' && this.toLine > -1 && this.toLine < 40) this.hazard = this.t;
       this.color = c;
-      if (this.toLine < 0 && !this.crossed) this.crossed = this.isRed(a, clock) ? 'red' : 'green';
+      if (this.toLine < 0 && !this.crossed) this.crossed = this.isRed(a, clock) && this.t - this.shoved > 3 ? 'red' : 'green';
       if (c === 'red' && v < STILL && this.toLine < 14) {
         if (this.toLine > -0.7) this.waitedRed = true;
         else if (this.toLine < -1.6 && this.crossed === 'red' && !this.overLine && !this.unseen.has(a.id)) {
@@ -568,6 +594,7 @@ export class DriveJudge {
     for (const l of e.spec.lanes) {
       if (l.dir !== p.dir || Math.abs(l.off - p.off) > 0.8) continue;
       if (this.laneEdge === e && Math.abs(l.off - this.laneOff) > 1.5) {
+        this.laneAt = this.t;
         const right = (l.off - this.laneOff) * p.dir > 0;
         // (round something that stands there, or out of the way of a wreck: no time for that)
         if (this.roundT <= 0 && this.t - this.lastHit > 3 && this.t - this.passT > 6 && !this.lately(right ? this.litR : this.litL)) this.unsignalled(car, 'lane-signal');
@@ -618,13 +645,17 @@ export class DriveJudge {
     }
     // too slow for no reason: an empty street, nothing to stop for
     const a = p.edge ? this.loc.approach(p.edge, p.dir) : null;
-    const reason = this.room < 30 || this.t - this.meeting < 4 || this.t - this.hazard < 6 || this.t - this.lastFault < 5 || this.t - this.lastHit < 10;
+    // (getting faster is no dawdling, whatever the vehicle can do; nor is keeping one's distance to somebody slow)
+    this.easeV += (v - this.easeV) * Math.min(1, dt / 1.5);
+    const gaining = v - this.easeV > 0.3;
+    const reason = this.room < 30 || (this.room < 50 && this.leadV < v + 3) || gaining || this.t - this.meeting < 4 || this.t - this.hazard < 6 || this.t - this.lastFault < 5 || this.t - this.lastHit < 10;
     const open = p.edge !== null && p.since > 25 && p.left > (a && a.kind !== 'free' ? 45 : 15);
     if (open && !reason && v > STILL && kmh < limit * 0.45 && this.grace <= 0) this.slowT += dt;
     else this.slowT = Math.max(0, this.slowT - dt);
     const mustWait = a?.kind === 'signal' && this.color !== 'green';
-    if (v < STILL && (this.room < 30 || mustWait || this.t - this.hazard < 1)) this.held += dt;
-    if (v < STILL && !reason && !mustWait && this.t - this.company > 4) this.standT += dt;
+    if (v < STILL && (this.room < 30 || mustWait || this.t - this.hazard < 1 || this.t - this.company < 1)) this.held += dt;
+    // (off the road it may be stuck: no dawdling)
+    if (v < STILL && !reason && !mustWait && p.edge && p.surface === 'asphalt' && this.t - this.company > 4) this.standT += dt;
     else this.standT = 0;
     if ((this.slowT > 9 || this.standT > 18) && this.slowMute <= 0) {
       this.slowT = this.standT = 0;
@@ -647,7 +678,11 @@ export class DriveJudge {
 
     // off the road; a tight corner cut over the kerb is a smaller thing, and known only when it is over
     const on = p.surface === 'asphalt';
-    if (!on && v > 0.7) {
+    if (p.edge) this.alley = p.edge.spec.right < NARROW;
+    if (!on && (this.roundT > 0 || this.t - this.meeting < 2) && this.alley) {
+      // (no way past somebody in an alley but over the pavement)
+      this.offT = this.offD = 0;
+    } else if (!on && v > 0.7) {
       this.offT += dt;
       this.offD += moved;
       this.backOn = 0;
@@ -791,7 +826,8 @@ export class DriveJudge {
 
   /** The physics reports a hit. Whoever stands, or is hit from behind or on the flank, did nothing wrong. */
   hit(car: CarState, h: Hit): void {
-    if (h.dv < 0.9 || (h.low && h.dv < 3)) return;
+    // (a kerb is no wall: wheels on the pavement are judged by themselves)
+    if (h.dv < 0.9 || h.low) return;
     const v = Math.max(this.speedBefore(), Math.abs(car.speed));
     const recent = this.t - this.lastFault < 5;
     const cont = this.t - this.lastHit < 5;
@@ -806,6 +842,13 @@ export class DriveJudge {
       if ((behind && car.speed > -0.3) || (lawful && (across ? !gaveWay : flank))) mine = false;
       // (two mirrors that touch in an alley too narrow for two)
       if (lawful && h.dv < 3 && this.t - this.meeting < 2) mine = false;
+      // on our own half of the street, or in our own lane and run into by somebody faster
+      const p = this.place;
+      const e = p.edge;
+      const way = h.heading === undefined ? 0 : Math.cos(h.heading - car.heading);
+      if (lawful && e && way < -0.7 && !e.spec.oneWay && p.off * p.dir - car.hw > -0.25) mine = false;
+      if (lawful && e && way > 0.75 && (h.speed ?? 0) > v + 1 && this.t - this.laneAt > 4 && e.spec.lanes.some((l) => l.dir === p.dir && Math.abs(l.off - p.off) < 0.8)) mine = false;
+      if (behind) this.shoved = this.t;
     }
     if (h.astray && !recent && this.place.against === 0 && this.place.surface === 'asphalt') mine = false;
     if (!cont) this.hitPoints = 0;
@@ -814,9 +857,11 @@ export class DriveJudge {
       if (!cont && h.other === 'traffic') this.praise(car, 'blameless');
       return;
     }
-    const code = h.dv < 3 ? 'bump' : 'crash';
-    // (the corners of the small streets are tight: brushing who waits at the line there is worth a word, no points)
-    if (code === 'bump' && h.waits && !recent && (this.place.junction || (this.place.edge && this.place.since < 10))) {
+    // (the corners of the small streets are tight: brushing who waits at the line there is worth a word, no points,
+    // and a knock is not yet a crash)
+    const tight = h.waits && !recent && (this.place.junction || (this.place.edge && this.place.since < 10));
+    const code = h.dv < (tight ? 5 : 3) ? 'bump' : 'crash';
+    if (tight && h.dv < 3) {
       if (!cont) this.onEvent({ t: this.t, x: car.x, y: car.y, kind: 'fault', code, topic: FAULTS[code].topic, points: 0 });
       return;
     }

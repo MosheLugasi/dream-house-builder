@@ -208,7 +208,7 @@ export function drive(loc: RoadLocator, plan: Line & Pick<RoutePlan, 'legs' | 'o
 }
 
 /** What a careful driver makes of the others on the street. */
-class Others {
+export class Others {
   private p = { x: 0, y: 0, z: 0, heading: 0 };
   private contact = new Map<number, number>();
   constructor(
