@@ -778,6 +778,16 @@
     display: none;
   }
 }
+/* the tools of the plan are in the same row: the family's sign and hearts are enough */
+@media (min-width: 761px) and (max-width: 900px) {
+  .mode-plan .family-dock:not(.open) .family-chip:not(.new) strong {
+    display: none;
+  }
+}
+/* where the inspector opens from a button, the button would lie on the open panel */
+.workspace:has(.family-dock.open) .inspector-tab {
+  display: none !important;
+}
 /* a phone held sideways: little height, so everything of the panel goes into two rows that scroll sideways */
 @media (max-height: 520px) {
   .furnish-panel {
@@ -855,5 +865,41 @@
     top: 8px;
     max-height: calc(100% - 16px);
     z-index: 8;
+  }  .modal.fe {
+    padding-top: 8px;
+  }
+  .fe-body {
+    padding: 6px 18px 8px;
+  }
+  .fe-name {
+    padding: 5px 12px;
+    font-size: 16px;
+  }
+  .fe-icons button {
+    width: 32px;
+    height: 32px;
+    font-size: 17px;
+  }
+  .fe-people {
+    margin-top: 6px;
+  }
+  .fe-people button {
+    flex: none;
+    grid-template-columns: 34px auto;
+    align-items: center;
+    padding: 3px 9px 3px 5px;
+  }
+  .fe-add,
+  .fe-one {
+    margin-top: 7px;
+  }
+  .fe-add button {
+    padding: 5px 9px;
+  }
+  .fe-face {
+    flex-basis: 84px;
+  }
+  .fe footer {
+    padding: 6px 18px;
   }
 }

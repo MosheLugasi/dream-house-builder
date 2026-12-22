@@ -237,13 +237,13 @@ export function drawSheet(ctx: CanvasRenderingContext2D, b: Building, index: num
     if (!w) continue;
     const d = norm(sub(w.b, w.a));
     const c = add(w.a, mul(d, op.offset));
-    ctx.save();
-    ctx.translate(c.x, c.y);
-    ctx.rotate(Math.atan2(d.y, d.x));
+    g.save();
+    g.translate(c.x, c.y);
+    g.rotate(Math.atan2(d.y, d.x));
     ctx.fillStyle = '#fff';
     ctx.fillRect(-op.width / 2, -w.thickness / 2 - 0.01, op.width, w.thickness + 0.02);
-    getOpeningDef(op.style, op.type).draw2d(ctx, op, w.thickness);
-    ctx.restore();
+    getOpeningDef(op.style, op.type).draw2d(g, op, w.thickness);
+    g.restore();
   }
   ctx.restore();
 

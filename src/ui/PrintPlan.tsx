@@ -37,11 +37,15 @@ export default function PrintPlan({ onClose }: { onClose(): void }) {
   const use = fits.find((f) => f.scale === wanted) ?? fits[0];
   const floors = useMemo(() => (all ? building.levels.map((_, i) => i).filter((i) => building.levels[i].walls.length) : [here]), [all, building, here]);
 
+  // (one listener for good: Escape also changes the tool of the plan, and a listener that is replaced while the
+  // key is on its way does not hear it)
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && close.current();
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [onClose]);
+  }, []);
 
   useEffect(() => {
     if (!use) return;

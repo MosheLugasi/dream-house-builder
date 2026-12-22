@@ -21,6 +21,7 @@ export default function FamilyEditor() {
   const [at, setAt] = useState<string | null>(null);
   const [dressing, setDressing] = useState(false);
   const [sure, setSure] = useState(false);
+  const card = useRef<HTMLElement>(null);
   const people = family?.members ?? [];
   const m = people.find((x) => x.id === at) ?? people[people.length - 1];
   const busy = useRef(dressing);
@@ -36,6 +37,11 @@ export default function FamilyEditor() {
 
   const change = useOwn.getState().change;
   const set = (patch: Partial<OwnMember>) => m && change(family.id, { members: people.map((x) => (x.id === m.id ? { ...x, ...patch } : x)) });
+  const pick = (who: string) => {
+    setAt(who);
+    // (on a phone what there is to say about them is further down)
+    requestAnimationFrame(() => card.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  };
   const lookOf = (x: OwnMember) => (x.me ? mine : x.look);
   const add = (role: Role) => {
     const n = newMember(role, people, mine);
@@ -71,7 +77,7 @@ export default function FamilyEditor() {
           {people.length > 0 && (
             <div className="fe-people" role="group" aria-label="מי במשפחה">
               {people.map((x) => (
-                <button key={x.id} type="button" className={x === m ? 'on' : ''} aria-pressed={x === m} onClick={() => setAt(x.id)}>
+                <button key={x.id} type="button" className={x === m ? 'on' : ''} aria-pressed={x === m} onClick={() => pick(x.id)}>
                   <Portrait look={lookOf(x)} grey={x.senior} />
                   <span>{calledOf(x)}</span>
                 </button>
@@ -90,7 +96,7 @@ export default function FamilyEditor() {
             </div>
           )}
           {m && (
-            <section className="fe-one" key={m.id}>
+            <section className="fe-one" key={m.id} ref={card}>
               <div className="fe-face">
                 <Portrait look={lookOf(m)} grey={m.senior} />
                 <button type="button" className="btn" onClick={() => setDressing(true)}>
