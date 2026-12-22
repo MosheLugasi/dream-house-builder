@@ -1,0 +1,182 @@
+import * as THREE from 'three';
+
+/**
+ * A `BatchedMesh` that is cheap to look through. three's own one, for every batch and every pass, takes
+ * each instance's matrix apart to find its bounding sphere and then sends the list of what is in view to
+ * the GPU again, changed or not: with a city of ~28 000 instances in several hundred batches that was
+ * most of the main thread's work in a frame. Here
+ *  - the instances' world-space spheres are kept in one flat array (the owner sets them with the matrix),
+ *  - the planes of a view are taken from its camera once, not once per batch,
+ *  - the main view and the shadow maps have a list each, and a list goes to the GPU only when it changed –
+ *    which for most batches is seldom.
+ *
+ * The batch must not have a transform of its own (instance matrices are world matrices).
+ */
+
+/** the parts of three's BatchedMesh used here (r187, private there: `tests/culledBatch.test.ts` guards them) */
+interface Internals {
+  _instanceInfo: Array<{ visible: boolean; active: boolean; geometryIndex: number }>;
+  _geometryInfo: Array<{ start: number; count: number }>;
+  _multiDrawStarts: Int32Array;
+  _multiDrawCounts: Int32Array;
+  _multiDrawCount: number;
+  _multiDrawBytesPerElement: number;
+  _indirectTexture: THREE.DataTexture;
+  _visibilityChanged: boolean;
+}
+
+const planes = new Float64Array(24);
+const last = new Float64Array(16);
+let haveLast = false;
+const _m = new THREE.Matrix4();
+const _frustum = new THREE.Frustum();
+
+/** The planes of a camera's view (six times a, b, c, d; inside is positive). */
+function setPlanes(camera: THREE.Camera): void {
+  const e = _m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
+  let same = haveLast;
+  for (let i = 0; i < 16; i++) {
+    if (last[i] !== e[i]) {
+      last[i] = e[i];
+      same = false;
+    }
+  }
+  if (same) return;
+  haveLast = true;
+  const cam = camera as THREE.Camera & { reversedDepth?: boolean };
+  _frustum.setFromProjectionMatrix(_m, camera.coordinateSystem, cam.reversedDepth ?? false);
+  for (let i = 0; i < 6; i++) {
+    const p = _frustum.planes[i];
+    planes[i * 4] = p.normal.x;
+    planes[i * 4 + 1] = p.normal.y;
+    planes[i * 4 + 2] = p.normal.z;
+    planes[i * 4 + 3] = p.constant;
+  }
+}
+
+/** Does the sphere at `k` reach into the current planes? */
+function inside(s: Float32Array, k: number): boolean {
+  const p = planes;
+  const x = s[k];
+  const y = s[k + 1];
+  const z = s[k + 2];
+  const r = -s[k + 3];
+  return (
+    p[0] * x + p[1] * y + p[2] * z + p[3] >= r &&
+    p[4] * x + p[5] * y + p[6] * z + p[7] >= r &&
+    p[8] * x + p[9] * y + p[10] * z + p[11] >= r &&
+    p[12] * x + p[13] * y + p[14] * z + p[15] >= r &&
+    p[16] * x + p[17] * y + p[18] * z + p[19] >= r &&
+    p[20] * x + p[21] * y + p[22] * z + p[23] >= r
+  );
+}
+
+/** Lists sent to the GPU / looked through since the start (diagnostics). */
+export const batchStats = { uploads: 0, passes: 0, empty: 0 };
+
+export class CulledBatch extends THREE.BatchedMesh {
+  /** world-space bounding sphere per instance: x, y, z, r */
+  private spheres = new Float32Array(64);
+  /** the list of the shadow maps (made when the batch first casts) */
+  private shadowIds: THREE.DataTexture | null = null;
+  private mainIds: THREE.DataTexture | null = null;
+
+  setSphereAt(id: number, center: THREE.Vector3, radius: number): void {
+    if (id * 4 + 4 > this.spheres.length) {
+      const more = new Float32Array(Math.max(this.spheres.length * 2, id * 4 + 4));
+      more.set(this.spheres);
+      this.spheres = more;
+    }
+    const s = this.spheres;
+    const k = id * 4;
+    s[k] = center.x;
+    s[k + 1] = center.y;
+    s[k + 2] = center.z;
+    s[k + 3] = radius;
+  }
+
+  /**
+   * Is any instance in the camera's view (`all`: hidden ones too)? An empty list would still cost a pass
+   * the batch's program and uniforms.
+   */
+  sees(camera: THREE.Camera, all = false): boolean {
+    setPlanes(camera);
+    const info = (this as unknown as Internals)._instanceInfo;
+    const s = this.spheres;
+    for (let i = 0, l = info.length; i < l; i++) if ((all || info[i].visible) && info[i].active && inside(s, i * 4)) return true;
+    return false;
+  }
+
+  private look(camera: THREE.Camera, geometry: THREE.BufferGeometry): void {
+    const t = this as unknown as Internals;
+    setPlanes(camera);
+    batchStats.passes++;
+    const info = t._instanceInfo;
+    const geos = t._geometryInfo;
+    const starts = t._multiDrawStarts;
+    const counts = t._multiDrawCounts;
+    const ids = t._indirectTexture.image.data as unknown as Uint32Array;
+    const s = this.spheres;
+    const bytes = geometry.index ? (geometry.index.array as Uint16Array).BYTES_PER_ELEMENT : 1;
+    let n = 0;
+    let changed = false;
+    for (let i = 0, l = info.length; i < l; i++) {
+      const it = info[i];
+      if (!it.visible || !it.active) continue;
+      if (!inside(s, i * 4)) continue;
+      const g = geos[it.geometryIndex];
+      starts[n] = g.start * bytes;
+      counts[n] = g.count;
+      if (ids[n] !== i) {
+        ids[n] = i;
+        changed = true;
+      }
+      n++;
+    }
+    if (changed) {
+      t._indirectTexture.needsUpdate = true;
+      batchStats.uploads++;
+    }
+    if (!n) batchStats.empty++;
+    t._multiDrawCount = n;
+    t._multiDrawBytesPerElement = bytes;
+    t._visibilityChanged = false;
+  }
+
+  override onBeforeRender = (_r: THREE.WebGLRenderer, _s: THREE.Scene, camera: THREE.Camera, geometry: THREE.BufferGeometry): void => {
+    const t = this as unknown as Internals;
+    if (this.mainIds) t._indirectTexture = this.mainIds;
+    this.look(camera, geometry);
+  };
+
+  override onBeforeShadow = (_r: THREE.WebGLRenderer, _o: THREE.Object3D, _c: THREE.Camera, shadowCamera: THREE.Camera, geometry: THREE.BufferGeometry): void => {
+    const t = this as unknown as Internals;
+    const size = t._indirectTexture.image.width;
+    if (!this.shadowIds || this.shadowIds.image.width !== size) {
+      this.shadowIds?.dispose();
+      if (!this.mainIds || this.mainIds.image.width !== size) this.mainIds = t._indirectTexture;
+      this.shadowIds = new THREE.DataTexture(new Uint32Array(size * size) as unknown as Uint8Array<ArrayBuffer>, size, size, THREE.RedIntegerFormat, THREE.UnsignedIntType);
+      this.shadowIds.needsUpdate = true;
+    }
+    t._indirectTexture = this.shadowIds;
+    this.look(shadowCamera, geometry);
+  };
+
+  /** (the lists are made anew at the new size) */
+  override setInstanceCount(count: number): void {
+    const t = this as unknown as Internals;
+    if (this.mainIds) t._indirectTexture = this.mainIds;
+    super.setInstanceCount(count);
+    this.mainIds = null;
+    this.shadowIds?.dispose();
+    this.shadowIds = null;
+  }
+
+  override dispose(): this {
+    const t = this as unknown as Internals;
+    if (this.mainIds) t._indirectTexture = this.mainIds;
+    this.shadowIds?.dispose();
+    this.shadowIds = this.mainIds = null;
+    return super.dispose() as unknown as this;
+  }
+}

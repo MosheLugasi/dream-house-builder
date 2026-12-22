@@ -213,6 +213,7 @@ describe('static batches', () => {
   it('draws materials that differ only in colour through one batch with instance colours', () => {
     const scene = new THREE.Scene();
     const b = new StaticBatches();
+    b.lookEvery = 1;
     scene.add(b.group);
     const geo = new THREE.BoxGeometry(1, 1, 1);
     const flat = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();

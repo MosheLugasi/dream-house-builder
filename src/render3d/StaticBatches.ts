@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CulledBatch } from './render/CulledBatch';
 
 /**
  * Draws the meshes of placed items through a few `BatchedMesh`es instead of one draw call per mesh. A
@@ -43,9 +44,11 @@ interface Batch {
   huge: boolean;
   /** `cullShadows` round in which a shadow map saw one of its cells */
   seen: number;
+  /** … and one of them was not a camera (a lamp's sphere) */
+  seenBySphere: number;
   /** the key without the material part (shadow flags, attribute layout) */
   rest: string;
-  mesh: THREE.BatchedMesh;
+  mesh: CulledBatch;
   /** geometry id in this batch per shared source geometry, with a reference count */
   geos: Map<THREE.BufferGeometry, { id: number; refs: number }>;
   /** vertex / index capacity */
@@ -56,6 +59,8 @@ interface Batch {
   /** the colour of the batch's material when the instance colours were computed */
   rep: THREE.Color;
   insts: Set<Inst>;
+  /** members' materials → does it still draw like the batch's (looked at every `lookEvery` frames, not per instance) */
+  looks: Map<THREE.Material, { next: number; same: boolean }>;
   /**
    * instances shown (not hidden by their holders, not too small on the screen). A batch with none is not
    * drawn at all: an empty multi-draw still costs its program, uniforms and state in every pass (in the
@@ -93,6 +98,11 @@ interface Item {
   /** position of the root and the reach of its instances (for near / far) */
   center: THREE.Vector3;
   radius: number;
+  /** instances shown / far levels of detail when it was last followed (diagnostics) */
+  shown: number;
+  farLods: number;
+  /** followed every n-th frame (by its distance) */
+  every: number;
 }
 
 /**
@@ -127,10 +137,16 @@ const countMeshes = (root: THREE.Object3D): number => {
   return n;
 };
 
+/** Did an (affine) matrix change? Its place first, then enough of its axes that no turn or stretch goes unseen. */
+const movedMatrix = (a: readonly number[], b: readonly number[]): boolean =>
+  a[12] !== b[12] || a[14] !== b[14] || a[13] !== b[13] || a[0] !== b[0] || a[2] !== b[2] || a[1] !== b[1] || a[5] !== b[5] || a[6] !== b[6] || a[8] !== b[8] || a[10] !== b[10];
+
 const DEFAULT_ON_BEFORE_RENDER = THREE.Object3D.prototype.onBeforeRender;
 const DEFAULT_ON_AFTER_RENDER = THREE.Object3D.prototype.onAfterRender;
 const DEFAULT_CACHE_KEY = THREE.Material.prototype.customProgramCacheKey;
 const _sphere = new THREE.Sphere();
+/** a bounding sphere no camera sees */
+const NOWHERE = new THREE.Sphere(new THREE.Vector3(0, -1e7, 0), 0);
 const _box = new THREE.Box3();
 const _frustum = new THREE.Frustum();
 const _m4 = new THREE.Matrix4();
@@ -264,6 +280,8 @@ export class StaticBatches {
   readonly group = new THREE.Group();
   private batches = new Map<string, Batch>();
   private items = new Map<string, Item>();
+  /** the items' ids and themselves as lists (null: to be made again) */
+  private order: { ids: string[]; items: Item[] } | null = null;
   /** item roots → id (to find the item of an object whose model was swapped in) */
   private roots = new Map<THREE.Object3D, string>();
   /** items to batch again (a model arrived) */
@@ -277,6 +295,8 @@ export class StaticBatches {
   nearDistance = 70;
   /** … in this many slices */
   slices = 6;
+  /** a member's material is compared with its batch's this often (frames): a lamp glows a few frames late at most */
+  lookEvery = 4;
   private frame = 0;
   /** shadow cells (key → instances) and the current `cullShadows` round */
   private cells = new Map<number, Cell>();
@@ -284,6 +304,8 @@ export class StaticBatches {
   /** batches allowed to cast in the last `cullShadows` round (diagnostics) */
   shadowBatches = 0;
   private recount = 0;
+  /** where the camera was at the last `sync` */
+  private eye = new THREE.Vector3(1e9, 0, 0);
   private shownMemo = new Map<THREE.Object3D, boolean>();
   /** instances and draw calls of the last frame (diagnostics) */
   stats = { meshes: 0, batches: 0, culled: 0, lodFar: 0, merged: 0, followed: 0 };
@@ -300,7 +322,7 @@ export class StaticBatches {
   add(id: string, root: THREE.Object3D): void {
     this.remove(id);
     if (!this.enabled) return;
-    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root), center: new THREE.Vector3(), radius: 0 };
+    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root), center: new THREE.Vector3(), radius: 0, shown: 0, farLods: 0, every: 1 };
     root.updateWorldMatrix(true, true);
     root.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -309,6 +331,7 @@ export class StaticBatches {
       if (inst) item.insts.push(inst);
     });
     this.items.set(id, item);
+    this.order = null;
     this.roots.set(root, id);
     this.measure(item);
   }
@@ -322,6 +345,7 @@ export class StaticBatches {
       inst.mesh.visible = true;
     }
     this.items.delete(id);
+    this.order = null;
     if (this.roots.get(item.root) === id) this.roots.delete(item.root);
     this.dirty.delete(id);
   }
@@ -357,7 +381,7 @@ export class StaticBatches {
       const g = mesh.geometry;
       const verts = Math.max(1024, g.attributes.position.count * 4);
       const index = Math.max(2048, (g.index ? g.index.count : g.attributes.position.count) * 4);
-      const bm = new THREE.BatchedMesh(16, verts, index, material);
+      const bm = new CulledBatch(16, verts, index, material);
       bm.castShadow = mesh.castShadow;
       bm.receiveShadow = mesh.receiveShadow;
       // (instances are culled one by one, the whole batch first by the sphere around them all)
@@ -368,10 +392,10 @@ export class StaticBatches {
       bm.sortObjects = false;
       bm.name = `batch:${material.name || material.type}`;
       const merged = mkey !== material.uuid;
-      b = { key, sphere, casts: mesh.castShadow, huge: false, seen: 0, rest, mesh: bm, geos: new Map(), vcap: verts, icap: index, merged, rep: (material as THREE.MeshStandardMaterial).color?.clone() ?? new THREE.Color(1, 1, 1), insts: new Set(), shown: 0 };
+      b = { key, sphere, casts: mesh.castShadow, huge: false, seen: 0, seenBySphere: 0, rest, mesh: bm, geos: new Map(), vcap: verts, icap: index, merged, rep: (material as THREE.MeshStandardMaterial).color?.clone() ?? new THREE.Color(1, 1, 1), insts: new Set(), looks: new Map(), shown: 0 };
       this.batches.set(key, b);
       this.group.add(bm);
-      this.onCreate?.(bm);
+      this.onCreate?.(bm as unknown as THREE.BatchedMesh);
     }
     return b;
   }
@@ -455,6 +479,7 @@ export class StaticBatches {
     _sphere.copy(inst.geometry.boundingSphere!).applyMatrix4(w);
     inst.center.copy(_sphere.center);
     inst.radius = _sphere.radius;
+    inst.batch.mesh.setSphereAt(inst.id, _sphere.center, _sphere.radius);
     inst.batch.sphere.union(_sphere);
     this.enterCell(inst);
   }
@@ -528,7 +553,7 @@ export class StaticBatches {
       }
       if (!(x1 - x0 < 1e5 && z1 - z0 < 1e5)) {
         // (a volume without bounds: everything casts)
-        for (const b of this.batches.values()) b.seen = round;
+        for (const b of this.batches.values()) b.seen = b.seenBySphere = round;
         continue;
       }
       // cells whose instances may reach into the volume (an instance reaches out of its cell by its radius)
@@ -544,13 +569,24 @@ export class StaticBatches {
           _box.min.set(ix * C - r, cell.lo, iz * C - r);
           _box.max.set((ix + 1) * C + r, cell.hi, (iz + 1) * C + r);
           if (frustum ? !frustum.intersectsBox(_box) : !sphere!.intersectsBox(_box)) continue;
-          for (const b of cell.batches.keys()) b.seen = round;
+          for (const b of cell.batches.keys()) {
+            b.seen = round;
+            if (sphere) b.seenBySphere = round;
+          }
         }
       }
     }
     let n = 0;
+    let lamps = false;
+    for (const v of volumes) if ('sphere' in v) lamps = true;
     for (const b of this.batches.values()) {
-      const cast = b.casts && (b.huge || b.seen === round);
+      let cast = b.casts && (b.huge || b.seen === round);
+      // (a cell is wide: of the batches in the cells a map sees, half have nothing in its very view. Hidden
+      // instances count: `sync` may show them before the map is drawn)
+      if (cast && b.seenBySphere !== round && !(b.huge && lamps)) {
+        cast = false;
+        for (const v of volumes) if ('camera' in v && b.mesh.sees(v.camera, true)) cast = true;
+      }
       if (b.mesh.castShadow !== cast) b.mesh.castShadow = cast;
       if (cast && b.mesh.visible) n++;
     }
@@ -561,6 +597,9 @@ export class StaticBatches {
   private shown(mesh: THREE.Object3D): boolean {
     const memo = this.shownMemo;
     let o = mesh.parent;
+    // (nearly always: a sibling asked before)
+    const known = o ? memo.get(o) : false;
+    if (known !== undefined) return known;
     let res: boolean | undefined;
     const path: THREE.Object3D[] = [];
     while (o) {
@@ -599,12 +638,13 @@ export class StaticBatches {
       this.dirty.clear();
     }
     if (this.items.size) {
-      const ids = [...this.items.keys()];
-      const n = Math.max(1, Math.ceil(ids.length / 30));
+      // (a change of the list is rare: the ids are copied only then)
+      const { ids } = (this.order ??= { ids: [...this.items.keys()], items: [...this.items.values()] });
+      const n = Math.max(1, Math.ceil(ids.length / 60));
       for (let k = 0; k < n; k++) {
         const id = ids[this.recount++ % ids.length];
-        const item = this.items.get(id)!;
-        if (countMeshes(item.root) !== item.meshes) this.add(id, item.root);
+        const item = this.items.get(id);
+        if (item && countMeshes(item.root) !== item.meshes) this.add(id, item.root);
       }
     }
     // batches drawn with a member's material: follow a change of that material's colour
@@ -622,24 +662,29 @@ export class StaticBatches {
     const eye = camera.getWorldPosition(_v);
     const min = this.minSize;
     const near = this.nearDistance;
-    const slice = this.frame % this.slices;
+    // (the camera is somewhere else altogether: everything is looked at afresh)
+    const jumped = this.eye.distanceToSquared(eye) > 64;
+    this.eye.copy(eye);
     let meshes = 0;
     let culled = 0;
     let lodFar = 0;
     let merged = 0;
     let followed = 0;
-    let index = 0;
-    for (const item of this.items.values()) {
-      const k = index++;
-      // far items: a slice per frame (they move rarely, and their size on screen changes slowly)
-      const e = item.root.matrixWorld.elements;
-      const reach = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z) - item.radius;
-      if (reach > near && k % this.slices !== slice) {
-        for (const inst of item.insts) if (inst.visible) meshes++;
-        for (const lod of item.lods) if (lod.isFar) lodFar++;
+    const { items } = (this.order ??= { ids: [...this.items.keys()], items: [...this.items.values()] });
+    for (let k = 0; k < items.length; k++) {
+      const item = items[k];
+      // far items: a slice per frame (they move rarely, and their size on screen changes slowly); those a
+      // little way off every other frame
+      if (!jumped && item.every > 1 && (k + this.frame) % item.every !== 0) {
+        meshes += item.shown;
+        lodFar += item.farLods;
         continue;
       }
+      const e = item.root.matrixWorld.elements;
+      const reach = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z) - item.radius;
+      item.every = reach > near * 2 ? this.slices * 2 : reach > near ? this.slices : reach > near * 0.4 ? 2 : 1;
       followed++;
+      item.shown = item.farLods = 0;
       // levels of detail first (they decide which meshes the scene graph shows)
       for (const lod of item.lods) {
         const le = lod.node.matrixWorld.elements;
@@ -651,7 +696,7 @@ export class StaticBatches {
           lod.near.visible = !far;
           lod.far.visible = far;
         }
-        if (far) lodFar++;
+        if (far) item.farLods++;
       }
       let moved = false;
       for (let i = 0; i < item.insts.length; i++) {
@@ -680,7 +725,7 @@ export class StaticBatches {
             this.setColor(inst);
           }
         }
-        if (!inst.matrix.equals(mesh.matrixWorld)) {
+        if (movedMatrix(inst.matrix.elements, mesh.matrixWorld.elements)) {
           this.setMatrix(inst);
           moved = true;
         }
@@ -700,15 +745,21 @@ export class StaticBatches {
           inst.batch.mesh.setVisibleAt(inst.id, visible);
           inst.batch.shown += visible ? 1 : -1;
         }
-        if (visible) meshes++;
+        if (visible) item.shown++;
       }
+      meshes += item.shown;
+      lodFar += item.farLods;
       if (moved) this.measure(item);
     }
     let drawn = 0;
     for (const b of this.batches.values()) {
       const on = b.shown > 0;
       if (b.mesh.visible !== on) b.mesh.visible = on;
-      if (on) drawn++;
+      // (nothing of it in view, and no shadow map wants it: the renderer passes it by. Not `visible`: a new
+      // batch behind the camera still gets its shader prepared, see ShaderWarmup)
+      const wanted = on && (b.mesh.castShadow || b.mesh.sees(camera));
+      b.mesh.boundingSphere = wanted ? b.sphere : NOWHERE;
+      if (wanted) drawn++;
     }
     this.stats.meshes = meshes;
     this.stats.culled = culled;
@@ -723,7 +774,17 @@ export class StaticBatches {
     const m = inst.material;
     const b = inst.batch;
     const rep = b.mesh.material as THREE.Material;
-    if (m.version === inst.version && sameLook(m, rep)) return false;
+    if (m.version === inst.version) {
+      if (m === rep) return false;
+      let look = b.looks.get(m);
+      if (!look) b.looks.set(m, (look = { next: 0, same: true }));
+      if (this.frame >= look.next) {
+        look.same = sameLook(m, rep);
+        look.next = this.frame + this.lookEvery;
+      }
+      if (look.same) return false;
+      look.next = 0;
+    }
     // the batch's own material changed (e.g. textures upgraded in place): the batch goes under its new key,
     // so that the members that still look as before gather in a new batch instead of coming back here
     const nk = materialKey(rep) + b.rest;
