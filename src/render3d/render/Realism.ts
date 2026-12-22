@@ -11,7 +11,7 @@ import { BLOOM_KNEE, RenderPipeline } from './Pipeline';
 import { PRESETS, type RenderPreset } from './presets';
 import { NEUTRAL_STEP, type QualityStep } from './AdaptiveQuality';
 import { WindowLights } from './WindowLights';
-import { shadowLead, walkShadowRange } from './viewRange';
+import { drawRatio, shadowLead, walkShadowRange } from './viewRange';
 
 /** What the renderer needs to know about the frame being drawn. */
 export interface RealismFrame {
@@ -111,14 +111,18 @@ export class Realism {
 
   private aoFor: { pass: unknown; mode: string } = { pass: null, mode: '' };
 
+  /** size of the picture in CSS pixels */
+  private cssPixels = 0;
+
   private pixelRatio(): number {
-    return Math.min(window.devicePixelRatio || 1, this.preset.pixelRatioCap) * this.step.scale;
+    return drawRatio(window.devicePixelRatio || 1, this.preset.pixelRatioCap, this.step.scale, this.cssPixels, this.preset !== PRESETS.low && !this.step.lightAo);
   }
 
   setQuality(q: Quality, width: number, height: number, step: QualityStep = NEUTRAL_STEP): void {
     const preset = PRESETS[q] ?? PRESETS.high;
     this.preset = preset;
     this.step = step;
+    this.cssPixels = width * height;
     const ratio = this.pixelRatio();
     this.renderer.setPixelRatio(ratio);
     const sun = this.atmosphere.sun;
@@ -159,6 +163,12 @@ export class Realism {
   }
 
   setSize(width: number, height: number): void {
+    this.cssPixels = width * height;
+    const ratio = this.pixelRatio();
+    if (Math.abs(ratio - this.renderer.getPixelRatio()) > 0.01) {
+      this.renderer.setPixelRatio(ratio);
+      this.pipeline.setPixelRatio(ratio);
+    }
     this.pipeline.setSize(width, height);
   }
 

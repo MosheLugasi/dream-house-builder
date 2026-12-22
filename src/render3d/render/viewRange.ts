@@ -60,3 +60,18 @@ export function sunShadowBias(range: number, mapSize: number): { depth: number; 
   const texel = (2 * range) / Math.max(1, mapSize);
   return { depth: Math.min(0.126, 0.03 + 1.2 * texel), normal: Math.min(0.06, 0.012 + texel) };
 }
+
+/** a view of fewer CSS pixels than this is a phone's (~0.35 million; a desktop's has 1–2) */
+const SMALL_VIEW = 0.5e6;
+
+/**
+ * Device pixels drawn per CSS pixel: the preset's cap times the quality step's scale, which are meant for
+ * a computer's screen. On a phone one per CSS pixel is ~400 across, stretched over a screen of ~1000:
+ * with time to spare (`headroom`: the steps above those that modest graphics chips sit on) each may take up
+ * to 1.6 times as many each way, which still is less than half of what the same step draws on a desktop.
+ * Never more than the screen has.
+ */
+export function drawRatio(dpr: number, cap: number, scale: number, cssPixels: number, headroom: boolean): number {
+  const dense = headroom && cssPixels > 0 ? Math.max(1, Math.min(1.6, SMALL_VIEW / cssPixels)) : 1;
+  return Math.min(dpr || 1, cap * dense) * scale;
+}

@@ -6,7 +6,7 @@ import { formatReport, PerfMonitor, quantile, systemsLine, type PerfSnapshot } f
 import { cullTheta, CULL_THETA, FarCuller, farLimit, proxyLimit, PROXY_MAX } from '../src/render3d/render/farCull';
 import { buildFarProxy, farProxyMaterial } from '../src/render3d/render/farProxy';
 import { getFurniture } from '../src/catalog';
-import { shadowEvery, shadowLead, sunShadowBias, viewWide, walkShadowRange } from '../src/render3d/render/viewRange';
+import { drawRatio, shadowEvery, shadowLead, sunShadowBias, viewWide, walkShadowRange } from '../src/render3d/render/viewRange';
 import { QUALITY_STEPS } from '../src/render3d/render/AdaptiveQuality';
 
 describe('performance overlay', () => {
@@ -352,6 +352,17 @@ describe('view range, shadow square and shadow rate', () => {
     expect(walk.depth + walk.normal).toBeGreaterThan(3 * (52 / 2048));
     expect(sunShadowBias(170, 4096).depth).toBeCloseTo(0.126, 3);
     expect(sunShadowBias(18, 1024).depth).toBeLessThan(0.08);
+  });
+
+  it('draws a phone\'s small picture denser when there is time to spare, and no other screen', () => {
+    const phone = 412 * 859;
+    // (the steps modest chips sit on, and every computer's screen: as before)
+    expect(drawRatio(2.6, 1, 0.75, phone, false)).toBe(0.75);
+    for (const css of [1920 * 1024, 1366 * 712, 1280 * 660, 1093 * 560]) expect(drawRatio(1.25, 1, 1, css, true)).toBe(1);
+    expect(drawRatio(2.6, 1, 1, phone, true)).toBeGreaterThan(1.3);
+    expect(drawRatio(1, 1, 1, phone, true)).toBe(1);
+    // … and still fewer pixels than a desktop at that step
+    for (const css of [phone, 915 * 356, 360 * 640]) expect(css * drawRatio(3, 1, 1, css, true) ** 2).toBeLessThan(1920 * 1024 * 0.5);
   });
 });
 
