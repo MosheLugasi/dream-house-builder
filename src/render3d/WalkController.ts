@@ -1812,15 +1812,14 @@ export class WalkController {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     // a dialog is open over the game (album, projects, character…): its keys are not for the walker
     if (document.querySelector('.modal-backdrop')) return;
-    sound.unlock();
-    audio.unlock();
-    if (!e.repeat && this.onGameKey(e.code, true)) {
-      e.preventDefault();
-      return;
-    }
     const side = e.code === 'Comma' ? LEFT : e.code === 'Period' ? RIGHT : e.code === 'Slash' ? HAZARD : 0;
     if (side && this.signalling !== null) {
       if (!e.repeat) this.indicate(side);
+      return e.preventDefault();
+    }
+    sound.unlock();
+    audio.unlock();
+    if (!e.repeat && this.onGameKey(e.code, true)) {
       e.preventDefault();
       return;
     }
