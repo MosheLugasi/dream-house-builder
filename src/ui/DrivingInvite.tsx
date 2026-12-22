@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import type { Challenge } from '../game/minigames/driving/challenge';
 import { useDrivingGame } from '../game/minigames/driving/store';
 import { flushSave, useStore } from '../store/store';
-import { useWalk } from '../store/walk';
 import { Modal } from './Dialogs';
 
 interface Invite {
@@ -17,7 +16,7 @@ interface Invite {
  * link is untrusted text: only a well-formed code gets this far, and nothing happens before the player agrees.
  */
 export function DrivingInvite({ onPlay }: { onPlay: () => void }) {
-  const [invite, setInvite] = useState<Invite | null>(null);
+  const [invite, setInvite] = useState<Invite | 'broken' | null>(null);
   useEffect(() => {
     let alive = true;
     const read = async () => {
@@ -33,7 +32,7 @@ export function DrivingInvite({ onPlay }: { onPlay: () => void }) {
       const challenge = decodeChallenge(hash);
       if (!alive) return;
       if (!challenge) {
-        useWalk.getState().toast('הקישור לתחרות לא שלם. בקשו שישלחו אותו שוב 🙂');
+        setInvite('broken');
         return;
       }
       const here = networkFingerprint(roadQuery(useStore.getState().project.site)) === challenge.net;
@@ -48,8 +47,19 @@ export function DrivingInvite({ onPlay }: { onPlay: () => void }) {
     };
   }, []);
   if (!invite) return null;
-  const { challenge: c, here, sample } = invite;
   const close = () => setInvite(null);
+  if (invite === 'broken')
+    return (
+      <Modal title="🎯 הזמנה לתחרות נהיגה" onClose={close}>
+        <p style={{ fontSize: 18 }}>הקישור לא שלם. בקשו שישלחו לכם אותו שוב 🙂</p>
+        <div className="row">
+          <button className="btn primary" onClick={close}>
+            הבנתי
+          </button>
+        </div>
+      </Modal>
+    );
+  const { challenge: c, here, sample } = invite;
   const accept = async (openSample: boolean) => {
     if (openSample) {
       const { sampleProject } = await import('../model/neighborhood');
