@@ -80,6 +80,11 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
 - Residents: `Building.family` (optional id, `game/residents/families.ts`) is the only thing saved; wishes and hearts are derived from
   `model/home/facts.ts#houseFacts` + `game/residents/wishes.ts` (rules, nothing stored). In walk mode `render3d/residents/Residents.ts`
   (lazy, only the nearest inhabited house within 24 m, ≤ 5 people) runs a daily schedule (`day.ts`) on a grid path finder (`nav.ts`).
+  Families the player makes are in `game/residents/own.ts` (localStorage `dhb.families`, never in a project, backup or house file: names
+  are private); look every id up with `game/residents/find.ts#familyById`. Who stands where in a welcome: `game/residents/gather.ts`.
+- One house as a file (`io/houseFile.ts`, format `dream-house-builder-house`): `cleanHouse` builds a new object from checked values, both
+  when writing (privacy) and reading (untrusted). A new field of `Building` / `Level` / `FurnitureItem` must be added there or it is lost.
+  Free ground for it: `model/freePlot.ts`. The plan on paper: `editor2d/planSheet.ts` (millimetres; `outlined()` = colouring page).
 - Tracing a real plan: picture in IndexedDB (`io/pictures.ts`, never in the project or the backup), `store/trace.ts` hooks into the plan
   view through `editor2d/underlay.ts`; walls are read out of the picture by the pure `model/trace/detect.ts`.
 - Panels at the bottom of the stage set the CSS variable `--dock` (their height) on `.stage`; the viewport ends above it (`ui/home.css`).
