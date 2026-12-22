@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Quality } from '../../store/quality';
+import { Nap, napOf, setNap } from './napping';
 
 /**
  * Distance culling of the things the static batches do not draw: placed vehicles, rides and pets (each
@@ -61,6 +62,8 @@ interface Entry extends CullEntry {
   mesh: THREE.Mesh | null;
   /** the stand-in was made (or could not be): not tried again until the object loses it */
   made: boolean;
+  /** hidden or behind its stand-in, the matrices of its own parts are not worked out (render/napping.ts) */
+  nap: Nap | null;
 }
 
 const MARK = 'farCulled';
@@ -100,10 +103,11 @@ export class FarCuller {
     const list: Entry[] = [];
     for (const c of entries) {
       const old = this.byObj.get(c.obj);
-      const e: Entry = old ? Object.assign(old, { r: c.r, minDist: c.minDist, center: c.center, proxy: c.proxy ?? old.proxy }) : { ...c, hidden: false, standIn: false, mesh: null, made: false };
+      const e: Entry = old ? Object.assign(old, { r: c.r, minDist: c.minDist, center: c.center, proxy: c.proxy ?? old.proxy }) : { ...c, hidden: false, standIn: false, mesh: null, made: false, nap: c.center ? null : new Nap() };
       if (next.has(c.obj)) continue;
       next.set(c.obj, e);
       list.push(e);
+      if (e.nap && napOf(c.obj) !== e.nap) setNap(c.obj, e.nap);
     }
     for (const [o, e] of this.byObj) if (!next.has(o)) FarCuller.restore(e);
     this.byObj = next;
@@ -121,6 +125,7 @@ export class FarCuller {
   }
 
   private static restore(e: Entry): void {
+    if (e.nap && napOf(e.obj) === e.nap) setNap(e.obj, null);
     FarCuller.detail(e, true);
     if (e.obj.userData[MARK]) {
       delete e.obj.userData[MARK];
@@ -143,6 +148,7 @@ export class FarCuller {
       }
     } else FarCuller.hideDetail(e);
     if (mesh) mesh.visible = !on;
+    if (e.nap) e.nap.shallow = !on || e.hidden;
   }
 
   /** Hide the object's own meshes behind its stand-in (also a model that arrived while it shows). */
@@ -197,12 +203,14 @@ export class FarCuller {
           o.visible = false;
           o.userData[MARK] = true;
           e.hidden = true;
+          if (e.nap) e.nap.shallow = true;
           changed = true;
         }
         continue;
       }
       if (e.hidden) {
         e.hidden = false;
+        if (e.nap) e.nap.shallow = e.standIn;
         if (o.userData[MARK]) {
           delete o.userData[MARK];
           // (someone else may have shown it meanwhile: then it simply stays)

@@ -3,7 +3,7 @@ import { DESIGN_CEILING, getFurniture, resolveColors } from '../catalog';
 import { placedObjectScale, placedSize } from '../catalog/placed';
 import type { FurnitureItem } from '../model/types';
 import { liftFloors, liftStops } from '../model/lift';
-import { napGroup } from './render/napping';
+import { napOf, NapGroup } from './render/napping';
 import { itemBatches } from './StaticBatches';
 import { freshKey, takePrebuilt } from './prebuild';
 
@@ -88,7 +88,7 @@ export function makeItemHolder(item: Pick<FurnitureItem, 'catalogId' | 'colors' 
 
 /** Keeps a group of 3D objects in sync with a list of placed catalog items. */
 export class ItemLayer {
-  readonly group = napGroup(new THREE.Group());
+  readonly group = new NapGroup();
   readonly entries = new Map<string, ItemEntry>();
 
   /** Returns true when anything was added, removed or moved. */
@@ -125,6 +125,8 @@ export class ItemLayer {
         if (batchableItem(item.catalogId)) itemBatches.current?.add(item.id, holder);
       }
       entry.item = item;
+      // (drawn at its new place at once, however far away)
+      napOf(entry.holder)?.rest(1);
       entry.holder.position.set(item.x, item.elevation, item.y);
       entry.holder.rotation.y = -item.rotation;
       itemEvents.current?.move(entry);

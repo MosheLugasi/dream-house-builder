@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CulledBatch } from './render/CulledBatch';
-import { Nap, napClock, setNap } from './render/napping';
+import { Nap, napClock, NapGroup, setNap } from './render/napping';
 
 /**
  * Draws the meshes of placed items through a few `BatchedMesh`es instead of one draw call per mesh. A
@@ -108,6 +108,8 @@ interface Item {
   lively: number;
   /** what it draws by itself (glass, sprites): where those were, to notice them moving */
   loose: Loose[];
+  /** something in it is drawn by itself: the renderer has to look at it */
+  own: boolean;
 }
 
 interface Loose {
@@ -289,12 +291,22 @@ function sameLook(a: THREE.Material, b: THREE.Material): boolean {
   return x.transparent === y.transparent && x.onBeforeCompile === y.onBeforeCompile || (!!a.userData.shaderKey && a.userData.shaderKey === b.userData.shaderKey && x.transparent === y.transparent);
 }
 
+/** The items in the order of their turns; `turns` is kept apart so that most frames touch only it. */
+interface Order {
+  ids: string[];
+  items: Item[];
+  turns: Uint8Array;
+  /** the groups they are in */
+  groups: NapGroup[];
+}
+
 export class StaticBatches {
   readonly group = new THREE.Group();
   private batches = new Map<string, Batch>();
   private items = new Map<string, Item>();
-  /** the items' ids and themselves as lists (null: to be made again) */
-  private order: { ids: string[]; items: Item[] } | null = null;
+  /** the items as a list, with their turns (null: to be made again) */
+  private order: Order | null = null;
+  private total = { shown: 0, far: 0 };
   /** item roots → id (to find the item of an object whose model was swapped in) */
   private roots = new Map<THREE.Object3D, string>();
   /** items to batch again (a model arrived) */
@@ -337,13 +349,16 @@ export class StaticBatches {
   add(id: string, root: THREE.Object3D): void {
     this.remove(id);
     if (!this.enabled) return;
-    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root), center: new THREE.Vector3(), radius: 0, shown: 0, farLods: 0, nap: new Nap(), lively: 0, loose: [] };
+    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root), center: new THREE.Vector3(), radius: 0, shown: 0, farLods: 0, nap: new Nap(), lively: 0, loose: [], own: false };
     root.updateWorldMatrix(true, true);
     root.traverse((o) => {
       const m = o as THREE.Mesh;
       const inst = m.isMesh && batchable(m) ? this.place(m, m.material as THREE.Material) : null;
       if (inst) item.insts.push(inst);
-      else if ((m.isMesh || (o as THREE.Sprite).isSprite) && item.loose.length < 24) item.loose.push({ obj: o, at: new Float64Array(o.matrixWorld.elements) });
+      else if (m.isMesh || (o as THREE.Sprite).isSprite || (o as THREE.Points).isPoints || (o as THREE.Line).isLine || (o as THREE.Light).isLight) {
+        item.own = true;
+        if (item.loose.length < 24) item.loose.push({ obj: o, at: new Float64Array(o.matrixWorld.elements) });
+      }
     });
     item.nap.moved(root);
     setNap(root, item.nap);
@@ -355,19 +370,22 @@ export class StaticBatches {
 
   /** Look at everything in the next frame (the project or the view changed: things are shown, hidden, moved). */
   wake(): void {
-    for (const item of this.items.values()) item.nap.awake = true;
+    napClock.wake = true;
   }
 
   /** Give an item's meshes back to normal rendering (and drop its instances). */
   remove(id: string): void {
     const item = this.items.get(id);
     if (!item) return;
+    this.total.shown -= item.shown;
+    this.total.far -= item.farLods;
     for (const inst of item.insts) {
       this.unplace(inst);
       inst.mesh.visible = true;
     }
     this.items.delete(id);
     setNap(item.root, null);
+    item.nap.turns = null;
     this.order = null;
     if (this.roots.get(item.root) === id) this.roots.delete(item.root);
     this.dirty.delete(id);
@@ -662,7 +680,7 @@ export class StaticBatches {
     }
     if (this.items.size) {
       // (a change of the list is rare: the ids are copied only then)
-      const { ids } = (this.order ??= { ids: [...this.items.keys()], items: [...this.items.values()] });
+      const { ids } = this.ordered();
       const n = Math.max(1, Math.ceil(ids.length / 60));
       for (let k = 0; k < n; k++) {
         const id = ids[this.recount++ % ids.length];
@@ -688,108 +706,26 @@ export class StaticBatches {
     // (the camera is somewhere else altogether: everything is looked at afresh)
     const jumped = this.eye.distanceToSquared(eye) > 900;
     this.eye.copy(eye);
-    let meshes = 0;
-    let culled = 0;
-    let lodFar = 0;
-    let merged = 0;
-    let followed = 0;
-    const { items } = (this.order ??= { ids: [...this.items.keys()], items: [...this.items.values()] });
+    const st = this.stats;
+    st.culled = st.merged = st.followed = 0;
+    // what stands still is looked at every few frames, the farther away the fewer (its size on screen changes
+    // slowly), in the frames its matrices are worked out (render/napping.ts)
+    const { items, turns } = this.ordered();
+    const all = jumped || napClock.wake;
+    const frame = this.frame;
     for (let k = 0; k < items.length; k++) {
-      const item = items[k];
-      // what stands still is looked at every few frames, the farther away the fewer (its size on screen
-      // changes slowly), in the frames its matrices are worked out (render/napping.ts)
-      const nap = item.nap;
-      nap.phase = k;
-      if (!nap.fresh && !jumped && !nap.due()) {
-        meshes += item.shown;
-        lodFar += item.farLods;
-        continue;
-      }
-      const e = item.root.matrixWorld.elements;
-      const reach = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z) - item.radius;
-      nap.fresh = nap.awake = false;
-      if (nap.stirred) {
-        nap.stirred = false;
-        item.lively = this.frame + LIVELY;
-      }
-      followed++;
-      item.shown = item.farLods = 0;
-      // levels of detail first (they decide which meshes the scene graph shows)
-      for (const lod of item.lods) {
-        const le = lod.node.matrixWorld.elements;
-        const dist = Math.hypot(le[12] - eye.x, le[13] - eye.y, le[14] - eye.z);
-        const limit = lod.dist * this.lodScale;
-        const far = lod.isFar ? dist > limit * 0.92 : dist > limit;
-        if (far !== lod.isFar) {
-          lod.isFar = far;
-          lod.near.visible = !far;
-          lod.far.visible = far;
-        }
-        if (far) item.farLods++;
-      }
-      let moved = false;
-      for (let i = 0; i < item.insts.length; i++) {
-        const inst = item.insts[i];
-        const mesh = inst.mesh;
-        // someone else showed it again: it is no longer ours
-        if (mesh.visible) {
-          this.unplace(inst);
-          item.insts.splice(i--, 1);
-          continue;
-        }
-        // a different material (a lamp switched on or off) or a changed one: move to the right batch
-        if (mesh.material !== inst.material || mesh.geometry !== inst.geometry || (inst.batch.merged && this.diverged(inst))) {
-          this.unplace(inst);
-          mesh.visible = true;
-          const ok = batchable(mesh) ? this.place(mesh, mesh.material as THREE.Material) : null;
-          if (ok) item.insts[i] = ok;
-          else item.insts.splice(i--, 1);
-          continue;
-        }
-        if (inst.color) {
-          merged++;
-          const c = (inst.material as THREE.MeshStandardMaterial).color;
-          if (c.r !== inst.color.r || c.g !== inst.color.g || c.b !== inst.color.b) {
-            inst.color.copy(c);
-            this.setColor(inst);
-          }
-        }
-        if (movedMatrix(inst.matrix.elements, mesh.matrixWorld.elements)) {
-          this.setMatrix(inst);
-          moved = true;
-        }
-        let visible = this.shown(mesh);
-        if (visible && min > 0) {
-          // screen-size culling with a little hysteresis (no popping back and forth at the threshold)
-          const d = Math.max(1e-3, inst.center.distanceTo(eye) - inst.radius);
-          const size = inst.radius / d;
-          inst.far = inst.far ? size < min * 1.25 : size < min;
-          if (inst.far) {
-            visible = false;
-            culled++;
-          }
-        }
-        if (visible !== inst.visible) {
-          inst.visible = visible;
-          inst.batch.mesh.setVisibleAt(inst.id, visible);
-          inst.batch.shown += visible ? 1 : -1;
-        }
-        if (visible) item.shown++;
-      }
-      meshes += item.shown;
-      lodFar += item.farLods;
-      for (const l of item.loose) {
-        if (!movedMatrix(l.at, l.obj.matrixWorld.elements)) continue;
-        l.at.set(l.obj.matrixWorld.elements);
-        moved = true;
-      }
-      if (moved) {
-        item.lively = this.frame + LIVELY;
-        this.measure(item);
-      }
-      const lively = this.frame < item.lively;
-      nap.every = reach <= near * 0.12 ? 1 : lively ? (reach <= near * 2 ? 1 : 2) : reach <= near * 0.4 ? this.naps : reach <= near ? this.naps + 1 : reach <= near * 2 ? this.slices : this.slices * 2;
+      const n = turns[k];
+      if (n > 1 && !all && (frame + k) % n !== 0) continue;
+      this.follow(items[k], eye);
     }
+    for (const nap of napClock.stirred) {
+      nap.stirred = false;
+      const item = items[nap.phase];
+      if (item?.nap !== nap) continue;
+      item.lively = frame + LIVELY;
+      if (turns[nap.phase] > 1) this.follow(item, eye);
+    }
+    napClock.stirred.length = 0;
     let drawn = 0;
     for (const b of this.batches.values()) {
       const on = b.shown > 0;
@@ -800,13 +736,134 @@ export class StaticBatches {
       b.mesh.boundingSphere = wanted ? b.sphere : NOWHERE;
       if (wanted) drawn++;
     }
-    this.stats.meshes = meshes;
-    this.stats.culled = culled;
-    this.stats.lodFar = lodFar;
-    this.stats.batches = drawn;
-    this.stats.merged = merged;
-    this.stats.followed = followed;
+    st.meshes = this.total.shown;
+    st.lodFar = this.total.far;
+    st.batches = drawn;
     napClock.frame++;
+    napClock.wake = false;
+  }
+
+  /** Before the renderer looks for what to draw: until `endRender` it sees only the items that draw something by themselves. */
+  beginRender(): void {
+    for (const g of this.ordered().groups) g.beginRender();
+  }
+
+  /** After a render: the groups hold all their items again. */
+  endRender(): void {
+    if (this.order) for (const g of this.order.groups) g.endRender();
+  }
+
+  private ordered(): Order {
+    if (this.order) return this.order;
+    const items = [...this.items.values()];
+    const groups = new Set<NapGroup>();
+    const turns = new Uint8Array(items.length);
+    items.forEach((item, k) => {
+      item.nap.phase = k;
+      item.nap.turns = turns;
+      turns[k] = item.nap.every;
+      const g = item.root.parent;
+      if (g instanceof NapGroup) {
+        groups.add(g);
+        g.relist();
+      }
+    });
+    return (this.order = { ids: [...this.items.keys()], items, turns, groups: [...groups] });
+  }
+
+  /** Bring an item's instances up to date, and set when to look at it again. */
+  private follow(item: Item, eye: THREE.Vector3): void {
+    const st = this.stats;
+    const min = this.minSize;
+    const near = this.nearDistance;
+    const e = item.root.matrixWorld.elements;
+    const reach = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z) - item.radius;
+    st.followed++;
+    this.total.shown -= item.shown;
+    this.total.far -= item.farLods;
+    item.shown = item.farLods = 0;
+    // levels of detail first (they decide which meshes the scene graph shows)
+    for (const lod of item.lods) {
+      const le = lod.node.matrixWorld.elements;
+      const dist = Math.hypot(le[12] - eye.x, le[13] - eye.y, le[14] - eye.z);
+      const limit = lod.dist * this.lodScale;
+      const far = lod.isFar ? dist > limit * 0.92 : dist > limit;
+      if (far !== lod.isFar) {
+        lod.isFar = far;
+        lod.near.visible = !far;
+        lod.far.visible = far;
+      }
+      if (far) item.farLods++;
+    }
+    let moved = false;
+    for (let i = 0; i < item.insts.length; i++) {
+      const inst = item.insts[i];
+      const mesh = inst.mesh;
+      // someone else showed it again: it is no longer ours
+      if (mesh.visible) {
+        this.unplace(inst);
+        item.insts.splice(i--, 1);
+        item.own = true;
+        continue;
+      }
+      // a different material (a lamp switched on or off) or a changed one: move to the right batch
+      if (mesh.material !== inst.material || mesh.geometry !== inst.geometry || (inst.batch.merged && this.diverged(inst))) {
+        this.unplace(inst);
+        mesh.visible = true;
+        const ok = batchable(mesh) ? this.place(mesh, mesh.material as THREE.Material) : null;
+        if (ok) item.insts[i] = ok;
+        else {
+          item.insts.splice(i--, 1);
+          item.own = true;
+        }
+        continue;
+      }
+      if (inst.color) {
+        st.merged++;
+        const c = (inst.material as THREE.MeshStandardMaterial).color;
+        if (c.r !== inst.color.r || c.g !== inst.color.g || c.b !== inst.color.b) {
+          inst.color.copy(c);
+          this.setColor(inst);
+        }
+      }
+      if (movedMatrix(inst.matrix.elements, mesh.matrixWorld.elements)) {
+        this.setMatrix(inst);
+        moved = true;
+      }
+      let visible = this.shown(mesh);
+      if (visible && min > 0) {
+        // screen-size culling with a little hysteresis (no popping back and forth at the threshold)
+        const d = Math.max(1e-3, inst.center.distanceTo(eye) - inst.radius);
+        const size = inst.radius / d;
+        inst.far = inst.far ? size < min * 1.25 : size < min;
+        if (inst.far) {
+          visible = false;
+          st.culled++;
+        }
+      }
+      if (visible !== inst.visible) {
+        inst.visible = visible;
+        inst.batch.mesh.setVisibleAt(inst.id, visible);
+        inst.batch.shown += visible ? 1 : -1;
+      }
+      if (visible) item.shown++;
+    }
+    this.total.shown += item.shown;
+    this.total.far += item.farLods;
+    for (const l of item.loose) {
+      if (!movedMatrix(l.at, l.obj.matrixWorld.elements)) continue;
+      l.at.set(l.obj.matrixWorld.elements);
+      moved = true;
+    }
+    if (moved) {
+      item.lively = this.frame + LIVELY;
+      this.measure(item);
+    }
+    const lively = this.frame < item.lively;
+    const every = reach <= near * 0.12 ? 1 : lively ? (reach <= near * 2 ? 1 : 2) : reach <= near * 0.4 ? this.naps : reach <= near ? this.naps + 1 : reach <= near * 2 ? this.slices : this.slices * 2;
+    item.nap.rest(every);
+    // (close by, something may be put into it at any time: a flame, a stream of water)
+    item.nap.hush(!item.own && reach > near * 0.4);
   }
 
   /** A member of a merged batch no longer draws like the batch's material (but for the colour)? */

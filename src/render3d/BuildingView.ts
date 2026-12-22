@@ -9,7 +9,7 @@ import { buildArchitecture, disposeArchitecture, type Architecture, type Oriente
 import { BalconyLayer } from './buildBalcony';
 import { buildRoof } from './buildRoof';
 import { ItemLayer } from './ItemLayer';
-import { napGroup } from './render/napping';
+import { NapGroup } from './render/napping';
 import { itemBatches } from './StaticBatches';
 
 export interface BuildingViewOptions {
@@ -44,7 +44,7 @@ const sameKey = (a: unknown[], b: unknown[]) => a.length === b.length && a.every
 
 /** The 3D representation of one building: every level's architecture and furniture, plus the roof. */
 export class BuildingView {
-  readonly group = napGroup(new THREE.Group());
+  readonly group = new NapGroup();
   readonly levels: LevelView[] = [];
   private roof: THREE.Group | null = null;
   private roofKey: unknown[] = [];
@@ -69,7 +69,7 @@ export class BuildingView {
       changed = true;
     }
     while (this.levels.length < b.levels.length) {
-      const lv: LevelView = { group: napGroup(new THREE.Group()), arch: null, key: [], items: new ItemLayer(), balconies: new BalconyLayer(`balc:${this.id}:${this.levels.length}`) };
+      const lv: LevelView = { group: new NapGroup(), arch: null, key: [], items: new ItemLayer(), balconies: new BalconyLayer(`balc:${this.id}:${this.levels.length}`) };
       lv.group.add(lv.items.group, lv.balconies.group);
       this.group.add(lv.group);
       this.levels.push(lv);

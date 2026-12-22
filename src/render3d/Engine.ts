@@ -339,7 +339,11 @@ export class Engine {
     // (a new batch waits hidden until its shader is ready, like any other new object)
     this.batches.onCreate = (bm) => this.warm.hold(bm);
     this.scene.add(this.batches.group);
-    this.scene.onBeforeRender = (_r, _s, camera) => this.batches.sync(camera);
+    this.scene.onBeforeRender = (_r, _s, camera) => {
+      this.batches.sync(camera);
+      this.batches.beginRender();
+    };
+    this.scene.onAfterRender = () => this.batches.endRender();
     this.selectionBox.visible = false;
     (this.selectionBox.material as THREE.LineBasicMaterial).depthTest = false;
     this.selectionBox.renderOrder = 10;
@@ -806,7 +810,7 @@ export class Engine {
       if (changed || big) {
         this.farDirty = true;
         this.farPanes = null;
-        this.batches.wake();
+        if (big) this.batches.wake();
       }
       this.realism.invalidate();
       this.sunShadowKey = '';
@@ -1654,6 +1658,7 @@ export class Engine {
       this.terrainView.setField(this.rq.terrain);
       // (the editor's camera may back off far enough to take in the hills around the town)
       this.controls.maxDistance = this.rq.terrain ? 760 : 420;
+      this.batches.wake();
       changed = true;
     }
     if (this.props.sync(project.site.props, { levelHeight: 2.7, rise: 3, lights: false }) || terrainMoved) {

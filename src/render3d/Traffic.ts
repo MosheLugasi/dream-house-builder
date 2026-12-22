@@ -16,6 +16,7 @@ import type { ImpactEvent, VehicleState, WalkPhysics } from '../physics/types';
 import { crossingDistance, followingLimit, stopLimit, threatens, walkPhase, type Crossing } from '../model/roads/priority';
 import { dodge } from './drive/dodge';
 import { budget } from './render/budget';
+import { NapGroup } from './render/napping';
 
 const wrap = (a: number) => {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -164,7 +165,7 @@ function segOf(l: Lane, s: number): number {
  * there are roads (grid streets and the street network alike: model/roads).
  */
 export class Traffic {
-  readonly group = new THREE.Group();
+  readonly group = new NapGroup();
   /** obstacles for the walk world (kept up to date every frame) */
   readonly boxes: WalkBox[] = [];
   private cars: Car[] = [];
