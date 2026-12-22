@@ -1,3 +1,4 @@
+import { loadPart } from '../assets/loadPart';
 import { useProgress } from '../game/progress';
 import { useStore } from '../store/store';
 
@@ -8,9 +9,13 @@ export async function tracePicture(file: Blob): Promise<void> {
     useProgress.getState().setFlash('קובץ PDF? פתחו אותו, צלמו את המסך והדביקו כאן (Ctrl+V)');
     return;
   }
-  const { useTrace } = await import('../store/trace');
+  const part = await loadPart(() => import('../store/trace')).catch(() => null);
+  if (!part) {
+    useProgress.getState().setFlash('📶 אין כרגע חיבור טוב לרשת. נסו שוב בעוד רגע');
+    return;
+  }
   window.dispatchEvent(new Event('dhb-trace'));
-  await useTrace.getState().load(file);
+  await part.useTrace.getState().load(file);
 }
 
 /** Ask for a picture file. */

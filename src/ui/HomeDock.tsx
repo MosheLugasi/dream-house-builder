@@ -1,13 +1,15 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { loadPart } from '../assets/loadPart';
 import { getGraph, roomAt, styleOfRoom } from '../model/graph';
 import { useFurnish } from '../store/furnish';
 import { currentLevel, useStore } from '../store/store';
+import { Optional } from './Optional';
 import { tracePicture } from './tracePicture';
 import './home.css';
 
-const FurnishPanel = lazy(() => import('./FurnishPanel'));
-const FamilyDock = lazy(() => import('./FamilyDock'));
-const TracePanel = lazy(() => import('./TracePanel'));
+const FurnishPanel = lazy(() => loadPart(() => import('./FurnishPanel')));
+const FamilyDock = lazy(() => loadPart(() => import('./FamilyDock')));
+const TracePanel = lazy(() => loadPart(() => import('./TracePanel')));
 
 /** A picture dropped on the plan or pasted (Ctrl+V) is traced. True once there is one in this browser. */
 function useTracing(): boolean {
@@ -64,19 +66,25 @@ export function HomeDock() {
   return (
     <>
       {tracing && plan && !furnishing && (
-        <Suspense fallback={null}>
-          <TracePanel />
-        </Suspense>
+        <Optional>
+          <Suspense fallback={null}>
+            <TracePanel />
+          </Suspense>
+        </Optional>
       )}
       {!furnishing && (
-        <Suspense fallback={null}>
-          <FamilyDock />
-        </Suspense>
+        <Optional>
+          <Suspense fallback={null}>
+            <FamilyDock />
+          </Suspense>
+        </Optional>
       )}
       {furnishing ? (
-        <Suspense fallback={null}>
-          <FurnishPanel />
-        </Suspense>
+        <Optional>
+          <Suspense fallback={null}>
+            <FurnishPanel />
+          </Suspense>
+        </Optional>
       ) : (
         room !== null && (
           <button className="furnish-pill" disabled={busy} onClick={() => void useFurnish.getState().open()}>

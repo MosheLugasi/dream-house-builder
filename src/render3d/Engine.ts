@@ -19,6 +19,7 @@ import { shadowEvery, viewWide } from './render/viewRange';
 import { QUALITY_STEPS } from './render/AdaptiveQuality';
 import { loadAutoLevel, saveAutoLevel, useQualityInfo, type Quality } from '../store/quality';
 import { applySoon, holdDownloadsFor, onAssetApplied, onAssetTierRefresh, pumpAssets, refreshAssetTier, setAssetDevice, setTextureUploader } from '../assets/loader';
+import { loadPart } from '../assets/loadPart';
 import { getFurniture, itemSize, type ItemAnchors } from '../catalog';
 import { placedBoxes, placedLight, placedSeats } from '../catalog/placed';
 import { setWindowGlow } from '../catalog/openings';
@@ -1477,7 +1478,7 @@ export class Engine {
     }
     if (this.residentsLoading || !useStore.getState().project.buildings.some((b) => b.family)) return;
     this.residentsLoading = true;
-    void import('./residents/Residents').then(({ Residents }) => {
+    void loadPart(() => import('./residents/Residents')).then(({ Residents }) => {
       if (!this.residentsLoading) return;
       this.residents = new Residents({
         scene: this.scene,
@@ -1488,7 +1489,7 @@ export class Engine {
         closed: (x, y) => this.rq.onRoad(x, y) || !!this.waterOf(x, y),
         emit: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
       });
-    });
+    }, () => setTimeout(() => (this.residentsLoading = false), 30_000)); // (no connection: ask again later)
   }
 
   /** Interiors are only furnished for buildings close to the walker. */

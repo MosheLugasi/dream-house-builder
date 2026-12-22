@@ -4,6 +4,7 @@
  * The engine (model/furnish) is loaded when the panel first opens.
  */
 import { create } from 'zustand';
+import { loadPart } from '../assets/loadPart';
 import { audio } from '../audio';
 import { report, useProgress } from '../game/progress';
 import { getGraph, roomAt, styleOfRoom } from '../model/graph';
@@ -13,7 +14,7 @@ import { currentBuilding, useStore } from './store';
 
 type Engine = typeof import('../model/furnish');
 let engine: Engine | null = null;
-const loadEngine = async (): Promise<Engine> => (engine ??= await import('../model/furnish'));
+const loadEngine = async (): Promise<Engine> => (engine ??= await loadPart(() => import('../model/furnish')));
 
 const STYLE_KEY = 'dhb.furnishStyle';
 const lastStyle = (): string => {
@@ -154,6 +155,9 @@ export const useFurnish = create<FurnishState>((set, get) => {
       set({ busy: true });
       try {
         await loadEngine();
+      } catch {
+        useProgress.getState().setFlash('📶 אין כרגע חיבור טוב לרשת. נסו שוב בעוד רגע');
+        return;
       } finally {
         set({ busy: false });
       }
