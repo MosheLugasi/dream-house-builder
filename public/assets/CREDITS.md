@@ -141,7 +141,7 @@ lists their origin and licence), (P) through https://github.com/mohammedemara48-
 
 | Folder | Used by finish | Source | Licence |
 |---|---|---|---|
-| `asphalt` | asphalt | Poly Haven "Clean Asphalt" – https://polyhaven.com/a/clean_asphalt (M) | CC0 1.0 |
+| `asphalt` | asphalt (neutral, darker, big stains evened out) | Poly Haven "Asphalt 04", Sergej Majboroda, Jenelle van Heerden – https://polyhaven.com/a/asphalt_04 (D) | CC0 1.0 |
 | `grass` | grass (re-graded greener) | Poly Haven "Leafy Grass", Charlotte Baglioni – https://polyhaven.com/a/leafy_grass (M) | CC0 1.0 |
 | `sand` | sand (colour matched) | Poly Haven "Playground Sand", eye-candy.xyz – https://polyhaven.com/a/playground_sand (D) | CC0 1.0 |
 | `gravel` | gravel | Poly Haven "Gravel Floor 02", Dimitrios Savva, Jenelle van Heerden – https://polyhaven.com/a/gravel_floor_02 (D) | CC0 1.0 |

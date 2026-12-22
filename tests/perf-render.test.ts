@@ -334,7 +334,7 @@ describe('view range, shadow square and shadow rate', () => {
     expect(viewWide(1250, 0.4)).toBe(1025);
     expect(viewWide(1250, 0)).toBe(1025); // clamped at the lowest budget
     expect(viewWide(1250, 0.7)).toBeLessThan(1250);
-    expect(walkShadowRange(26, 0.4)).toBeCloseTo(22.1, 6);
+    expect(walkShadowRange(26, 0.4)).toBeCloseTo(18.2, 6);
     expect(walkShadowRange(26, 2)).toBe(26);
     // ahead of a fast car, never more than half the square
     expect(shadowLead(14, 26)).toBeCloseTo(6, 6);

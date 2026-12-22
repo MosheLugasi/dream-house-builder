@@ -33,17 +33,20 @@ interface ChunkView {
 }
 
 /** A grid mesh of a chunk (n × n quads, positions in site coordinates) with skirts round its edges. */
-function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array, nrm: Float32Array, w: Uint8Array, skirt: number): THREE.BufferGeometry {
+export function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array, nrm: Float32Array, w: Uint8Array, skirt: number): THREE.BufferGeometry {
   const V = n + 1;
   const S = TERRAIN_CHUNK / n;
   const edge = 4 * n;
-  const total = V * V + edge + 4;
+  const total = V * V + 2 * edge;
   const pos = new Float32Array(total * 3);
   const nor = new Float32Array(total * 3);
   const uv = new Float32Array(total * 2);
   const sa = new Uint8Array(total * 4);
   const sb = new Uint8Array(total * 4);
-  const put = (k: number, src: number, y: number) => {
+  // 1 on the skirts (see TerrainMaterial: they lie well behind the ground in depth)
+  const sk = new Uint8Array(total * 4);
+  const put = (k: number, src: number, y: number, skirt = 0) => {
+    sk[k * 4] = skirt;
     const i = src % V;
     const j = Math.floor(src / V);
     const x = x0 + i * S;
@@ -78,14 +81,17 @@ function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array, nrm: 
   for (let j = 0; j < n; j++) ring.push(j * V + n); // east edge
   for (let i = n; i > 0; i--) ring.push(n * V + i); // south edge
   for (let j = n; j > 0; j--) ring.push(j * V); // west edge
+  const top: number[] = [];
   const low: number[] = [];
   for (const src of ring) {
-    put(k, src, h[src] - skirt);
+    put(k, src, h[src], 1);
+    top.push(k++);
+    put(k, src, h[src] - skirt, 1);
     low.push(k++);
   }
   for (let r = 0; r < ring.length; r++) {
-    const a = ring[r];
-    const b = ring[(r + 1) % ring.length];
+    const a = top[r];
+    const b = top[(r + 1) % ring.length];
     const la = low[r];
     const lb = low[(r + 1) % ring.length];
     // (this winding faces outwards: north edge → −z, and so on round the ring)
@@ -97,6 +103,7 @@ function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array, nrm: 
   g.setAttribute('uv', new THREE.BufferAttribute(uv.subarray(0, k * 2), 2));
   g.setAttribute('splatA', new THREE.BufferAttribute(sa.subarray(0, k * 4), 4, true));
   g.setAttribute('splatB', new THREE.BufferAttribute(sb.subarray(0, k * 4), 4, true));
+  g.setAttribute('skirt', new THREE.BufferAttribute(sk.subarray(0, k * 4), 4));
   g.setIndex(idx);
   g.computeBoundingSphere();
   g.computeBoundingBox();

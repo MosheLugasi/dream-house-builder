@@ -142,7 +142,7 @@ export function grass(n: number, w: number, h: number, look: GrassLook): Surface
 export function asphalt(n: number, w: number, h: number): Surface {
   const s = newSurface(n, w, h);
   const seed = 5303;
-  const c = hexToRgb('#3d3d3f');
+  const c = hexToRgb('#5d5d5e');
   const stone = hexToRgb('#8b8a86');
   const a1 = fbm(n, w / 0.005, h / 0.005, 2, seed + 1, 0.9);
   const a2 = fbm(n, w / 0.011, h / 0.011, 2, seed + 2, 0.6);

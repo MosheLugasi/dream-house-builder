@@ -57,6 +57,8 @@ export class Atmosphere {
   /** the haze colour of the palette for the current time (before the photographed sky's horizon tints it) */
   private fogBase = new THREE.Color();
   private photoDrawn = false;
+  /** how much of the photographed sky's lowest degrees the haze takes, 0…1 */
+  horizonHaze = 0.85;
   private hemi = new THREE.HemisphereLight('#fff9f0', '#b3a78f', 0.35);
   private stars: THREE.Points;
   private moon: THREE.Sprite;
@@ -88,12 +90,12 @@ export class Atmosphere {
   /** linear working colours of the image-based light and the haze for three moments of the day
    * (instance fields so that they can be tuned from the console: then call `retune()`) */
   readonly palette = {
-    day: pal('#9db7e6', '#eef1f2', '#a99f8b', '#c8d6e3', 700),
+    day: pal('#b2c7ea', '#eef1f2', '#bdb29a', '#c8d6e3', 700),
     dusk: pal('#6f78b0', '#ffae78', '#6e5a4c', '#e0b090', 450),
     night: pal('#0b1022', '#1c2238', '#0a0a0e', '#0c1220', 900),
   };
   /** light levels (tunable from the console like the palette) */
-  readonly look = { sun: 3.7, moon: 0.34, hemiDay: 0.24, hemiDusk: 0.18, hemiNight: 0.07, env: 0.72, sunColor: new THREE.Color('#fff1dc'), lowSunColor: new THREE.Color('#ff8f4d') };
+  readonly look = { sun: 3.9, moon: 0.34, hemiDay: 0.24, hemiDusk: 0.18, hemiNight: 0.07, env: 0.84, sunColor: new THREE.Color('#fff1dc'), lowSunColor: new THREE.Color('#ff8f4d') };
   /** the night sky behind the stars: deep blue overhead, the town's glow at the horizon */
   readonly nightSky = { zenith: new THREE.Color('#050a1c'), horizon: new THREE.Color('#1a2038') };
 
@@ -308,6 +310,7 @@ export class Atmosphere {
     if (drawn) {
       // the haze at the horizon takes on the photographed horizon's colour
       this.fog.color.copy(this.fogBase).lerp(this.photoSky.horizon, 0.55);
+      this.photoSky.setHaze(this.fog.color, this.horizonHaze);
     }
   }
 

@@ -2,12 +2,13 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { OFFLINE_LIST, offlineManifest, serviceWorkerSource, type BuiltFile } from './src/pwa/precache.ts';
+import { inlinedWasm } from './src/physics/wasm.ts';
 
-// Every chunk should stay under 2 MB – except Rapier (the walk-mode physics), which ships its WebAssembly
-// inlined as base64 (~4.3 MB): it gets a chunk of its own, loaded only when walk mode starts.
+// Every chunk should stay under 2 MB.
 const CHUNK_WARN_KB = 2000;
 function chunkSizeCheck(): Plugin {
   return {
@@ -15,9 +16,35 @@ function chunkSizeCheck(): Plugin {
     apply: 'build',
     generateBundle(_, bundle) {
       for (const c of Object.values(bundle)) {
-        if (c.type === 'chunk' && c.name !== 'rapier' && Buffer.byteLength(c.code) > CHUNK_WARN_KB * 1000)
+        if (c.type === 'chunk' && Buffer.byteLength(c.code) > CHUNK_WARN_KB * 1000)
           this.warn(`chunk ${c.fileName} is ${Math.round(Buffer.byteLength(c.code) / 1000)} kB (more than ${CHUNK_WARN_KB} kB): split it`);
       }
+    },
+  };
+}
+
+// Rapier (the walk-mode physics) ships its WebAssembly as base64 text inside its script (4.3 MB). Builds
+// take it out into a gzipped file of its own (see src/physics/wasm.ts); the dev server and the tests use
+// the package as it is.
+function rapierWasm(): Plugin {
+  return {
+    name: 'rapier-wasm',
+    apply: 'build',
+    transform: {
+      filter: { id: /rapier3d-compat[\\/]dist[\\/]rapier\.mjs$/ },
+      handler(code) {
+        const w = inlinedWasm(code);
+        if (!w) {
+          this.warn('no inlined WebAssembly found in the Rapier package: it stays in the script');
+          return null;
+        }
+        const ref = this.emitFile({ type: 'asset', name: 'rapier.bin', source: gzipSync(Buffer.from(w.base64, 'base64'), { level: 9 }) });
+        const open = JSON.stringify(resolve(import.meta.dirname, 'src/physics/wasm.ts'));
+        return {
+          code: `import{openWasm as dhbOpenWasm}from${open};${code.slice(0, w.start)}dhbOpenWasm(import.meta.ROLLUP_FILE_URL_${ref})${code.slice(w.end)}`,
+          map: null,
+        };
+      },
     },
   };
 }
@@ -63,9 +90,9 @@ function offlineShell(): Plugin {
 
 export default defineConfig({
   base: './',
-  plugins: [react(), chunkSizeCheck(), offlineShell()],
+  plugins: [react(), rapierWasm(), chunkSizeCheck(), offlineShell()],
   build: {
-    // (the built-in check would flag the Rapier chunk: chunkSizeCheck above covers the others)
+    // (chunkSizeCheck above)
     chunkSizeWarningLimit: 5000,
     rolldownOptions: {
       output: {

@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { applySoon, hasDom, loadGLB, placeOf, preloadAhead } from '../../assets/loader';
 import { PRIORITY } from '../../assets/downloads';
 import { addWind } from '../../render3d/effects';
+import { leafLight, singleCards } from '../../materials/leafLight';
 import { staticPart } from './_vehicleParts';
 
 type Colors = Record<string, string>;
@@ -60,6 +61,19 @@ function loadPlant(file: string, ahead = false): Promise<PlantModel> {
         if (file === 'bush') l.mat.alphaTest = 0.19;
         l.mat.color.multiplyScalar(1.3);
         l.mat.userData.lifted = true;
+      }
+      // leaves let the sun through; cards that come once per side are drawn once, two-sided (each material is
+      // shared by the model's levels, which are all made the same way)
+      const cards = lod0.concat(lod1, lod2).filter((l) => l.mat.alphaTest > 0);
+      for (const mat of new Set(cards.map((l) => l.mat))) {
+        const own = cards.filter((l) => l.mat === mat);
+        const single = mat.side === THREE.FrontSide ? own.map((l) => singleCards(l.geo)) : [];
+        if (single.length && single.every((s) => s)) {
+          own.forEach((l, i) => (l.geo = single[i]!));
+          mat.side = THREE.DoubleSide;
+          mat.userData.crownNormals = true;
+        }
+        if (!mat.userData.shaderKey) leafLight(mat);
       }
       const res = { lod0, lod1: lod1.length ? lod1 : lod0, lod2, box };
       models.set(file, res);
@@ -138,6 +152,8 @@ function tintMat(base: THREE.MeshStandardMaterial, want: string | undefined, def
     const f = (x: number, y: number) => Math.min(1.8, Math.max(0.25, x / Math.max(0.02, y)));
     m = base.clone();
     m.color.setRGB(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b));
+    // (a clone does not take its original's shader patch along)
+    if (String(base.userData.shaderKey).startsWith('leaf-light')) leafLight(m);
     tinted.set(key, m);
   }
   return m;

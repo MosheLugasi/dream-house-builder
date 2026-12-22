@@ -47,6 +47,8 @@ export interface PhotoSet {
   tile: [number, number];
   /** multiplies the photo's colour (neutral sets are tinted per finish); default white */
   color?: string;
+  /** … as linear factors instead (may exceed 1: a colour balance rather than a tint) */
+  balance?: [number, number, number];
   normalScale?: number;
   /** multiplies the roughness map (default 1) */
   roughness?: number;
@@ -54,8 +56,9 @@ export interface PhotoSet {
 
 /** finishes that switch to a photographic texture set when it is available */
 const PHOTOS: Record<string, PhotoSet> = {
-  asphalt: { set: 'asphalt', tile: [3, 3], normalScale: 0.9 },
-  grass: { set: 'grass', tile: [2.4, 2.4], normalScale: 0.8 },
+  asphalt: { set: 'asphalt', tile: [3.6, 3.6], normalScale: 0.9 },
+  // (the photo is graded for a bright editor; a real lawn is less saturated)
+  grass: { set: 'grass', tile: [2.4, 2.4], normalScale: 0.8, balance: [1.02, 0.9, 1.18] },
   sand: { set: 'sand', tile: [2.07, 2.07] },
   gravel: { set: 'gravel', tile: [2, 2] },
   pavers: { set: 'paving-stones', tile: [2, 2] },
@@ -76,7 +79,7 @@ const PHOTOS: Record<string, PhotoSet> = {
   'marble-white': { set: 'marble', tile: [1.6, 1.6], color: '#fbfaf8', roughness: 0.5 },
   'porcelain-grey': { set: 'floor-tiles-large', tile: [1.8, 1.8] },
   'terracotta-tiles': { set: 'floor-tiles-terracotta', tile: [1.5, 1.5] },
-  'oak-planks': { set: 'wood-planks', tile: [2.4, 2.4], color: '#f5e0c6', roughness: 1.1, normalScale: 0.8 },
+  'oak-planks': { set: 'wood-planks', tile: [2.4, 2.4], balance: [0.8, 0.82, 0.85], roughness: 1.1, normalScale: 0.8 },
   'walnut-planks': { set: 'wood-planks', tile: [2.4, 2.4], color: '#8e7a6e', roughness: 1.05, normalScale: 0.8 },
   'carpet-beige': { set: 'carpet', tile: [1.2, 1.2], color: '#fdeacb' },
   'carpet-grey': { set: 'carpet', tile: [1.2, 1.2], color: '#b9bbbf' },
@@ -526,7 +529,7 @@ export const CATALOG: FinishSpec[] = [
     id: 'asphalt',
     name: 'אספלט',
     kinds: ['ground'],
-    color2d: '#454547',
+    color2d: '#5a5a5b',
     tile: [2.5, 2.5],
     res: 1024,
     swatchMeters: 0.6,

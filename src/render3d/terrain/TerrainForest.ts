@@ -115,18 +115,15 @@ function palmParts(): Part[] {
 }
 
 /** a float copy of a (possibly quantized) geometry, so that it can be transformed */
-function toFloat(g: THREE.BufferGeometry): THREE.BufferGeometry {
+export function toFloat(g: THREE.BufferGeometry): THREE.BufferGeometry {
   const out = new THREE.BufferGeometry();
-  for (const name of ['position', 'normal', 'uv'] as const) {
+  // (the vertex colours too: the baked shade of the generated trees – without them their materials draw black leaves)
+  for (const name of ['position', 'normal', 'uv', 'color'] as const) {
     const a = g.getAttribute(name);
     if (!a) continue;
     const n = a.count;
     const arr = new Float32Array(n * a.itemSize);
-    for (let i = 0; i < n; i++) {
-      arr[i * a.itemSize] = a.getX(i);
-      if (a.itemSize > 1) arr[i * a.itemSize + 1] = a.getY(i);
-      if (a.itemSize > 2) arr[i * a.itemSize + 2] = a.getZ(i);
-    }
+    for (let i = 0; i < n; i++) for (let c = 0; c < a.itemSize; c++) arr[i * a.itemSize + c] = a.getComponent(i, c);
     out.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize));
   }
   if (g.index) out.setIndex(Array.from(g.index.array as ArrayLike<number>));

@@ -130,10 +130,16 @@ function measurePole(holder: THREE.Object3D, key: string): { x: number; z: numbe
 
 let ready: Promise<void> | null = null;
 
-/** Load Rapier's WebAssembly (once) and make a world. */
+/** Load Rapier's WebAssembly (once). */
+export function startRapier(): Promise<void> {
+  return (ready ??= RAPIER.init().catch((err) => {
+    ready = null;
+    throw err;
+  }));
+}
+
 export async function createPhysics(): Promise<PhysicsWorld> {
-  ready ??= RAPIER.init();
-  await ready;
+  await startRapier();
   return new PhysicsWorld();
 }
 

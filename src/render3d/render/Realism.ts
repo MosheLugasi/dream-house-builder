@@ -68,7 +68,7 @@ export class Realism {
     /** the ceilings' fake bounce light in walk mode by day / by night (1 = as in the editor) */
     ceilingDay: 0.35,
     ceilingNight: 0.8,
-    contrast: 0.3,
+    contrast: 0.24,
     /** … plus this much inside by day (the room's light falls off: deeper shadows) */
     indoorContrast: 0.12,
     saturation: 1.05,

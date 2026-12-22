@@ -10,6 +10,8 @@ export interface LampSource {
   distance: number;
   /** false: the source draws its own glow (e.g. street lamps batched by the road view) */
   glow?: boolean;
+  /** lamps out in the open: height of the ground they light (their pools are painted: render/StreetGlow.ts) */
+  ground?: number;
 }
 
 /**
@@ -43,6 +45,10 @@ interface Slot {
 /** catalog intensities are scaled down: by day a lamp only adds a faint pool of light */
 const DAY_SCALE = 0.025;
 const NIGHT_SCALE = 0.075;
+/** street lamps (they reach further than any room) burn this much brighter than their catalog intensity */
+const STREET = 3.6;
+/** what a lamp's catalog intensity comes to at night (see `strength` in `update`) */
+export const nightPower = (s: Pick<LampSource, 'intensity' | 'distance'>): number => s.intensity * NIGHT_SCALE * (s.distance > 15 ? STREET : 1);
 
 let glowTexture: THREE.CanvasTexture | null = null;
 function glowMap(): THREE.CanvasTexture {
@@ -81,6 +87,8 @@ export class LightManager {
   /** switches flipped by the player: id -> on/off (otherwise lamps follow the time of day) */
   private overrides = new Map<string, boolean>();
   private timer = 0;
+  /** changes whenever a lamp was added, removed or switched by hand */
+  version = 0;
   /** headlights of the vehicle being driven */
   readonly headlight = new THREE.SpotLight('#fff3d6', 0, 55, 0.46, 0.6, 1.25);
 
@@ -95,6 +103,7 @@ export class LightManager {
 
   setSources(list: LampSource[]): void {
     this.sources = list;
+    this.version++;
     const ids = new Set(list.map((s) => s.id));
     for (const [id, sprite] of this.glows) {
       if (!ids.has(id)) {
@@ -107,6 +116,10 @@ export class LightManager {
     this.timer = 0;
   }
 
+  get list(): readonly LampSource[] {
+    return this.sources;
+  }
+
   isOn(id: string, night: number): boolean {
     return this.overrides.get(id) ?? night > 0.45;
   }
@@ -115,6 +128,7 @@ export class LightManager {
   toggle(id: string, night: number): boolean {
     const next = !this.isOn(id, night);
     this.overrides.set(id, next);
+    this.version++;
     this.timer = 0;
     return next;
   }
@@ -166,7 +180,7 @@ export class LightManager {
       // off (which flickered)
       const cutoff = on.length > size ? score(on[size]) : Infinity;
       const fade = (src: LampSource) => (cutoff === Infinity ? 1 : Math.max(0, Math.min(1, (cutoff - score(src)) / (cutoff * 0.3))));
-      const strength = (src: LampSource) => src.intensity * scale * (src.distance > 15 ? 2 : 1) * fade(src);
+      const strength = (src: LampSource) => src.intensity * scale * (src.distance > 15 ? 2 + (STREET - 2) * night : 1) * fade(src);
       // the shadow-casting slots (if any) take the nearest lamps; the others take the rest. A lamp that
       // moves into a shadow slot cross-fades from its old slot.
       const casters = this.pool.slice(0, this.shadowSlots);

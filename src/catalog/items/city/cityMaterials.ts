@@ -76,8 +76,8 @@ vec3 cityReflection( vec3 env, vec3 R, float glow, float seed ) {
   // (a flat mirror shows the grid as finely as a direct view would: several pixels a window)
   vec2 wc = vec2( az * 5.0, R.y * 90.0 );
   if ( R.y < hgt && R.y > -0.06 ) {
-    // a reflected building: greyer and darker than the sky, a grid of windows
-    vec3 b = mix( vec3( lum ), env, 0.45 ) * ( 0.3 + 0.25 * cityH( cell * 3.1 + 1.0 ) );
+    // a reflected building: grey (the sky picture is brown below the horizon), darker than the sky, a grid of windows
+    vec3 b = mix( lum * vec3( 0.97, 1.0, 1.05 ), env, 0.12 ) * ( 0.5 + 0.35 * cityH( cell * 3.1 + 1.0 ) );
     vec2 wf = fract( wc );
     float win = step( 0.3, wf.x ) * step( 0.35, wf.y );
     b *= 1.0 - 0.3 * win * ( 1.0 - glow );
@@ -151,7 +151,7 @@ export type FacadeSet = 'plaster' | 'stone' | 'concrete' | 'brick' | 'smooth' | 
 
 /** photo set, its size on the wall (m), normal strength, roughness and how much of the photo's contrast to keep */
 const PHOTO: Record<FacadeSet, { set: string; tile: number; normal: number; rough: number; contrast: number } | null> = {
-  plaster: { set: 'plaster', tile: 3, normal: 0.8, rough: 1, contrast: 0.45 },
+  plaster: { set: 'plaster', tile: 3, normal: 0.8, rough: 1, contrast: 0.2 },
   stone: { set: 'sandstone-blocks', tile: 1.9, normal: 1, rough: 1, contrast: 0.75 },
   concrete: { set: 'concrete', tile: 2.5, normal: 0.9, rough: 1, contrast: 0.7 },
   brick: { set: 'brick-red', tile: 1.4, normal: 1, rough: 1, contrast: 1 },
@@ -246,12 +246,12 @@ const FACADE_FRAG = /* glsl */ `
     cityUnder = ( 1.0 - smoothstep( 0.05, 1.4, below ) ) * step( -0.01, below ) * smoothstep( 0.45, 0.85, cityNoise( vec2( cityAlong * 7.0, 0.5 ) ) );
   }
   float cityRain = smoothstep( 0.6, 0.95, cityNoise( vec2( cityAlong * 1.6, cityHgt * 0.07 + cityH( floor( cityAlong * 1.6 ) ) * 7.0 ) ) ) * 0.5;
-  float cityK = ( citySplash * 0.45 + cityUnder * 0.3 + cityRain * 0.16 ) * cityVert;
+  float cityK = ( citySplash * 0.45 + cityUnder * 0.3 + cityRain * 0.07 ) * cityVert;
   diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.6, 0.53, 0.45 ), cityK );
   float cityMacro = cityNoise( vCityPos.xz * 0.05 + vec2( vCityPos.y * 0.035, 0.0 ) ) - 0.5;
   diffuseColor.rgb *= 1.0 + cityMacro * 0.12;
   // at night the street lamps and shop windows light the lower floors a little (no real lights)
-  cityNight = diffuseColor.rgb * vec3( 1.0, 0.8, 0.58 ) * cityGlow * ( 0.025 + 0.11 * ( 1.0 - smoothstep( 0.0, 11.0, cityHgt ) ) * cityVert );
+  cityNight = diffuseColor.rgb * vec3( 1.0, 0.8, 0.58 ) * cityGlow * ( 0.02 + 0.055 * ( 1.0 - smoothstep( 0.0, 11.0, cityHgt ) ) * cityVert );
 }
 `;
 
@@ -569,12 +569,25 @@ void cityWindow() {
     if ( face > 2.5 && fract( h.x / 1.8 ) < 0.42 && fract( h.z / 2.4 ) < 0.28 ) { col = vec3( 0.95 ); extra = 1.0; }
     if ( face < 0.5 && fract( h.x / 4.5 ) < 0.22 && h.y < 2.2 ) col = vec3( 0.25, 0.22, 0.2 );
   } else if ( shop > 0.5 ) {
-    // shelves full of products on the walls, light strips on the ceiling
-    if ( face < 1.5 && h.y > 0.15 && h.y < 2.67 ) {
-      float row = floor( ( h.y - 0.15 ) / 0.42 );
+    // shelving in bays along the walls: every shelf holds one kind of goods in its own size and colour
+    // family, with dark gaps above and between them; light strips on the ceiling
+    if ( face < 1.5 && h.y > 0.12 && h.y < 2.6 ) {
       float along = face < 0.5 ? h.x : h.z;
-      float item = floor( along / 0.3 );
-      col = fract( ( h.y - 0.15 ) / 0.42 ) < 0.12 ? vec3( 0.55 ) : cityHue( cityH2( vec2( row, item ) + seed ) ) * ( 0.7 + 0.3 * cityH( item * 3.7 + row ) );
+      float bay = floor( along / 1.25 );
+      float bx = along - bay * 1.25;
+      float ry = ( h.y - 0.12 ) / 0.413;
+      float shelf = floor( ry );
+      float fy = ( ry - shelf ) * 0.413;
+      float key = cityH( bay * 5.13 + shelf * 2.71 + seed );
+      float gw = 0.07 + 0.13 * key;
+      float item = floor( bx / gw );
+      float tall = 0.13 + 0.17 * fract( key * 7.7 ) + 0.03 * cityH( item * 1.7 + shelf + bay );
+      vec3 goods = mix( vec3( 0.5, 0.46, 0.4 ), cityHue( fract( key * 13.1 ) ), 0.4 ) * ( 0.6 + 0.6 * cityH( item * 3.7 + shelf * 1.9 + bay * 0.7 + seed ) );
+      float fine = 1.0 - smoothstep( 0.02, 0.06, pxSize );
+      vec3 behind = wallC * 0.22;
+      vec3 shelfC = bx < 0.04 || fy < 0.03 ? vec3( 0.52, 0.49, 0.45 ) : fy < tall && fract( bx / gw ) > 0.1 ? goods : behind;
+      col = mix( mix( goods, behind, 0.35 ), shelfC, fine );
+      plainCol = vec3( 0.36, 0.33, 0.3 );
     }
     if ( face > 2.5 && fract( h.z / 1.6 ) < 0.12 ) { col = vec3( 1.0 ); extra = 1.0; }
     // a counter
@@ -732,7 +745,7 @@ const FAR_FRAG = /* glsl */ `
   float farVert = 1.0 - abs( normalize( vCityNrm ).y );
   // dirt at the foot of the walls
   diffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.6, 0.53, 0.45 ), ( 1.0 - smoothstep( 0.0, 0.8, farHgt ) ) * 0.45 * farVert );
-  cityFarEmit = diffuseColor.rgb * vec3( 1.0, 0.8, 0.58 ) * cityGlow * ( 0.025 + 0.11 * ( 1.0 - smoothstep( 0.0, 11.0, farHgt ) ) * farVert );
+  cityFarEmit = diffuseColor.rgb * vec3( 1.0, 0.8, 0.58 ) * cityGlow * ( 0.02 + 0.055 * ( 1.0 - smoothstep( 0.0, 11.0, farHgt ) ) * farVert );
   float wy = ( f.y - v_cityFar.z ) / max( v_cityFar.y, 1e-3 );
   float wx = ( f.x - 0.5 ) / max( v_cityFar.x, 1e-3 ) + 0.5;
   // a sill under each window (lighter), so that the grid does not read as paint

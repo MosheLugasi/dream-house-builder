@@ -413,6 +413,7 @@ function loadPhoto(spec: FinishSpec, mat: THREE.MeshStandardMaterial): void {
       mat.roughnessMap = own(r);
       mat.roughness = photo.roughness ?? 1;
       mat.color.set(photo.color ?? '#ffffff');
+      if (photo.balance) mat.color.setRGB(...photo.balance);
       const ns = photo.normalScale ?? 1;
       mat.normalScale.set(ns, ns);
       const macro = mat.userData.finishMacro as { finishMacroScale: { value: THREE.Vector4 } } | undefined;
@@ -444,10 +445,13 @@ function queueUpgrade(spec: FinishSpec, mat: THREE.MeshStandardMaterial): void {
 }
 
 // Broad mottling and a darker base course without additional texture fetches.
-function facadeTone(mat: THREE.MeshStandardMaterial) {
-  mat.customProgramCacheKey = () => 'facade-tone';
+function facadeTone(mat: THREE.MeshStandardMaterial, plaster: boolean) {
+  // (the photographed plaster is blotchier and greyer than a painted wall: less of its contrast, a little lighter)
+  const calm = { value: new THREE.Vector2(plaster ? 0.6 : 0, plaster ? 1.14 : 1) };
+  mat.customProgramCacheKey = () => 'facade-tone-2';
   mat.onBeforeCompile = (shader) => {
     applyShaderPatches(shader);
+    shader.uniforms.facadeCalm = calm;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying float facadeTone;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -455,8 +459,15 @@ function facadeTone(mat: THREE.MeshStandardMaterial) {
         float shade = sin(dot(facadePoint, vec3(.71,.47,.32))) * .045 + sin(dot(facadePoint,vec3(.27,.18,-.54))) * .034;
         facadeTone = 1. + shade - .095 * (1. - smoothstep(.0, .65, facadePoint.y));`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float facadeTone;')
-      .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= facadeTone;');
+      .replace('#include <common>', '#include <common>\nvarying float facadeTone;\nuniform vec2 facadeCalm;')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        #ifdef USE_MAP
+          diffuseColor.rgb *= mix( vec3( 1.0 ), textureLod( map, vMapUv, 12.0 ).rgb / max( sampledDiffuseColor.rgb, vec3( 0.05 ) ), facadeCalm.x ) * facadeCalm.y;
+        #endif
+        diffuseColor.rgb *= facadeTone;`,
+      );
   };
 }
 
@@ -466,7 +477,7 @@ function buildMaterial(spec: FinishSpec): THREE.MeshStandardMaterial {
   mat.normalScale.set(ns, ns);
   if (spec.envMapIntensity !== undefined) mat.envMapIntensity = spec.envMapIntensity;
   mat.name = spec.id;
-  if (spec.facade) facadeTone(mat);
+  if (spec.facade) facadeTone(mat, spec.photo?.set === 'plaster');
   if (spec.macro) addMacroVariation(mat, spec.tile[0], spec.tile[1], spec.macro);
   if (progressive && spec.res > PREVIEW_RES) {
     applyTextures(spec, mat, PREVIEW_RES);

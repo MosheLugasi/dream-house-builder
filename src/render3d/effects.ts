@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { applyShaderPatches } from '../materials/shaderPatches';
+import { hasCrownNormals, isLeafCard, patchLeafShader } from '../materials/leafLight';
 
 /** Shared clock for wind and water so that every material animates in sync. */
 export const windTime = { value: 0 };
@@ -25,8 +26,11 @@ export function brushAt(holder?: THREE.Object3D, width = 0, length = 0, speed = 
  * (origin on the ground), so the displacement grows with the vertex's height above the item's base.
  */
 export function addWind<T extends THREE.Material>(mat: T, amount = 1, flexible = false): T {
+  const leaf = isLeafCard(mat);
+  const crown = hasCrownNormals(mat);
   mat.onBeforeCompile = (shader) => {
     applyShaderPatches(shader);
+    if (leaf) patchLeafShader(shader, crown);
     shader.uniforms.uBrush=brush;
     shader.uniforms.uHeading=heading;
     shader.uniforms.uWindTime = windTime;
@@ -79,9 +83,10 @@ export function addWind<T extends THREE.Material>(mat: T, amount = 1, flexible =
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `wind-${amount}-${flexible}`;
+  const key = `wind-${amount}-${flexible}${leaf ? (crown ? '-crown' : '-leaf') : ''}`;
+  mat.customProgramCacheKey = () => key;
   // (only shared uniforms and the amount: swaying materials that differ in colour may share a batch)
-  mat.userData.shaderKey = `wind-${amount}-${flexible}`;
+  mat.userData.shaderKey = key;
   return mat;
 }
 

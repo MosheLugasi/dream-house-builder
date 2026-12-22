@@ -547,7 +547,7 @@ export class RoadView {
       this.fixture('street-lamp', [(l.double ? double : single).at(-1)!], glow.length/3, l.double ? 2 : 1);
       for (const dir of l.double ? [1, -1] : [1]) {
         const p = new THREE.Vector3(l.x + l.ax * ARM * dir, l.z + h - 0.12, l.y + l.ay * ARM * dir);
-        this.lamps.push({ id: `road-lamp:${i}:${dir}`, pos: p, color: LAMP_COLOR, intensity: 450, distance: 22, glow: false });
+        this.lamps.push({ id: `road-lamp:${i}:${dir}`, pos: p, color: LAMP_COLOR, intensity: 450, distance: 22, glow: false, ground: l.z });
         glow.push(p.x, p.y - 0.05, p.z);
       }
     });

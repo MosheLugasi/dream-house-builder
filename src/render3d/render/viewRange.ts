@@ -16,9 +16,12 @@ export function viewWide(base: number, view: number): number {
   return Math.round(base * (0.7 + 0.3 * clampView(view)));
 }
 
-/** Half side of the sun's shadow square around the walker (m): tighter on a lower view budget. */
+/**
+ * Half side of the sun's sharp shadow square around the walker (m): tighter on a lower view budget (the
+ * far shadow map, render/FarShadow.ts, carries on where it ends).
+ */
 export function walkShadowRange(base: number, view: number): number {
-  return base * (0.75 + 0.25 * clampView(view));
+  return base * (0.5 + 0.5 * clampView(view));
 }
 
 /**

@@ -82,6 +82,7 @@ uniform vec3 tint2;
 uniform vec3 sunDir;
 uniform vec3 sunColor;
 uniform vec3 glow;
+uniform vec4 haze;
 varying vec3 vDir;
 varying vec3 vU;
 varying float vV;
@@ -93,6 +94,9 @@ void main() {
   if ( weight.x > 0.001 ) c += texture2D( sky0, vec2( vU.x, v ) ).rgb * gain.x * weight.x;
   if ( weight.y > 0.001 ) c += texture2D( sky1, vec2( vU.y, v ) ).rgb * gain.y * weight.y;
   if ( weight.z > 0.001 ) c += texture2D( sky2, vec2( vU.z, v ) ).rgb * gain.z * weight.z * tint2;
+  // the air low over the horizon: the sky fades into the haze that far things on the ground fade into
+  // (the world has no hard edge against it), and all of it below the horizon
+  c = mix( c, haze.rgb, haze.a * exp( - 12.0 * max( d.y, 0.0 ) ) );
   // our sun: a disc and two glow lobes (aureole + wide forward scattering), none below the horizon
   float s = max( dot( d, sunDir ), 0.0 );
   float above = smoothstep( -0.04, 0.03, d.y );
@@ -114,9 +118,9 @@ export class PhotoSky {
   readonly horizon = new THREE.Color();
   /** brightness of the night photo (it is far brighter than a town's night sky) */
   nightGain = 0.06;
-  dayGain = 1.18;
+  dayGain = 2.1;
   duskGain = 1.55;
-  overcastGain = 1.25;
+  overcastGain = 1.6;
 
   constructor() {
     const blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
@@ -134,6 +138,7 @@ export class PhotoSky {
         sunDir: { value: new THREE.Vector3(0, 1, 0) },
         sunColor: { value: new THREE.Color(1, 1, 1) },
         glow: { value: new THREE.Vector3() },
+        haze: { value: new THREE.Vector4(0, 0, 0, 0) },
       },
       vertexShader: VERT,
       fragmentShader: FRAG,
@@ -213,6 +218,11 @@ export class PhotoSky {
       hz.g += ph.horizon[1] * w * (i === 2 ? t2.g : 1);
       hz.b += ph.horizon[2] * w * (i === 2 ? t2.b : 1);
     });
+  }
+
+  /** The haze colour of the scene (its fog) and how much of the horizon it takes. */
+  setHaze(c: THREE.Color, amount: number): void {
+    (this.material.uniforms.haze.value as THREE.Vector4).set(c.r, c.g, c.b, amount);
   }
 
   dispose(): void {

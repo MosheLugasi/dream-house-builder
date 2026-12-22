@@ -56,6 +56,8 @@ import { addSurfaces } from './walkSurfaces';
 import { brushAt, updateEffects } from './effects';
 import { ItemLayer, makeItemHolder, type ItemEntry } from './ItemLayer';
 import { itemBatches, StaticBatches, type ShadowVolume } from './StaticBatches';
+import { FarShadows } from './FarShadows';
+import { StreetLights } from './StreetLights';
 import { StreetDamage } from './StreetDamage';
 import { listenerPosition } from './streetAudio';
 import { Particles, Stars } from './Life';
@@ -185,6 +187,10 @@ export class Engine {
   private horizon = new Horizon();
   /** hills, lakes, streams and woods of the open country (`Site.terrain`) */
   private terrainView = new TerrainView();
+  /** sun shadows beyond the sharp square around the walker (render/FarShadow.ts) */
+  private farShadows = new FarShadows();
+  /** the pools of light under street lamps and before shop fronts at night (render/StreetGlow.ts) */
+  private streetLights = new StreetLights();
   private mode: Mode = 'plan';
   private running = false;
   private raf = 0;
@@ -550,6 +556,8 @@ export class Engine {
     this.plots.dispose();
     this.roadView.dispose();
     this.terrainView.dispose();
+    this.farShadows.dispose();
+    this.streetLights.dispose();
     if (itemBatches.current === this.batches) itemBatches.current = null;
     this.batches.dispose();
     this.realism.dispose();
@@ -848,6 +856,7 @@ export class Engine {
     this.roadView.tick(dt, this.atmosphere.night, this.camera.position, this.quality === 'low');
     ts = lap('roads', ts);
     this.lights.update(dt, focus, this.atmosphere.night);
+    this.streetLights.update(dt, this.lights, useStore.getState().project.site, this.atmosphere.night);
     ts = lap('lights', ts);
     // a far-away overview needs a farther near plane to keep roads and floors from z-fighting
     let near = this.mode === 'walk' ? 0.1 : Math.max(0.1, Math.min(3, this.camera.position.distanceTo(this.controls.target) / 150));
@@ -880,6 +889,9 @@ export class Engine {
     }
     this.updateSun();
     this.cullShadowCasters();
+    ts = lap('sun', ts);
+    this.updateFarShadows(dt);
+    ts = lap('farShadow', ts);
     const walking = this.mode === 'walk';
     const lampLight = walking ? this.lights.brightnessAt(this.walk.character.root.position, this.atmosphere.night) : 0;
     this.realism.update(dt, { walking, indoors: walking && this.walk.indoors, project: useStore.getState().project, focus, lampLight });
@@ -1424,6 +1436,23 @@ export class Engine {
       } else this.sunShadowAge++;
     }
   }
+  /** The far shadow map follows the focus (redrawn only when it has moved on: see FarShadows.ts). */
+  private updateFarShadows(dt: number): void {
+    const project = useStore.getState().project;
+    const walking = this.mode === 'walk';
+    const size = this.realism.preset.farShadow ?? 0;
+    this.farShadows.map.setQuality(size, this.realism.step.farSoft !== false && this.quality !== 'low');
+    if (!size) return;
+    const focus = walking ? this.walk.character.root.position : this.controls.target;
+    const ground = walking && this.flight.active ? (this.flight.state?.groundY ?? 0) : walking ? this.walk.y : 0;
+    const w = this.farShadows.world;
+    w.project = project;
+    w.props = this.props;
+    w.furniture = this.roadView.furniture;
+    w.trees = this.terrainView.forest.list;
+    this.farShadows.update(dt, this.renderer, focus, this.atmosphere.lightDir, this.camera.position.y - ground);
+  }
+
   /**
    * Only the static batches with instances where a shadow map drawn this frame looks cast shadows
    * (StaticBatches.cullShadows): the sun's square around the walker sees a small part of the site.
@@ -1753,7 +1782,7 @@ export class Engine {
   private collectLamps(): LampSource[] {
     const { project } = useStore.getState();
     const out: LampSource[] = [];
-    const add = (f: FurnitureItem, origin: Pick<Building, 'x' | 'y' | 'rotation'>, floorY: number, lift: number, holder?: THREE.Object3D) => {
+    const add = (f: FurnitureItem, origin: Pick<Building, 'x' | 'y' | 'rotation'>, floorY: number, lift: number, holder?: THREE.Object3D, ground?: number) => {
       const def = getFurniture(f.catalogId);
       if (!def?.light || this.brokenLamps.has(f.id)) return;
       const rot = f.rotation + origin.rotation;
@@ -1771,9 +1800,10 @@ export class Engine {
         color: l.color,
         intensity: l.intensity * grow,
         distance: l.distance * Math.sqrt(grow),
+        ground,
       });
     };
-    for (const f of project.site.props) add(f, { x: 0, y: 0, rotation: 0 }, this.propFloor(f), 0, this.props.entries.get(f.id)?.holder);
+    for (const f of project.site.props) if (getFurniture(f.catalogId)?.light) add(f, { x: 0, y: 0, rotation: 0 }, this.propFloor(f), 0, this.props.entries.get(f.id)?.holder, this.propFloor(f));
     for (const b of project.buildings) {
       const bv = this.buildings.get(b.id);
       b.levels.forEach((lvl, i) => {
@@ -1936,8 +1966,7 @@ export class Engine {
   private startPhysics(): void {
     const ticket = ++this.physicsLoad;
     const load = loadPhysics();
-    // (on a slow line the physics code comes before more models and textures; not its start-up, which
-    // does not use the line)
+    // (on a slow line the physics code comes before more models and textures)
     holdDownloadsFor(preloadPhysics());
     load
       .then((p) => {

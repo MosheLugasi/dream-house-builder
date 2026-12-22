@@ -13,64 +13,46 @@ import { fillStreetFootprint } from '../../editor2d/streets2d';
  * The blades are shaded with ground-like normals so that they blend into the lawn texture underneath.
  */
 
-/** density levels: 1 = high (≈ 280 k vertices), 2 = ultra (≈ 1 M vertices) */
+/** density levels: 1 = high (≈ 320 k vertices), 2 = ultra (≈ 1.2 M vertices) */
 const LEVELS = {
-  1: { tile: 28, radius: 13, tufts: 10800, blades: 6 },
-  2: { tile: 40, radius: 19, tufts: 22000, blades: 9 },
+  1: { tile: 28, radius: 13, tufts: 10800, blades: 10 },
+  2: { tile: 40, radius: 19, tufts: 22000, blades: 18 },
 } as const;
 export type GrassLevel = 0 | 1 | 2;
-const SEGMENTS = 2;
 const MASK_RES = 0.25; // m per mask pixel
 const LAWNS = new Set(['grass', 'grass-dry']);
 
-function tuftGeometry(BLADES: number): THREE.BufferGeometry {
+/**
+ * A tuft of mown lawn: slim single-triangle blades, 3–9 cm tall and a few millimetres wide, most of them
+ * short and a few standing out. `position` is the blade's middle line, `aBlade` the sideways offset of
+ * the vertex (x, z) and its share of the blade's height: the shader widens far blades to about a pixel.
+ */
+export function tuftGeometry(blades: number): THREE.BufferGeometry {
   const pos: number[] = [];
-  const col: number[] = [];
-  const idx: number[] = [];
+  const side: number[] = [];
   let seed = 11;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
-  for (let b = 0; b < BLADES; b++) {
+  for (let b = 0; b < blades; b++) {
     const a = rnd() * Math.PI * 2;
-    const r = Math.sqrt(rnd()) * 0.2;
+    const r = Math.sqrt(rnd()) * 0.23;
     const ox = Math.cos(a) * r;
     const oz = Math.sin(a) * r;
-    const face = rnd() * Math.PI;
+    const face = rnd() * Math.PI * 2;
     const fx = Math.cos(face);
     const fz = Math.sin(face);
-    const h = 0.07 + rnd() * 0.1;
-    const w = 0.01 + rnd() * 0.008;
-    const lean = (rnd() - 0.5) * 0.08;
-    const lx = -fz * lean;
-    const lz = fx * lean;
-    const base = pos.length / 3;
-    for (let s = 0; s <= SEGMENTS; s++) {
-      const t = s / SEGMENTS;
-      const y = h * t;
-      const bend = t * t;
-      const half = s === SEGMENTS ? 0 : w * (1 - t * 0.75);
-      const cx = ox + lx * bend;
-      const cz = oz + lz * bend;
-      const shade = 0.42 + 0.58 * Math.pow(t, 0.8);
-      if (s === SEGMENTS) {
-        pos.push(cx, y, cz);
-        col.push(shade, shade, shade);
-      } else {
-        pos.push(cx - fx * half, y, cz - fz * half, cx + fx * half, y, cz + fz * half);
-        col.push(shade, shade, shade, shade, shade, shade);
-      }
-    }
-    for (let s = 0; s < SEGMENTS; s++) {
-      const i = base + s * 2;
-      if (s === SEGMENTS - 1) idx.push(i, i + 1, i + 2);
-      else idx.push(i, i + 1, i + 3, i, i + 3, i + 2);
-    }
+    const tall = rnd();
+    const h = 0.032 + tall * tall * tall * 0.058;
+    const w = 0.0024 + rnd() * 0.0016;
+    // blades lean over: a lawn is a tangle, not a bed of nails
+    const lean = h * (0.25 + rnd() * 0.85);
+    pos.push(ox, 0, oz, ox, 0, oz, ox - fz * lean, h, oz + fx * lean);
+    side.push(-fx * w, -fz * w, 0, fx * w, fz * w, 0, 0, 0, 1);
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aBlade', new THREE.Float32BufferAttribute(side, 3));
   // (the vertex shader replaces the normal; the attribute keeps three from switching to flat shading)
   g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(pos.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-  g.setIndex(idx);
   return g;
 }
 
@@ -96,10 +78,7 @@ export class Grass {
   private geometry(l: (typeof LEVELS)[1 | 2]): THREE.InstancedBufferGeometry {
     const tuft = tuftGeometry(l.blades);
     const geo = new THREE.InstancedBufferGeometry();
-    geo.index = tuft.index;
-    geo.setAttribute('position', tuft.getAttribute('position'));
-    geo.setAttribute('color', tuft.getAttribute('color'));
-    geo.setAttribute('normal', tuft.getAttribute('normal'));
+    for (const name of ['position', 'aBlade', 'normal']) geo.setAttribute(name, tuft.getAttribute(name));
     const data = new Float32Array(l.tufts * 4);
     let seed = 97;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
@@ -126,7 +105,7 @@ export class Grass {
 
   constructor() {
     const geo = this.geometry(LEVELS[2]);
-    this.material = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.78, metalness: 0, side: THREE.DoubleSide });
+    this.material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.78, metalness: 0, side: THREE.DoubleSide });
     this.material.onBeforeCompile = (shader) => {
       applyShaderPatches(shader);
       Object.assign(shader.uniforms, this.uniforms);
@@ -135,6 +114,7 @@ export class Grass {
           '#include <common>',
           `#include <common>
 attribute vec4 aTuft;
+attribute vec3 aBlade;
 uniform vec2 uGrassCenter;
 uniform float uGrassFade;
 uniform sampler2D uGrassMask;
@@ -162,8 +142,10 @@ vec4 grassM = texture2D( uGrassMask, ( grassXZ - uGrassBox.xy ) * uGrassBox.zw )
 float grassS = grassKeep * grassM.r * uGrassFade * ( 1.0 - smoothstep( uGrassTile.y * 0.72, uGrassTile.y, grassD ) );
 float grassC = cos( aTuft.z );
 float grassSn = sin( aTuft.z );
-vec3 transformed = vec3( position.x * grassC - position.z * grassSn, position.y, position.x * grassSn + position.z * grassC );
-float grassH = ( 0.75 + 0.5 * fract( aTuft.w * 13.7 ) ) * mix( 1.0, 1.5, grassM.g );
+// (a blade is never drawn much thinner than a pixel: far ones are fewer and wider, so the lawn does not glitter)
+vec2 grassP = position.xz + aBlade.xy * ( 1.0 + grassD * 0.42 );
+vec3 transformed = vec3( grassP.x * grassC - grassP.y * grassSn, position.y, grassP.x * grassSn + grassP.y * grassC );
+float grassH = ( 0.7 + 0.7 * fract( aTuft.w * 13.7 ) ) * mix( 1.0, 1.8, grassM.g );
 transformed *= vec3( 1.0, grassH, 1.0 ) * step( 0.04, grassS ) * min( 1.0, grassS * 1.6 );
 float grassBend = transformed.y * transformed.y * 6.0 * uWindStrength;
 transformed.x += ( sin( uWindTime * 1.7 + grassXZ.x * 0.45 + grassXZ.y * 0.2 ) * 0.6 + sin( uWindTime * 3.1 + grassXZ.x * 1.3 ) * 0.25 ) * grassBend * 0.12;
@@ -180,8 +162,10 @@ if(uBrush.w>0. && abs(uBrush.y)<.55 && dot(gap,gap)<100.){
   transformed.y*=1.-.84*flatten;
 }
 transformed.xz += grassXZ;
-float grassR = fract( aTuft.w * 71.3 + aTuft.z );
-vGrassTint = mix( mix( vec3( 0.075, 0.2, 0.03 ), vec3( 0.17, 0.36, 0.055 ), grassR * grassR ), vec3( 0.36, 0.32, 0.13 ) * ( 0.75 + 0.5 * grassR ), grassM.g );`,
+float grassR = fract( aTuft.w * 71.3 + aTuft.z + position.x * 31.0 );
+// (the lawn photo's own greens, a few straw-coloured blades; darker down between the blades)
+vec3 grassHue = grassR > 0.93 ? vec3( 0.34, 0.31, 0.15 ) : mix( vec3( 0.095, 0.165, 0.036 ), vec3( 0.2, 0.31, 0.075 ), grassR );
+vGrassTint = mix( grassHue, vec3( 0.42, 0.36, 0.18 ) * ( 0.7 + 0.5 * grassR ), grassM.g ) * ( 0.55 + 0.55 * aBlade.z );`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vGrassTint;')
@@ -189,7 +173,7 @@ vGrassTint = mix( mix( vec3( 0.075, 0.2, 0.03 ), vec3( 0.17, 0.36, 0.055 ), gras
         // both sides of a blade face the sky (no flipped, dark back faces)
         .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0;\nvec3 normal = normalize( vNormal );\nvec3 nonPerturbedNormal = normal;');
     };
-    this.material.customProgramCacheKey = () => 'dhb-grass';
+    this.material.customProgramCacheKey = () => 'dhb-grass-2';
     this.mesh = new THREE.Mesh(geo, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.receiveShadow = true;

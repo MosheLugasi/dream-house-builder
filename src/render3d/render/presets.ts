@@ -33,6 +33,11 @@ export interface RenderPreset {
   walkShadowMapSize: number;
   /** walking: a tighter sun shadow map pushed ahead of the camera, with a smaller blur */
   sharpShadows: boolean;
+  /**
+   * texels of the far shadow map (render/FarShadow.ts): houses, trees and lamps beyond the sharp square
+   * throw shadows too, up to a few hundred metres away. Drawn only when the walker has moved on. 0 = off
+   */
+  farShadow?: number;
   /** pool of area lights that bring daylight in through the nearest windows */
   windowLights: number;
   /** interior surfaces see less of the sky (ambient + reflections) than outdoor ones, the camera adapts
@@ -61,6 +66,7 @@ export interface RenderPreset {
 export const PRESETS: Record<Quality, RenderPreset> = {
   low: {
     quality: 'low',
+    farShadow: 1024,
     pixelRatioCap: 1,
     post: false,
     msaa: 0,
@@ -83,6 +89,7 @@ export const PRESETS: Record<Quality, RenderPreset> = {
   },
   high: {
     quality: 'high',
+    farShadow: 2048,
     pixelRatioCap: 1,
     post: true,
     msaa: 0,
@@ -102,6 +109,7 @@ export const PRESETS: Record<Quality, RenderPreset> = {
   },
   ultra: {
     quality: 'ultra',
+    farShadow: 4096,
     pixelRatioCap: 1.5,
     post: true,
     msaa: 0,

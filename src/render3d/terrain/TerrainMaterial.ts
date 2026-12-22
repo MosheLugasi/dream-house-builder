@@ -57,8 +57,20 @@ export class TerrainMaterial {
       applyShaderPatches(shader);
       Object.assign(shader.uniforms, u);
       shader.vertexShader =
-        'attribute vec4 splatA;\nattribute vec4 splatB;\nvarying vec4 vSplatA;\nvarying vec4 vSplatB;\nvarying vec2 vTerrainXZ;\n' +
-        shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplatA = splatA;\nvSplatB = splatB;\nvTerrainXZ = position.xz;');
+        'attribute vec4 skirt;\nattribute vec4 splatA;\nattribute vec4 splatB;\nvarying vec4 vSplatA;\nvarying vec4 vSplatB;\nvarying vec2 vTerrainXZ;\n' +
+        shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplatA = splatA;\nvSplatB = splatB;\nvTerrainXZ = position.xz;').replace(
+          '#include <project_vertex>',
+          // The ground is drawn a few pixels' worth of its own slope behind (setDepthLayer): seen at a flat
+          // angle that is metres, and the upright skirts, which have no such slope, showed through it as
+          // dotted lines along the chunk borders. They go back at least as far: in depth one pixel along a
+          // surface is near / (distance of the eye from its plane × focal length in pixels).
+          `#include <project_vertex>
+if ( skirt.x > 0.5 ) {
+  float skirtNear = projectionMatrix[ 3 ][ 2 ] / ( projectionMatrix[ 2 ][ 2 ] - 1.0 );
+  float skirtH = max( abs( dot( cameraPosition - ( modelMatrix * vec4( transformed, 1.0 ) ).xyz, normal ) ), 0.12 );
+  gl_Position.z += gl_Position.w * min( 0.02, 14.0 * skirtNear / ( skirtH * 450.0 * projectionMatrix[ 1 ][ 1 ] ) );
+}`,
+        );
       shader.fragmentShader =
         `varying vec4 vSplatA;
 varying vec4 vSplatB;
@@ -109,7 +121,7 @@ float terrainRgh = 0.0;
             '#include <normal_fragment_maps>\nnormal = normalize( mix( normal, nonPerturbedNormal, clamp( terrainOther * 0.6, 0.0, 1.0 ) ) );',
           );
     };
-    m.customProgramCacheKey = () => 'terrain-splat';
+    m.customProgramCacheKey = () => 'terrain-splat-2';
     this.material = m;
     if (hasDom) {
       const c = document.createElement('canvas');
