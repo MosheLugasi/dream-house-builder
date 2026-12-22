@@ -52,6 +52,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
                   flushSave();
                   const p = loadProject(m.id);
                   if (p) useStore.getState().loadProject(p);
+                  else useProgress.getState().setFlash('⚠️ לא הצלחנו לפתוח את הפרויקט הזה');
                 }
                 onClose();
               }}

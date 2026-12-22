@@ -2180,3 +2180,8 @@ kbd {
 .perf-copy:hover {
   background: #4b88ee;
 }
+
+/* shown instead of a white page when drawing the screen failed (ui/CrashGuard.tsx) */
+.crash-guard { display: grid; place-content: center; justify-items: center; gap: 14px; min-height: 100vh; padding: 24px; text-align: center; }
+.crash-guard p { max-width: 46ch; line-height: 1.6; }
+.crash-guard .row { flex-wrap: wrap; justify-content: center; }

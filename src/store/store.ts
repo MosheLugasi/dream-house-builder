@@ -4,7 +4,8 @@ import { newId, type Building, type Level, type Project } from '../model/types';
 import type { RoadKind } from '../model/roads/types';
 import { emptyProject } from '../model/defaults';
 import { sampleProject } from '../model/neighborhood';
-import { changedElsewhere, isStored, loadCurrentProject, loadProject, lostOwnSave, saveProject, watchOtherTabs } from '../io/storage';
+import { useProgress } from '../game/progress';
+import { changedElsewhere, isStored, loadCurrentProject, loadProject, lostOwnSave, saveProject, storedDiffers, watchOtherTabs } from '../io/storage';
 import { loadQuality, loadQualityChoice, type Quality } from './quality';
 
 export type Mode = 'site' | 'plan' | 'view3d' | 'walk';
@@ -191,6 +192,9 @@ export function newProject(kind: 'empty' | 'sample'): void {
 // tab). When another tab saves the project this tab has open, a tab without unsaved changes simply
 // shows the newer version; if both tabs changed it, this tab keeps its work as a copy.
 
+/** (a message on every screen: the hint line belongs to the 3D view and changes all the time in walk mode) */
+const tell = (text: string): void => useProgress.getState().setFlash(text);
+
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** Save the open project now if this tab changed it. */
@@ -201,7 +205,18 @@ export function flushSave(): void {
   if (isStored(project)) return;
   const r = saveProject(project);
   if (r === 'conflict') keepAsCopy();
-  else if (r === 'failed') useStore.getState().setHint('⚠️ לא הצלחנו לשמור בדפדפן (אולי אין מקום). כדאי לגבות לקובץ בכפתור "גיבוי לקובץ".');
+  else if (r === 'failed') tell('⚠️ לא הצלחנו לשמור בדפדפן (אולי אין מקום). כדאי לגבות לקובץ בכפתור "גיבוי לקובץ".');
+}
+
+/**
+ * Open a backup file. When the browser holds another version of the same project (work done since the backup),
+ * that version stays as it is and the file opens as a copy next to it. Returns the name it opened under.
+ */
+export function openBackup(file: Project): string {
+  flushSave();
+  const project = storedDiffers(file) ? { ...file, id: newId('prj'), name: `${file.name} (מגיבוי)` } : file;
+  useStore.getState().loadProject(project);
+  return project.name;
 }
 
 /** Both this tab and another one changed the project: keep this tab's version under a new id. */
@@ -213,7 +228,7 @@ function keepAsCopy(): void {
   const copy = fix(project);
   useStore.setState({ project: copy, past: past.map(fix), future: future.map(fix) });
   saveProject(copy);
-  useStore.getState().setHint(`הפרויקט שונה גם בלשונית אחרת – השינויים שלכם נשמרו בעותק "${name}"`);
+  tell(`הפרויקט שונה גם בלשונית אחרת – השינויים שלכם נשמרו בעותק "${name}"`);
 }
 
 useStore.subscribe((state, prev) => {
