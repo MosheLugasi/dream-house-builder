@@ -87,6 +87,8 @@ interface Person {
   icon: THREE.Sprite;
   /** sleeps a bit longer between animation updates when far away */
   lag: number;
+  /** has decided on something and looks for the way there */
+  goal: Spot | 'about' | null;
   /** the place they are getting up from */
   home: { x: number; y: number; facing: number } | null;
 }
@@ -118,6 +120,8 @@ const turnTo = (a: number, b: number, k: number): number => {
   while (d < -Math.PI) d += Math.PI * 2;
   return a + d * Math.min(1, k);
 };
+/** what preparing the house and finding ways may take of a frame, ms */
+const SLICE = 1.5;
 /** a little tune: any order of these notes sounds right */
 const TUNE = [60, 62, 64, 67, 69, 72, 74, 76];
 
@@ -128,6 +132,10 @@ export class Residents {
   /** the house being prepared, a step per frame */
   private job: Generator<void, void> | null = null;
   private jobFor = '';
+  /** the job has done enough for this frame */
+  private pause = false;
+  /** who is working out a way right now, a slice per frame (one at a time, see nav.ts) */
+  private plan: { p: Person; way: Generator<void, NavStep[] | null>; spot: Spot | null; cell: number } | null = null;
   private timer = 0;
   private icons = new Map<string, THREE.SpriteMaterial>();
   private held: WalkDoor[] = [];
@@ -242,11 +250,8 @@ export class Residents {
       };
     });
     const nav = new NavGrid(box, floors);
-    for (let i = 0; i < floors.length; i++) {
-      nav.fill(i);
-      yield;
-    }
-    nav.finish(
+    for (let i = 0; i < floors.length; i++) yield* nav.filling(i);
+    yield* nav.finishing(
       stairs
         .map((s) => ({ from: floors.findIndex((f) => Math.abs(f.y - s.y0) < 0.3), to: floors.findIndex((f) => Math.abs(f.y - s.y1) < 0.3), path: stairPath(s) }))
         .filter((l) => l.from >= 0 && l.to >= 0),
@@ -264,20 +269,21 @@ export class Residents {
       return;
     }
     const home: Home = { building: b, family, facts, mood, nav, part, spots: new Map(), doors: world.doors.filter((d) => near(d.center)), world, rooms: rooms[0] };
-    this.findSpots(home);
-    yield;
+    yield* this.findSpots(home);
     this.home = home;
     // on a struggling machine only some of a big family is at home
     const count = Math.min(family.members.length, budget.sim < 0.5 ? 3 : 5);
     const welcome = useFamily.getState().welcome === b.id;
     for (let i = 0; i < count; i++) {
       this.enter(home, family.members[i], i, welcome);
+      // (a body a frame)
+      this.pause = true;
       yield;
     }
     if (welcome) this.welcome(home);
   }
 
-  private findSpots(home: Home): void {
+  private *findSpots(home: Home): Generator<void, void> {
     const { facts, building: b, nav, part, world } = home;
     const seats = new Map<string, SeatInstance[]>();
     for (const s of world.seats) {
@@ -293,6 +299,7 @@ export class Residents {
     };
     const all = [...facts.rooms.flatMap((r) => r.items), ...facts.garden];
     for (const f of all) {
+      yield;
       const room = f.room >= 0 ? facts.rooms[f.room] : null;
       const poly = room?.room.polygon.map((p) => toSite(b, p));
       // never through a wall: the place to stand is in the thing's own room (or outdoors)
@@ -340,9 +347,8 @@ export class Residents {
   /** Somebody else is there (or on the way there), or the player sits on it. */
   private taken(s: Spot, by?: Person): boolean {
     for (const p of this.people) {
-      const q = p.spot;
-      if (p === by || !q) continue;
-      if (q.key === s.key || (q.floor === s.floor && Math.hypot(q.p.x - s.p.x, q.p.y - s.p.y) < 0.45)) return true;
+      if (p === by) continue;
+      for (const q of [p.spot, p.goal]) if (q && q !== 'about' && (q.key === s.key || (q.floor === s.floor && Math.hypot(q.p.x - s.p.x, q.p.y - s.p.y) < 0.45))) return true;
     }
     return !!s.seat && this.host.walk.seat === s.seat;
   }
@@ -363,7 +369,7 @@ export class Residents {
 
   private enter(home: Home, m: Member, index: number, welcome: boolean): void {
     const ch = new Character(m.look);
-    const p: Person = { m, ch, state: 'do', x: 0, y: 0, h: 0, floor: 0, facing: 0, speed: 0, path: [], leg: 0, spot: null, doing: null, left: 0, k: 0, cell: -1, waited: 0, note: 0, greeted: 0, bubble: null, icon: this.icon('💬'), lag: 0, home: null };
+    const p: Person = { m, ch, state: 'do', x: 0, y: 0, h: 0, floor: 0, facing: 0, speed: 0, path: [], leg: 0, spot: null, doing: null, left: 0, k: 0, cell: -1, waited: 0, note: 0, greeted: 0, bubble: null, icon: this.icon('💬'), lag: 0, goal: null, home: null };
     p.icon.visible = false;
     if (welcome) {
       // everybody comes to the door – that is, to the player
@@ -482,41 +488,49 @@ export class Residents {
     p.icon.visible = false;
   }
 
-  /** On to the next thing: from the seat first to the free floor beside it. */
+  /** On to the next thing: decide, find the way (which takes a few frames), then get up and go. */
   private next(p: Person): void {
-    const home = this.home!;
+    if (p.goal) return;
     const spot = this.decide(p);
-    const from = p.cell;
-    p.home = p.spot ? { x: p.x, y: p.y, facing: p.facing } : null;
-    if (!spot) {
-      // nothing to do in this house: stroll about
-      const cell = home.nav.around(p.floor, p, 3, Math.random, home.part);
-      this.leave(p);
-      p.spot = null;
-      p.doing = null;
-      p.path = (cell >= 0 && home.nav.path(from, cell)) || [];
-      p.cell = cell >= 0 ? cell : from;
-      p.leg = 0;
-      p.state = p.home ? 'rise' : 'move';
-      return;
-    }
-    const path = home.nav.path(from, spot.cell);
-    if (!path) {
-      p.left = 6;
-      return;
-    }
     // asleep already and still sleepy: stay in bed
-    if (p.spot && p.doing === 'sleep' && spot.doing === 'sleep') {
+    if (p.spot && p.doing === 'sleep' && spot?.doing === 'sleep') {
       p.left = 60;
       return;
     }
+    p.goal = spot ?? 'about';
+    this.think();
+  }
+
+  /** A slice of the search for a way; when it is found, off they go. False when nobody is looking for one. */
+  private think(): boolean {
+    const home = this.home;
+    if (!home) return false;
+    if (!this.plan) {
+      const p = this.people.find((q) => q.goal);
+      if (!p) return false;
+      const spot = p.goal === 'about' ? null : p.goal;
+      // (nothing to do in this house: stroll about)
+      const cell = spot ? spot.cell : home.nav.around(p.floor, p, 3, Math.random, home.part);
+      this.plan = { p, way: home.nav.route(p.cell, cell), spot, cell };
+    }
+    const { p, way, spot, cell } = this.plan;
+    const r = way.next();
+    if (!r.done) return true;
+    this.plan = null;
+    p.goal = null;
+    if (!r.value && spot) {
+      p.left = 6;
+      return true;
+    }
+    p.home = p.spot ? { x: p.x, y: p.y, facing: p.facing } : null;
     this.leave(p);
-    p.path = path;
+    p.path = r.value ?? [];
     p.leg = 0;
     p.state = p.home ? 'rise' : 'move';
     p.spot = spot;
-    p.doing = spot.doing;
-    p.cell = spot.cell;
+    p.doing = spot?.doing ?? null;
+    if (cell >= 0) p.cell = cell;
+    return true;
   }
 
   // ---- talking -----------------------------------------------------------------------------------------
@@ -586,7 +600,13 @@ export class Residents {
       this.timer = 0.6;
       this.pickHouse();
     }
-    if (this.job?.next().done) this.job = null;
+    const until = performance.now() + SLICE;
+    this.pause = false;
+    while (this.job && !this.pause) {
+      if (this.job.next().done) this.job = null;
+      if (performance.now() > until) break;
+    }
+    while (this.think() && performance.now() < until);
     for (const rt of this.coasting) {
       if (this.people.some((p) => p.state === 'do' && p.spot?.ride?.rt === rt) || !rt.update(dt, 0, [])) this.coasting.delete(rt);
     }
@@ -607,7 +627,7 @@ export class Residents {
       }
       case 'do': {
         // somebody sat down on it, or is on the swing: it is theirs
-        if (p.spot?.seat && w.seat === p.spot.seat) {
+        if (p.spot?.seat && w.seat === p.spot.seat && !p.goal) {
           this.say(p, 'בבקשה, המקום שלך 🙂', 3);
           this.next(p);
           break;
@@ -843,6 +863,7 @@ export class Residents {
 
   private clear(): void {
     this.job = null;
+    this.plan = null;
     this.failed = '';
     for (const p of this.people) {
       this.hush(p);

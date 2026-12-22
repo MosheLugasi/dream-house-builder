@@ -51,6 +51,18 @@ const DIRS: Array<[number, number, number]> = [
   [-1, -1, Math.SQRT2],
 ];
 
+/** Run a job that is made of slices to its end, at once. */
+export function whole<T>(job: Generator<void, T>): T {
+  for (;;) {
+    const r = job.next();
+    if (r.done) return r.value;
+  }
+}
+
+/**
+ * Everything that takes longer than a moment is a generator that yields every fraction of a millisecond
+ * (`filling`, `finishing`, `route`), so that a frame never waits for it; `fill`, `finish` and `path` do it in one go.
+ */
 export class NavGrid {
   readonly nx: number;
   readonly ny: number;
@@ -65,6 +77,7 @@ export class NavGrid {
   private g: Float32Array;
   private from: Int32Array;
   private stamp: Uint32Array;
+  private shut: Uint32Array;
   private run = 0;
   private links: NavLink[] = [];
 
@@ -81,14 +94,20 @@ export class NavGrid {
     this.g = new Float32Array(n);
     this.from = new Int32Array(n);
     this.stamp = new Uint32Array(n);
+    this.shut = new Uint32Array(n);
   }
 
-  /** Mark one floor's walls and furniture (a floor at a time, so that a big house does not cost a frame). */
   fill(f: number): void {
+    whole(this.filling(f));
+  }
+
+  /** Mark one floor's walls and furniture. */
+  *filling(f: number): Generator<void, void> {
     const F = this.floors[f];
     const { box, nx, ny, solid } = this;
     const at = f * this.size;
     for (let j = 0; j < ny; j++) {
+      if (j % 6 === 5) yield;
       for (let i = 0; i < nx; i++) if (!F.open(box.x0 + (i + 0.5) * CELL, box.y0 + (j + 0.5) * CELL)) solid[at + j * nx + i] = 1;
     }
     const range = (x0: number, y0: number, x1: number, y1: number, hit: (x: number, y: number) => boolean) => {
@@ -107,6 +126,7 @@ export class NavGrid {
         const t = Math.max(0, Math.min(1, ((x - w.a.x) * dx + (y - w.a.y) * dy) / l2));
         return Math.hypot(x - w.a.x - dx * t, y - w.a.y - dy * t) < r;
       });
+      yield;
     }
     for (const b of F.boxes) {
       const c = Math.cos(b.rotation);
@@ -120,11 +140,16 @@ export class NavGrid {
         const ly = Math.abs(-rx * s + ry * c) - b.hd;
         return Math.hypot(Math.max(0, lx), Math.max(0, ly)) < BODY;
       });
+      yield;
     }
   }
 
-  /** After every floor is filled: join the stairs and find what is connected with what. */
   finish(links: NavLink[]): void {
+    whole(this.finishing(links));
+  }
+
+  /** After every floor is filled: join the stairs and find what is connected with what. */
+  *finishing(links: NavLink[]): Generator<void, void> {
     this.exits.clear();
     this.links = [];
     for (const link of links) {
@@ -146,6 +171,7 @@ export class NavGrid {
     const { nx, ny, size, solid, comp } = this;
     comp.fill(0);
     let id = 0;
+    let n = 0;
     const stack: number[] = [];
     for (let s = 0; s < solid.length; s++) {
       if (solid[s] || comp[s]) continue;
@@ -153,6 +179,7 @@ export class NavGrid {
       stack.push(s);
       comp[s] = id;
       while (stack.length) {
+        if (++n % 2500 === 0) yield;
         const c = stack.pop()!;
         const k = c % size;
         const i = k % nx;
@@ -235,23 +262,52 @@ export class NavGrid {
     return true;
   }
 
-  /** The way from one free cell to another (A*, then the corners are cut), or null. */
   path(start: number, goal: number): NavStep[] | null {
+    return whole(this.route(start, goal));
+  }
+
+  /**
+   * The way from one free cell to another (A*, then the corners are cut), or null. One search at a time:
+   * they share their scratch space.
+   */
+  *route(start: number, goal: number, slice = 400): Generator<void, NavStep[] | null> {
     if (start < 0 || goal < 0 || this.comp[start] !== this.comp[goal] || !this.comp[start]) return null;
     if (start === goal) return [this.point(goal)];
-    const { nx, ny, size, solid, g, from, stamp } = this;
+    const { nx, ny, size, solid, g, from, stamp, shut } = this;
     const run = ++this.run;
     const gk = goal % size;
     const gi = gk % nx;
     const gj = (gk - gi) / nx;
     const gf = (goal - gk) / size;
-    const h = (c: number): number => {
+    const far = (c: number, i: number, j: number): number => {
       const k = c % size;
+      const x = k % nx;
+      const dx = Math.abs(x - i);
+      const dy = Math.abs((k - x) / nx - j);
+      return Math.max(dx, dy) + 0.4142 * Math.min(dx, dy);
+    };
+    // on another floor the way leads over one of its stairs
+    const over = new Map<number, Array<{ i: number; j: number; rest: number }>>();
+    for (const [cell, list] of this.exits) {
+      const k = cell % size;
+      const f = (cell - k) / size;
+      if (f === gf) continue;
       const i = k % nx;
-      const dx = Math.abs(i - gi);
-      const dy = Math.abs((k - i) / nx - gj);
-      // (on another floor the way leads over the stairs: no estimate that could be too high)
-      return (c - k) / size === gf ? Math.max(dx, dy) + 0.4142 * Math.min(dx, dy) : 0;
+      for (const e of list) {
+        const to = Math.floor(e.to / size);
+        const at = { i, j: (k - i) / nx, rest: e.cost + (to === gf ? far(e.to, gi, gj) : 0) };
+        const there = over.get(f);
+        if (there) there.push(at);
+        else over.set(f, [at]);
+      }
+    }
+    // (a touch greedy: ways a few percent longer than the shortest look just as good and are found much sooner)
+    const h = (c: number): number => {
+      const f = Math.floor(c / size);
+      if (f === gf) return far(c, gi, gj) * 1.1;
+      let best = Infinity;
+      for (const e of over.get(f) ?? []) best = Math.min(best, far(c, e.i, e.j) + e.rest);
+      return best === Infinity ? 0 : best * 1.1;
     };
     // binary heap of [cost, cell]
     const heapC: number[] = [];
@@ -292,16 +348,20 @@ export class NavGrid {
       return top;
     };
     const visit = (to: number, cost: number, by: number) => {
-      if (stamp[to] === run && g[to] <= cost + 1e-6) return;
+      if (shut[to] === run || (stamp[to] === run && g[to] <= cost + 1e-6)) return;
       stamp[to] = run;
       g[to] = cost;
       from[to] = by;
       push(cost + h(to), to);
     };
     visit(start, 0, -1);
+    let n = 0;
     while (heapC.length) {
       const c = pop();
       if (c === goal) break;
+      if (shut[c] === run) continue;
+      shut[c] = run;
+      if (++n % slice === 0) yield;
       const k = c % size;
       const i = k % nx;
       const j = (k - i) / nx;
@@ -345,6 +405,7 @@ export class NavGrid {
       for (const p of pts) out.push({ x: p.x, y: p.y, h: p.h, floor: e.up ? e.link.to : e.link.from });
       run0 = i;
     }
+    yield;
     flush(run0, cells.length - 1);
     return out;
   }
