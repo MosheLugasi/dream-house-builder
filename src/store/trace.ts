@@ -5,6 +5,7 @@
  */
 import { create } from 'zustand';
 import { audio } from '../audio';
+import { getFurniture } from '../catalog';
 import { report, useProgress } from '../game/progress';
 import { underlay } from '../editor2d/underlay';
 import { listProjects } from '../io/storage';
@@ -233,7 +234,10 @@ export const useTrace = create<TraceState>((set, get) => {
         const l = currentLevel(d, st.levelIndex);
         l.walls = got.walls;
         l.openings = got.openings;
-        l.furniture = l.furniture.filter((f) => f.catalogId.startsWith('lift') || f.catalogId.startsWith('stairs'));
+        l.furniture = l.furniture.filter((f) => {
+          const def = getFurniture(f.catalogId);
+          return def?.stair || def?.lift;
+        });
         l.roomStyles = [];
         delete l.balconies;
       });
