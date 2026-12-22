@@ -241,6 +241,14 @@ function driveFor(physics: Awaited<ReturnType<typeof makeWorld>>['physics'], id:
 }
 
 describe('rigid-body world (Rapier)', () => {
+  it('two things with one id do not bring it down', async () => {
+    const { physics, world, place } = await makeWorld();
+    place('twin', 'race-cone', 0, 0);
+    place('twin', 'race-cone', 0.2, 0);
+    for (let k = 0; k < 3; k++) physics.setWorld(world);
+    for (let k = 0; k < 30; k++) physics.step(1 / 60, { x: 0, y: 0, z: 0, active: true });
+  });
+
   it('a car sends a cone flying and barely slows down', async () => {
     const { physics, world, place } = await makeWorld();
     const car = place('car', 'car-compact', 0, 0);

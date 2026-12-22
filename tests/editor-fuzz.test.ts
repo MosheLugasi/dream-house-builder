@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { parseProject } from '../src/io/storage';
 import { roadQuery } from '../src/model/roads/query';
-import { addBuilding, addLevel, addProp, updateProp } from '../src/store/actions';
+import { toSite } from '../src/model/types';
+import { addBuilding, addLevel, addProp, duplicateSelection, updateProp } from '../src/store/actions';
 import { FirstTouch } from '../src/editor2d/firstTouch';
 import { newProject, useStore } from '../src/store/store';
 import { TEMPLATES } from '../src/model/templates';
@@ -19,6 +20,16 @@ const canon = (p: unknown) =>
     return Object.fromEntries(Object.keys(v).sort().map((x) => [x, v[x]]));
   });
 
+/** ids that two things have */
+const twins = (p: ReturnType<typeof S>['project']) => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (o: { id: string }) => void (seen.has(o.id) ? out.push(o.id) : seen.add(o.id));
+  p.site.props.forEach(add);
+  for (const b of p.buildings) for (const l of (add(b), b.levels)) [[l], l.walls, l.openings, l.furniture, l.roomStyles, l.balconies ?? []].forEach((list) => list.forEach(add));
+  return out;
+};
+
 describe('random editing', () => {
   it('keeps the project sound', { timeout: 60000 }, () => {
     fakeCanvas();
@@ -33,6 +44,7 @@ describe('random editing', () => {
         const { project } = S();
         const at = `seed ${seed} step ${i} ${op}`;
         expect([at, firstBad(project)]).toEqual([at, null]);
+        expect([at, twins(project)]).toEqual([at, []]);
         expect([at, firstBad(roadQuery(project.site).geom.lanes.map((l) => l.pts))]).toEqual([at, null]);
         expect([at, canon(parseProject(JSON.stringify(project))) === canon(project)]).toEqual([at, true]);
       }
@@ -76,6 +88,40 @@ describe('undo', () => {
     S().undo();
     expect(S().project.buildings[S().buildingIndex].id).toBe(id);
     expect(S().levelIndex).toBeLessThan(S().project.buildings[1].levels.length);
+  });
+});
+
+describe('a copy of a building', () => {
+  it('is a thing of its own beside the original: own ids, its doors in its own walls', () => {
+    newProject('empty');
+    for (const t of TEMPLATES) {
+      addBuilding(t.id, { x: 0, y: 0 });
+      S().select({ kind: 'building', id: S().project.buildings.at(-1)!.id });
+      duplicateSelection();
+      const [src, copy] = S().project.buildings.slice(-2);
+      expect(copy.name).toContain('עותק');
+      expect(copy.levels.map((l) => [l.walls.length, l.furniture.length, l.openings.length])).toEqual(src.levels.map((l) => [l.walls.length, l.furniture.length, l.openings.length]));
+      copy.levels.forEach((l, i) => l.openings.forEach((o, k) => expect(l.walls.findIndex((w) => w.id === o.wallId)).toBe(src.levels[i].walls.findIndex((w) => w.id === src.levels[i].openings[k].wallId))));
+      const right = Math.max(...src.levels.flatMap((l) => l.walls.flatMap((w) => [toSite(src, w.a).x, toSite(src, w.b).x])));
+      const left = Math.min(...copy.levels.flatMap((l) => l.walls.flatMap((w) => [toSite(copy, w.a).x, toSite(copy, w.b).x])));
+      expect(left).toBeGreaterThan(right);
+    }
+    expect(twins(S().project)).toEqual([]);
+  });
+
+  it('that was saved with the ids of the original gets its own when it is opened, always the same ones', () => {
+    newProject('empty');
+    addBuilding(TEMPLATES[0].id, { x: 30, y: 0 });
+    const old = JSON.parse(JSON.stringify(S().project));
+    old.buildings.push({ ...JSON.parse(JSON.stringify(old.buildings[1])), id: 'copy', x: 60 });
+    const p = parseProject(JSON.stringify(old));
+    expect(twins(p)).toEqual([]);
+    expect(p.buildings[1]).toEqual(old.buildings[1]);
+    const l = p.buildings[2].levels[0];
+    expect(l.openings.length).toBeGreaterThan(0);
+    expect(l.openings.every((o) => l.walls.some((w) => w.id === o.wallId))).toBe(true);
+    expect(parseProject(JSON.stringify(old))).toEqual(p);
+    expect(parseProject(JSON.stringify(p))).toEqual(p);
   });
 });
 

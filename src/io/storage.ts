@@ -1,5 +1,6 @@
 import type { Project } from '../model/types';
 import { sanitizeBalconies } from '../model/balcony';
+import { separateIds } from '../model/ids';
 import { sanitizeStreets } from '../model/roads/types';
 import { cleanBuildings, cleanHeader, cleanSite } from './sanitize';
 
@@ -299,6 +300,7 @@ export function parseProject(raw: string): Project {
       else delete l.balconies;
     }
   }
+  separateIds(data as Project);
   cleanHeader(data as Record<string, unknown>);
   data.version = 2;
   return data as Project;

@@ -249,7 +249,7 @@ export class PhysicsWorld implements WalkPhysics {
     const keep = new Set<string>();
     const fresh: Rec[] = [];
     for (const item of w.items ?? []) {
-      if (!item.holder) continue;
+      if (!item.holder || keep.has(item.id)) continue; // (one body per id)
       const old = this.recs.get(item.id);
       if (old && old.holder === item.holder && old.def === item.def) {
         keep.add(item.id);
