@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { loadPart } from '../assets/loadPart';
+import { useFamily } from '../game/residents/store';
 import { getGraph, roomAt, styleOfRoom } from '../model/graph';
 import { useFurnish } from '../store/furnish';
 import { currentLevel, useStore } from '../store/store';
@@ -54,6 +55,8 @@ function useTracing(): boolean {
 export function HomeDock() {
   const furnishing = useFurnish((s) => !!s.session);
   const busy = useFurnish((s) => s.busy);
+  // (the family's panel reaches down to where the button is)
+  const family = useFamily((s) => s.open);
   const tracing = useTracing();
   const plan = useStore((s) => s.mode === 'plan');
   const room = useStore((s) => {
@@ -86,7 +89,8 @@ export function HomeDock() {
           </Suspense>
         </Optional>
       ) : (
-        room !== null && (
+        room !== null &&
+        !family && (
           <button className="furnish-pill" disabled={busy} onClick={() => void useFurnish.getState().open()}>
             ✨ לרהט לי את {room.startsWith('ה') ? room : `״${room}״`}
           </button>
