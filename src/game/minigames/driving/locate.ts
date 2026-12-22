@@ -1,5 +1,5 @@
 import { cellGround } from '../../../model/roads/cells';
-import { pointInPolygon, type EdgeGeom, type JunctionGeom } from '../../../model/roads/geometry';
+import { projectLane, type EdgeGeom, type JunctionGeom, type Lane } from '../../../model/roads/geometry';
 import type { RoadQuery } from '../../../model/roads/query';
 import { approaches, SPEED_LIMIT, type Approach } from '../../../model/roads/rules';
 import { ASPHALT_Y, SIDEWALK_H } from '../../../model/roads/types';
@@ -43,14 +43,34 @@ const LEVEL = 1.3;
 /** over the centre line by this much counts as the other side */
 const CENTRE = 0.2;
 
+/**
+ * Inside a junction's outline, by winding number: outlines of tight junctions cross themselves in the middle,
+ * and what is wound round twice is still road.
+ */
+function inside(poly: ReadonlyArray<{ x: number; y: number }>, x: number, y: number): boolean {
+  let w = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[j];
+    const b = poly[i];
+    const side = (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y);
+    if (a.y <= y) {
+      if (b.y > y && side > 0) w++;
+    } else if (b.y <= y && side < 0) w--;
+  }
+  return w !== 0;
+}
+
 export class RoadLocator {
   readonly approaches: Map<string, Approach>;
   private buckets = new Map<number, Entry[]>();
   private cells = new Map<number, JunctionGeom>();
+  /** the ways through each junction */
+  private ways: Array<{ j: JunctionGeom; lanes: Lane[] }> = [];
   private ends = new Map<EdgeGeom, [Approach | null, Approach | null]>();
   // the last projection (no allocation per question)
   private s = 0;
   private off = 0;
+  private past = 0;
   private z = 0;
   private tx = 0;
   private ty = 0;
@@ -59,7 +79,7 @@ export class RoadLocator {
     const g = q.geom;
     this.approaches = approaches(g);
     for (const e of g.edges) {
-      this.ends.set(e, [this.approaches.get(`${e.id}|a`) ?? null, this.approaches.get(`${e.id}|b`) ?? null]);
+      this.ends.set(e, [this.beyond(e, 'a'), this.beyond(e, 'b')]);
       const w = Math.max(e.spec.left, e.spec.right) + e.spec.sidewalk + 0.5;
       for (let k = 0; k < e.body.length - 1; k++) {
         const a = e.body[k];
@@ -67,7 +87,16 @@ export class RoadLocator {
         this.add({ e, k, j: null }, Math.min(a.x, b.x) - w, Math.min(a.y, b.y) - w, Math.max(a.x, b.x) + w, Math.max(a.y, b.y) + w);
       }
     }
+    const through = new Map<string, Lane[]>();
+    for (const l of g.lanes) {
+      if (l.kind === 'road' || !l.node) continue;
+      const list = through.get(l.node);
+      if (list) list.push(l);
+      else through.set(l.node, [l]);
+    }
     for (const j of g.junctions) {
+      const lanes = through.get(j.id);
+      if (lanes) this.ways.push({ j, lanes });
       if (j.cell) this.cells.set(bucketKey(j.cell[0], j.cell[1]), j);
       if (!j.outer.length) continue;
       let x0 = Infinity;
@@ -82,6 +111,20 @@ export class RoadLocator {
       }
       this.add({ e: null, k: 0, j }, x0, y0, x1, y1);
     }
+  }
+
+  /**
+   * What the driver meets at this end of a street. Where it runs into the grid right at a junction square, the
+   * piece between them has no length: the sign of the square is the one at the end of the street.
+   */
+  private beyond(e: EdgeGeom, end: 'a' | 'b'): Approach | null {
+    const a = this.approaches.get(`${e.id}|${end}`) ?? null;
+    if (a?.kind !== 'free' || a.junction.ends.length !== 2) return a;
+    const o = a.junction.ends.find((x) => x.edge !== e);
+    if (!o) return a;
+    const b = o.edge.body;
+    if (b.length > 1 && b[b.length - 1].s - b[0].s > 1) return a;
+    return this.approaches.get(`${o.edge.id}|${o.end === 'a' ? 'b' : 'a'}`) ?? a;
   }
 
   private add(it: Entry, x0: number, y0: number, x1: number, y1: number): void {
@@ -114,6 +157,7 @@ export class RoadLocator {
     if (raw < 0 && (k === 0 || raw < -0.4)) return false;
     if (raw > 1 && (k === e.body.length - 2 || raw > 1.4)) return false;
     const t = raw < 0 ? 0 : raw > 1 ? 1 : raw;
+    this.past = Math.abs(raw - t) * Math.sqrt(l2);
     const cx = p.x + ux * t;
     const cy = p.y + uy * t;
     let tx = p.tx + (q.tx - p.tx) * t;
@@ -149,6 +193,15 @@ export class RoadLocator {
     return best;
   }
 
+  /** the way the traffic itself takes through a junction runs here (over a clipped corner of a tight one) */
+  private onWay(x: number, y: number, h: number): boolean {
+    for (const w of this.ways) {
+      if (Math.abs(w.j.x - x) > 45 || Math.abs(w.j.y - y) > 45 || Math.abs(w.j.z - h) > LEVEL) continue;
+      for (const l of w.lanes) if (projectLane(l, x, y).d < 1.4) return true;
+    }
+    return false;
+  }
+
   private surfaceOf(it: Entry, x: number, y: number, h: number): Surface | null {
     if (it.e) {
       const sp = it.e.spec;
@@ -162,8 +215,8 @@ export class RoadLocator {
     const j = it.j;
     if (Math.abs(j.z + ASPHALT_Y - h) > LEVEL) return null;
     if (j.ring && Math.hypot(x - j.x, y - j.y) < j.ring.island) return 'island';
-    if (pointInPolygon(j.asphalt, x, y)) return 'asphalt';
-    return pointInPolygon(j.outer, x, y) ? 'sidewalk' : null;
+    if (inside(j.asphalt, x, y)) return 'asphalt';
+    return inside(j.outer, x, y) ? 'sidewalk' : null;
   }
 
   /**
@@ -176,13 +229,14 @@ export class RoadLocator {
     out.off = out.since = out.left = out.limit = 0;
     out.dir = out.against = 0;
     out.surface = this.surfaceAt(x, y, h);
+    if (out.surface !== 'asphalt' && this.onWay(x, y, h)) out.surface = 'asphalt';
     const list = this.buckets.get(bucketKey(Math.floor(x / BUCKET), Math.floor(y / BUCKET)));
     let rank = -Infinity;
     if (list) {
       for (const it of list) {
         if (!it.e) {
           const j = it.j;
-          if (Math.abs(j.z + ASPHALT_Y - h) < LEVEL && (j.ring ? Math.hypot(x - j.x, y - j.y) < j.ring.outer : pointInPolygon(j.outer, x, y))) out.junction = j;
+          if (Math.abs(j.z + ASPHALT_Y - h) < LEVEL && (j.ring ? Math.hypot(x - j.x, y - j.y) < j.ring.outer : inside(j.outer, x, y))) out.junction = j;
           continue;
         }
         const e = it.e;
@@ -193,9 +247,9 @@ export class RoadLocator {
         const dot = dx * this.tx + dy * this.ty;
         const dir = dot > 0.5 ? 1 : dot < -0.5 ? -1 : 0;
         const against = !dir ? 0 : sp.oneWay ? (dir < 0 ? 2 : 0) : off * dir >= -(sp.median ? 0 : CENTRE) ? 0 : sp.median ? 2 : 1;
-        // the best reading: on its asphalt, on the right side, along it, near its middle
+        // the best reading: on its asphalt, on the right side, along it, near its middle (and beside the piece, not past its end)
         const over = Math.max(0, -sp.left - off, off - sp.right);
-        const r = -against * 100 - over * 10 + Math.abs(dot) * 8 - Math.abs(off) * 0.1;
+        const r = -against * 100 - over * 10 - this.past * 20 + Math.abs(dot) * 8 - Math.abs(off) * 0.1;
         if (r <= rank) {
           // (the faster street's limit where two lawful readings overlap)
           if (against === 0 && over === 0 && out.edge && out.against === 0) out.limit = Math.max(out.limit, SPEED_LIMIT[e.kind]);
