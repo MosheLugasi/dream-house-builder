@@ -4,6 +4,7 @@ import type { FurnitureDef, WheelPart } from '../catalog/types';
 import type { Vec2 } from '../model/types';
 import { laneAt, projectLane, type Lane } from '../model/roads/geometry';
 import { roadQuery, type RoadQuery } from '../model/roads/query';
+import { approachOf, drivesIn } from '../model/roads/rules';
 import { roadClock, signalState } from '../model/roads/signals';
 import { newStreetLife, type StreetLife } from '../model/roads/users';
 import { ASPHALT_Y } from '../model/roads/types';
@@ -68,6 +69,8 @@ interface Car {
   pitch?: number;
   /** seconds it has been standing (`life`) */
   idle?: number;
+  /** seconds it has been waiting for another car that stands in its way (and may be waiting for this one) */
+  jam?: number;
   /** spreads those decisions over the ticks */
   slot: number;
 }
@@ -99,6 +102,10 @@ const WALKER_SEEN = 90;
 /** comfortable braking and lateral acceleration (m/s²) */
 const BRAKE = 4.2;
 const LATERAL = 2.6;
+/** lanes shorter than this join two streets: what lies behind them counts as next, m */
+const STUB = 4;
+/** how long a driver waits for a car that stands in the way before squeezing past it, s */
+const PATIENCE = 5;
 
 const hazardMaterial = new THREE.MeshBasicMaterial({ color: '#ffae1a', toneMapped: false });
 const hazardGeometry = new THREE.SphereGeometry(0.075, 10, 8);
@@ -194,6 +201,8 @@ export class Traffic {
   private roadLength = 0;
   /** lanes that have the right of way into a junction (node id → lanes) */
   private priority = new Map<string, Lane[]>();
+  /** lane id → meters from its end back to the painted stop line */
+  private lines = new Map<number, number>();
   private rnd = 1;
   /** the cars as walk-mode vehicles (the walk world lists them: the player can ask for a ride) */
   readonly vehicles: WalkVehicle[] = [];
@@ -284,8 +293,18 @@ export class Traffic {
           let list = this.priority.get(link.node);
           if (!list) this.priority.set(link.node, (list = []));
           if (!list.includes(l)) list.push(l);
+          // (nobody is ever "on" the few centimeters between two streets)
+          if (l.len < STUB) for (const b of l.prev) if (lanes[b].kind === 'road' && !list.includes(lanes[b])) list.push(lanes[b]);
         }
       }
+    }
+    // where the painted stop lines are
+    this.lines.clear();
+    for (const l of lanes) {
+      const j = l.kind === 'road' && l.next.length ? q.geom.junctionById.get(lanes[l.next[0]].node ?? '') : undefined;
+      const end = j?.ends.find((e) => e.edge.id === l.edge && drivesIn(e));
+      const a = j && end && approachOf(j, end);
+      if (a && a.kind !== 'free') this.lines.set(l.id, a.line);
     }
     if (q.cells.size < 6 && this.roadLength < 120) return;
 
@@ -442,6 +461,7 @@ export class Traffic {
     car.passing = false;
     car.speed = 0;
     car.stopped = 0;
+    car.jam = 0;
     car.holder.rotation.set(0, car.heading, 0);
     this.place(car, 0, 0);
     this.physics?.place(car.id, car.pos.x, this.rideY(car), car.pos.y, car.heading, 0);
@@ -613,7 +633,7 @@ export class Traffic {
     for (const c of cars) if (!c.offstage) c.pos = { x: 1e5, y: 1e5 };
     cars.forEach((c, i) => {
       if (c.offstage) return;
-      c.crashed = c.idle = c.retry = c.waited = c.honked = 0;
+      c.crashed = c.idle = c.retry = c.waited = c.honked = c.jam = 0;
       if (c.hazard) c.hazard.visible = false;
       const along = ((i + 0.37) / this.cars.length) * this.roadLength;
       const spot = this.spawnSpot(along, near) ?? this.spawnSpot(along, null);
@@ -697,7 +717,7 @@ export class Traffic {
       car.lane = n;
       car.s = Math.max(0, p.s);
       car.next = this.chooseNext(n);
-      car.stopped = 0;
+      if (n.kind !== 'road' || n.len >= STUB) car.stopped = 0;
     }
     laneAt(car.lane, car.s, tmp);
     car.z = tmp.z;
@@ -725,16 +745,36 @@ export class Traffic {
     return v;
   }
 
-  /** Must the car stop before the next lane (a link with a red light, a stop sign, priority)? */
-  private mustStop(car: Car, room: number, wet: number): boolean {
+  /** the next meters of the car's own way touch the other car */
+  private inTheWay(car: Car, other: Car): boolean {
+    const fx = Math.sin(other.heading);
+    const fy = Math.cos(other.heading);
+    for (let d = 1; d <= 7; d += 1.5) {
+      const p = this.ahead(car, d, pa);
+      const rx = p.x - other.pos.x;
+      const ry = p.y - other.pos.y;
+      if (Math.abs(rx * fx + ry * fy) < other.box.hd + car.box.hw + 0.25 && Math.abs(-rx * fy + ry * fx) < other.box.hw + car.box.hw + 0.25) return true;
+    }
+    return false;
+  }
+
+  /** a few centimeters of lane between two streets (an avenue that runs into the grid): seen through */
+  private stub(car: Car): Lane | null {
     const n = car.next;
+    return n && n.kind === 'road' && n.len < STUB && n.next.length ? n : null;
+  }
+
+  /** Must the car stop before the next lane (a link with a red light, a stop sign, priority)? */
+  private mustStop(car: Car, room: number, wet: number, stub: Lane | null): boolean {
+    const n = stub ? this.q.geom.lanes[stub.next[0]] : car.next;
     const c = n?.control;
     if (!n || !c || car.lane.kind === 'link') return false;
     const t = roadClock.t;
-    const rest = car.lane.len - car.s;
+    const rest = car.lane.len - car.s + (stub?.len ?? 0);
     if (c.kind === 'signal') {
       const st = signalState(c.group ?? 0, t);
-      if (st === 'green') return false;
+      // (past the line when the lights changed: clear the junction)
+      if (st === 'green' || (room < -1.2 && car.speed > 1)) return false;
       // yellow: go on if too close to stop comfortably
       if (st === 'yellow' && room < (car.speed * car.speed) / (2 * (BRAKE - wet * 1.15)) + 1) return false;
       return true;
@@ -965,11 +1005,26 @@ export class Traffic {
       if (waiting) car.waited += dt;
       else if (toMe > askReach + 2) car.waited = 0;
       if (obstacle && inFront({ x: obstacle.x, y: obstacle.z }, carY, 2)) blocked = true;
+      let jammed = false;
       // (cars crossing in front, inside junctions: a short cone; the ones ahead on the route: the gap)
       for (const other of this.cars) {
         if (other === car) continue;
         if (inFront(other.pos, other.holder.position.y, 0.6) && (other.borrowed || Math.abs(wrap(other.heading - car.heading)) > 0.4))
-          blocked = true;
+          // (one that stands – at its stop line, waiting for this very car to pass – only if it is in the way)
+          if (other.borrowed || Math.abs(other.speed) > 0.3) blocked = true;
+          else if (this.inTheWay(car, other)) {
+            // (two who wait for each other: after a while one of them squeezes past)
+            jammed = true;
+            if ((car.jam ?? 0) < (car.slot < other.slot ? PATIENCE : PATIENCE * 2)) blocked = true;
+          }
+      }
+      car.jam = jammed ? (car.jam ?? 0) + dt : 0;
+      if (car.jam > PATIENCE && toMe > 70) {
+        const spot = this.spawnSpot(this.random() * this.roadLength, me);
+        if (spot) {
+          this.putOn(car, spot.lane, spot.s);
+          continue;
+        }
       }
       car.honked -= dt;
       // (no honking at the child it waits for)
@@ -984,11 +1039,13 @@ export class Traffic {
       const spec = car.def.vehicle!;
       let target = Math.min(car.lane.speed, (car.next?.speed ?? 99) + 3, topSpeedOf(car.def) * 0.85);
       target = Math.min(target, this.curveSpeed(car, 6 + car.speed * 2.2));
-      const rest = car.lane.len - car.s;
+      const stub = this.stub(car);
+      const rest = car.lane.len - car.s + (stub?.len ?? 0);
       // Use bumper clearance, including the longer overhang of the minibus.
-      const room = rest - car.box.hd - 0.65;
-      if (!car.next || this.mustStop(car, room, wet)) target = Math.min(target, stopLimit(room, wet));
+      const room = rest - car.box.hd - Math.max(0.65, (this.lines.get(stub?.id ?? car.lane.id) ?? 0) + 0.25);
+      if (!car.next || this.mustStop(car, room, wet, stub)) target = Math.min(target, stopLimit(room, wet));
       target = Math.min(target * (1 - 0.13 * wet), this.followingSpeed(car, wet), stopLimit(crossingRoom, wet));
+      if (jammed) target = Math.min(target, 1.6);
       if (blocked) target = 0;
       if (Math.abs(car.speed) < 0.15 && room < 0.8) car.stopped += dt;
       else if (room >= 0.8) car.stopped = 0;

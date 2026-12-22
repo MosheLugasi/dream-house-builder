@@ -63,9 +63,32 @@ describe('driving contest: the traffic', () => {
       }
     }
     const faults = events.filter((e) => e.kind === 'fault');
-    // (a turn over the kerb in a dead end, a bonnet over the line at a red light: that is them, not the judge)
+    // (a turn over the kerb in a dead end: that is them, not the judge)
     expect(faults.map((e) => `${e.code} ${Math.round(e.x)},${Math.round(e.y)}`).length).toBeLessThan(8);
-    for (const code of ['wrong-way', 'ring-way', 'no-stop', 'no-entry', 'fastest', 'wrong-side', 'red']) expect(faults.filter((e) => e.code === code), code).toHaveLength(0);
+    for (const code of ['wrong-way', 'ring-way', 'no-stop', 'no-entry', 'fastest', 'wrong-side', 'red', 'over-line']) expect(faults.filter((e) => e.code === code), code).toHaveLength(0);
     expect(km).toBeGreaterThan(3);
+  }, 60000);
+
+  it('nobody is stuck for good: two cars that wait for each other sort it out', async () => {
+    const t = await make();
+    for (const [x, y] of [[-200, 75], [35, 75], [40, -180]]) {
+      me.pos.x = x;
+      me.pos.y = y;
+      roadClock.t = 0;
+      t.restart(1, { x, y });
+      const still: number[] = [];
+      let longest = 0;
+      for (let i = 0; i < 20 * 150; i++) {
+        roadClock.t += 0.05;
+        t.update(0.05, me, () => {});
+        const l = t.life(0.05);
+        for (let k = 0; k < l.nCars; k++) {
+          still[k] = l.cars[k].speed < 0.1 ? (still[k] ?? 0) + 0.05 : 0;
+          longest = Math.max(longest, still[k]);
+        }
+      }
+      // (a whole red light and the queue before it)
+      expect(longest, `${x},${y}`).toBeLessThan(45);
+    }
   }, 60000);
 });

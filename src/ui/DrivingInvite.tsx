@@ -63,7 +63,7 @@ export function DrivingInvite({ onPlay }: { onPlay: () => void }) {
   return (
     <Modal title="🎯 הזמנה לתחרות נהיגה" onClose={close}>
       <p style={{ fontSize: 18 }}>
-        <strong>{c.name}</strong> קיבלו <strong>{c.score}</strong> נקודות על נהיגה לפי כל חוקי הדרך. תצליחו יותר?
+        הציון של <strong>{c.name}</strong> בנהיגה לפי חוקי הדרך: <strong>{c.score}</strong>. תצליחו יותר?
       </p>
       {!here && sample && <p className="note">המסלול נמצא ב״שכונה לדוגמה״. היא תיפתח כפרויקט חדש, והשכונה שלכם נשמרת.</p>}
       {!here && !sample && <p className="note">המסלול עובר ברחובות של שכונה אחרת, ולכן אי אפשר לנסוע בו כאן. אפשר לנסוע במסלול משלכם ולהשוות נקודות.</p>}

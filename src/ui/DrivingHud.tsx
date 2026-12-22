@@ -80,7 +80,7 @@ function Setup() {
             </>
           ) : (
             <>
-              🎯 {challenge.name} קיבלו {challenge.score} נקודות במסלול הזה. תצליחו יותר?
+              🎯 הציון של {challenge.name} במסלול הזה: {challenge.score}. תצליחו יותר?
             </>
           )}
         </p>
