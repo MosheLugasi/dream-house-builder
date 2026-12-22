@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { FURNITURE, itemSize } from '../src/catalog';
-import { placedBoxes } from '../src/catalog/placed';
+import { placedBoxes, placedSeats } from '../src/catalog/placed';
 import type { FurnitureDef } from '../src/catalog/types';
-import type { FurnitureItem } from '../src/model/types';
+import type { FurnitureItem, Vec2 } from '../src/model/types';
 import { Interactions } from '../src/render3d/Interactions';
 import { ItemLayer } from '../src/render3d/ItemLayer';
-import { collideCircle, emptyWorld, RADIUS, WalkController, type WalkWorld } from '../src/render3d/WalkController';
+import { collideCircle, emptyWorld, RADIUS, seatsOf, WalkController, type WalkWorld } from '../src/render3d/WalkController';
 import { collisionFootprint } from '../src/store/actions';
 import { fakeCanvas } from './helpers/roadDrive';
 
@@ -114,4 +114,55 @@ describe('what one can do with the items (walk mode)', () => {
     expect([...new Set(wrong)]).toEqual([]);
     expect(run).toBeGreaterThan(300);
   }, 120_000);
+
+  it('getting up from a seat or a bed along a wall never ends behind the wall', () => {
+    const wrong = new Set<string>();
+    let sat = 0;
+    for (const def of FURNITURE) {
+      if (def.vehicle || def.ride || !def.seats?.length) continue;
+      const { inside, inst, walk } = alone(def);
+      const { world } = walk;
+      const holder = (inst as unknown as { holder: THREE.Object3D }).holder;
+      const seats = seatsOf(def, 0, 0, 0, 0, def.elevation ?? 0, 'it', placedSeats(def, {}, holder.userData.body?.userData.anchors));
+      const beds = def.actions?.some((a) => a.kind === 'sleep');
+      const W = def.size.w / 2 + 0.1;
+      const D = def.size.d / 2 + 0.1;
+      const sides = [
+        { a: { x: -W, y: -30 }, b: { x: -W, y: 30 }, behind: (p: Vec2) => p.x < -W },
+        { a: { x: W, y: -30 }, b: { x: W, y: 30 }, behind: (p: Vec2) => p.x > W },
+        { a: { x: -30, y: -D }, b: { x: 30, y: -D }, behind: (p: Vec2) => p.y < -D },
+      ];
+      for (const side of sides) {
+        world.walls = [{ a: side.a, b: side.b, half: 0.1, y0: 0, y1: 2.8 }];
+        for (const s of seats) {
+          // somewhere on this side of the wall from where the seat is in reach
+          const from: Vec2 | undefined = Array.from({ length: 240 }, (_, k) => ({ x: s.pos.x + Math.cos(k / 6.4) * (0.4 + k / 160), y: s.pos.y + Math.sin(k / 6.4) * (0.4 + k / 160) })).find((p) => {
+            const push = collideCircle(world, { ...p }, RADIUS, 0);
+            return !side.behind(p) && Math.hypot(push.x, push.y) < 0.01;
+          });
+          if (!from) continue; // (the back rows of a grandstand)
+          const up = (what: string) => {
+            sat++;
+            if (side.behind(walk.pos)) wrong.add(`${def.id}: ${what} behind the wall`);
+            const push = collideCircle(world, { ...walk.pos }, RADIUS, 0);
+            if (Math.hypot(push.x, push.y) > 0.06) wrong.add(`${def.id}: ${what} inside something`);
+          };
+          walk.pos = { ...from };
+          walk.sitOn(s);
+          walk.standUp();
+          up('up from the seat');
+          if (!beds) continue;
+          walk.pos = { ...from };
+          const sleep = inside.choicesFor(inst, inside.footDist(inst, walk.pos)).find((c) => c.id === 'it:sleep');
+          if (!sleep) continue;
+          sleep.run();
+          for (let k = 0; k < 10; k++) walk.update(0.05);
+          walk.release();
+          up('awake');
+        }
+      }
+    }
+    expect([...wrong]).toEqual([]);
+    expect(sat).toBeGreaterThan(500);
+  }, 60_000);
 });

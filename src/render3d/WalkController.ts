@@ -412,6 +412,8 @@ export class WalkController {
   /** take-offs and landings of the walker and of the vehicle being driven (mini-games listen) */
   readonly airListeners = new Set<(e: AirEvent) => void>();
   firstPerson = false;
+  /** where the player stood before sitting down / an activity (`stepOff`) */
+  private cameFrom: { x: number; y: number; h: number } | null = null;
   private passage?: { rig: RoadRig; elapsed: number; exit: boolean };
   private leaveCar(): void {
     if (this.boat && this.vehicle && !this.boatExit(this.vehicle)) {
@@ -809,6 +811,7 @@ export class WalkController {
     if (v && (!seat || this.distTo(v.holder.position.x, v.holder.position.z) < Math.hypot(seat.pos.x - this.pos.x, seat.pos.y - this.pos.y))) {
       this.getIn(v);
     } else if (seat) {
+      this.rememberSpot();
       this.seat = seat;
       report('sat');
       audio.play('sit', { volume: 0.7 });
@@ -869,6 +872,7 @@ export class WalkController {
   sitOn(s: SeatInstance): void {
     this.release();
     this.dismount();
+    this.rememberSpot();
     this.seat = s;
     report('sat');
     audio.play('sit', { volume: 0.7 });
@@ -882,6 +886,7 @@ export class WalkController {
     this.release();
     this.dismount();
     this.standUp();
+    this.rememberSpot();
     this.timed = null;
     this.occupation = o;
     this.character.setActivity(o.activity);
@@ -897,8 +902,37 @@ export class WalkController {
     this.character.setPose('stand');
     this.character.setActivity('none');
     this.character.setProp('none');
-    if (o.exit) this.pos = { ...o.exit };
+    const from = this.pos;
+    const to = (this.pos = { ...(o.exit ?? from) });
     o.onEnd?.();
+    // (an exit far away – the end of a slide, the gate of a ride – is where the item or the game wants it)
+    if (this.pos !== to || Math.hypot(to.x - from.x, to.y - from.y) > 3) this.resolveCollisions(this.pos, RADIUS);
+    else this.stepOff(from, [to]);
+  }
+
+  /** Before sitting down / starting an activity: where to go back to if there is no room beside it. */
+  private rememberSpot(): void {
+    if (!this.seat && !this.occupation) this.cameFrom = { x: this.pos.x, y: this.pos.y, h: this.y };
+  }
+
+  /**
+   * Leave a seat, a bed or an activity at `from` for the first of `spots` with room for the player and no
+   * wall on the way (a bed along the wall had the player get up in the next room, or outside the house) –
+   * otherwise back to where they came from.
+   */
+  private stepOff(from: Vec2, spots: Vec2[]): void {
+    for (const s of spots) {
+      const p = { ...s };
+      this.resolveCollisions(p, RADIUS);
+      if (Math.hypot(p.x - s.x, p.y - s.y) > 0.7 || wallBetween(this.world, from, p, this.y)) continue;
+      const q = { ...p };
+      this.resolveCollisions(q, RADIUS);
+      if (Math.hypot(p.x - q.x, p.y - q.y) > 0.05) continue;
+      this.pos = p;
+      return;
+    }
+    const b = this.cameFrom;
+    this.pos = b && Math.abs(b.h - this.y) < 0.6 && Math.hypot(b.x - from.x, b.y - from.y) < 3 ? { x: b.x, y: b.y } : { ...spots[0] };
     this.resolveCollisions(this.pos, RADIUS);
   }
 
@@ -977,10 +1011,10 @@ export class WalkController {
     this.seat = null;
     this.character.setPose('stand');
     if (this.character.getActivity() === 'read' || this.character.getActivity() === 'sleep') this.character.setActivity('none');
-    const side = s.kind === 'lie' ? { x: s.dir.y, y: -s.dir.x } : s.dir;
-    const d = s.kind === 'lie' ? 0.9 : 0.5;
-    this.pos = { x: s.pos.x + side.x * d, y: s.pos.y + side.y * d };
-    this.resolveCollisions(this.pos, RADIUS);
+    const at = (x: number, y: number, d: number): Vec2 => ({ x: s.pos.x + x * d, y: s.pos.y + y * d });
+    const { x, y } = s.dir;
+    // out of bed on either side; off a chair forwards, else sideways
+    this.stepOff(s.pos, s.kind === 'lie' ? [at(y, -x, 0.9), at(-y, x, 0.9)] : [at(x, y, 0.5), at(y, -x, 0.5), at(-y, x, 0.5)]);
   }
 
   nearestSeat(): SeatInstance | null {
