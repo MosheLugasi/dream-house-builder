@@ -11,6 +11,7 @@ import { requestThumbnail } from './thumbnails';
 import { BalconyPicker } from './BalconyPanel';
 import { StreetKinds } from './StreetPanel';
 import { useFurnish } from '../store/furnish';
+import { pickPicture } from './tracePicture';
 
 type Tab = 'build' | 'openings' | 'furniture' | 'finishes' | 'site' | 'buildings' | 'props';
 
@@ -145,6 +146,13 @@ function BuildTab() {
           </button>
         ))}
       </div>
+      <button className="magic-card trace-card" onClick={pickPicture}>
+        <i>🖼️</i>
+        <span>
+          <strong>יש לי תוכנית אמיתית</strong>
+          <small>מעלים צילום או סריקה – ומציירים מעליה, או שהקירות נמצאים לבד</small>
+        </span>
+      </button>
       <BalconyPicker />
       <h4>מדרגות ומעליות</h4>
       <div className="grid">

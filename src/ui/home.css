@@ -181,6 +181,101 @@
   }
 }
 
+/* ---- tracing a real plan ---- */
+.trace-card {
+  margin-top: 10px;
+  background: linear-gradient(110deg, #e9f4f3, #f4f8ec);
+  border-color: #bfdedb;
+}
+.trace-card:hover {
+  border-color: var(--teal);
+}
+.trace-line {
+  position: absolute;
+  inset: 0 0 var(--dock, 0);
+  z-index: 5;
+  width: 100%;
+  height: calc(100% - var(--dock, 0px));
+  overflow: hidden;
+  pointer-events: none;
+}
+.trace-handle {
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+.trace-handle:focus-visible {
+  outline: none;
+}
+.trace-handle:focus-visible circle:first-child {
+  fill: rgba(226, 112, 58, 0.4);
+}
+.trace-move {
+  position: absolute;
+  inset: 0 0 var(--dock, 0);
+  z-index: 5;
+  cursor: move;
+  touch-action: none;
+}
+.trace-panel {
+  max-width: 720px;
+}
+.trace-text {
+  margin: 8px 0 0;
+  font-size: 13.5px;
+}
+.trace-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+.trace-row .field-input input {
+  width: 92px;
+  padding: 9px 10px;
+  font-size: 16px;
+}
+.trace-row .btn {
+  padding: 9px 16px;
+}
+.trace-ask {
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.trace-ask span {
+  flex: 1 1 200px;
+}
+.trace-fade {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.trace-fade input {
+  width: 110px;
+  accent-color: var(--accent);
+}
+.trace-panel footer small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.trace-chip {
+  position: absolute;
+  inset-inline-end: 12px;
+  top: 62px;
+  z-index: 5;
+}
+/* one panel at a time */
+.stage:has(.trace-panel) .family-dock,
+.stage:has(.trace-panel) .furnish-pill,
+.stage:has(.family-dock.open) .trace-chip {
+  display: none;
+}
+
 /* ---- who lives here ---- */
 .family-dock {
   position: absolute;

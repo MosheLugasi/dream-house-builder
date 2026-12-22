@@ -5,7 +5,6 @@
 import { getFurniture } from '../../catalog';
 import type { FurnitureDef } from '../../catalog/types';
 import { getOpeningDef } from '../../catalog/openings';
-import { pointInPolygon } from '../geom';
 import { getGraph, roomAt, styleOfRoom, type Room } from '../graph';
 import { buildingLifts } from '../liftPlan';
 import { toLocal, type Building, type FurnitureItem, type Site, type Vec2 } from '../types';
@@ -143,6 +142,3 @@ export function houseFacts(b: Building, site?: Pick<Site, 'props'>): HouseFacts 
 export const indoors = (h: HouseFacts, use: ItemUse): ItemFact[] => h.rooms.flatMap((r) => r.items.filter((f) => f.uses.has(use)));
 export const outdoors = (h: HouseFacts, use: ItemUse): ItemFact[] => h.garden.filter((f) => f.uses.has(use));
 export const roomsOfKind = (h: HouseFacts, ...kinds: RoomKind[]): RoomFact[] => h.rooms.filter((r) => r.kinds.some((k) => kinds.includes(k)));
-
-/** Is a point (building-local) inside the outline of a level's rooms? */
-export const insideHouse = (h: HouseFacts, level: number, p: Vec2): boolean => h.rooms.some((r) => r.level === level && pointInPolygon(p, r.room.polygon));

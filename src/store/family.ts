@@ -9,7 +9,6 @@ import { FAMILIES, familyById, type Family } from '../game/residents/families';
 import { useFamily } from '../game/residents/store';
 import { happiness, type Happiness, type WishFix } from '../game/residents/wishes';
 import { BALCONY_STYLES } from '../model/balcony';
-import { getGraph } from '../model/graph';
 import { houseFacts, type HouseFacts } from '../model/home/facts';
 import type { RoomKind } from '../model/home/roomKind';
 import { addLevel } from './actions';
@@ -163,9 +162,4 @@ export function watchHome(): () => void {
   };
 }
 
-/** Is there a house yet for somebody to live in? */
-export const hasRooms = (): boolean => {
-  const b = currentBuilding(useStore.getState().project);
-  return b.levels.some((l) => getGraph(l.walls).rooms.length > 0);
-};
 export { FAMILIES };

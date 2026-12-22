@@ -22,6 +22,7 @@ import {
 import { currentBuilding, currentLevel, useStore, type Selection } from '../store/store';
 import { balconyAt, balconyAtCursor, balconyProblem, balconyShape, levelBalconyShapes } from '../model/balcony';
 import { addBalcony, updateBalcony } from '../store/balconyActions';
+import { underlay } from './underlay';
 import { liftProblems, liftRect, liftsArriving, type PlanRect } from '../model/liftPlan';
 import {
   balconyDimensions,
@@ -102,6 +103,8 @@ export class PlanView {
     canvas.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    underlay.redraw = this.requestDraw;
+    underlay.view = () => ({ scale: this.scale, x: this.origin.x, y: this.origin.y, width: this.width, height: this.height });
     this.unsub = useStore.subscribe((s, prev) => {
       if (s.tool !== prev.tool) {
         this.chainStart = null;
@@ -848,6 +851,9 @@ export class PlanView {
     ctx.translate(this.origin.x, this.origin.y);
     ctx.scale(this.scale, this.scale);
 
+    // the picture of a real plan that is being traced
+    underlay.draw?.(ctx, lvl.id);
+
     // the level below, as a faint guide
     const below = st.levelIndex > 0 ? building.levels[st.levelIndex - 1] : null;
     if (below) {
@@ -954,6 +960,7 @@ export class PlanView {
     this.drawSelectionOverlay(lvl);
     this.drawToolPreview(lvl);
     this.drawScaleBar();
+    underlay.drawn?.();
   }
 
   private tracePolygon(pts: Vec2[]): void {
