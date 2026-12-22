@@ -60,6 +60,12 @@
   border-color: #1f7fd1;
   color: #fff;
 }
+.dv-panel .row {
+  flex-wrap: wrap;
+}
+.dv-panel .row > .btn {
+  flex: 1 1 130px;
+}
 .dv-names {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
