@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Challenge } from '../game/minigames/driving/challenge';
+import { useDrivingGame } from '../game/minigames/driving/store';
 import { flushSave, useStore } from '../store/store';
 import { useWalk } from '../store/walk';
 import { Modal } from './Dialogs';
@@ -55,7 +56,6 @@ export function DrivingInvite({ onPlay }: { onPlay: () => void }) {
       flushSave();
       useStore.getState().loadProject(sampleProject());
     }
-    const { useDrivingGame } = await import('../game/minigames/driving/store');
     useDrivingGame.setState({ challenge: c });
     close();
     onPlay();

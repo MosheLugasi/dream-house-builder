@@ -5,6 +5,7 @@ import { getFurniture } from '../src/catalog';
 import { decodeChallenge } from '../src/game/minigames/driving/challenge';
 import type { DriveJudge } from '../src/game/minigames/driving/judge';
 import { lineAt, networkFingerprint, type RoutePlan } from '../src/game/minigames/driving/route';
+import { FreeExam } from '../src/game/minigames/driving/free';
 import { startDriving } from '../src/game/minigames/driving/session';
 import { useDrivingGame } from '../src/game/minigames/driving/store';
 import type { MiniGameContext, MiniGameSession } from '../src/game/minigames/types';
@@ -148,10 +149,32 @@ describe('driving contest: a round', () => {
       r.session.update(0.05);
     }
     expect(r.peek().line()).not.toBe(plan);
-    expect(st().live!.lost).toBe(true);
+    expect(st().live!.lost).toBe('way');
     for (let i = 0; i < 12000 && st().stage === 'drive'; i++) r.tick();
     expect(st().stage).toBe('result');
     expect(r.peek().line()).toBe(plan);
+    r.session.dispose();
+  }, 30000);
+
+  it('in the middle of a field: the way back is one key', async () => {
+    const r = round(q);
+    const st = useDrivingGame.getState;
+    st().actions!.begin();
+    for (let i = 0; i < 40; i++) r.tick();
+    await flush();
+    for (let i = 0; i < 200; i++) r.tick();
+    const s = r.peek().at();
+    r.car.holder.position.set(9000, 0, 9000);
+    for (let i = 0; i < 80; i++) {
+      r.walk.vehicleSpeed = 5;
+      r.session.update(0.05);
+    }
+    expect(st().live!.lost).toBe('off');
+    expect(r.session.key!('KeyR', true)).toBe(true);
+    const at = lineAt(r.peek().line(), s);
+    expect(Math.hypot(r.car.holder.position.x - at.x, r.car.holder.position.z - at.y)).toBeLessThan(3);
+    for (let i = 0; i < 9000 && st().stage === 'drive'; i++) r.tick();
+    expect(st().stage).toBe('result');
     r.session.dispose();
   }, 30000);
 
@@ -171,5 +194,40 @@ describe('driving contest: a round', () => {
     const other = round(q);
     expect(useDrivingGame.getState().mismatch).toBe(true);
     other.session.dispose();
+  });
+});
+
+describe('driving around freely with a score', () => {
+  it('falls with a mistake, climbs back with good driving, and is gone when switched off', () => {
+    const q = roadQuery({ roads: Array.from({ length: 200 }, (_, i): [number, number] => [i, 0]) });
+    const holder = new THREE.Group();
+    const vehicle = { id: 'v', def: getFurniture('car-family')!, holder };
+    const walk = { y: 0.04, vehicleSpeed: 0, currentVehicle: vehicle as unknown, physics: null };
+    const exam = new FreeExam(walk as never, { query: () => q, life: () => newStreetLife() } as never);
+    const score = () => useDrivingGame.getState().free;
+    expect(score()).toBe(100);
+    holder.position.set(20, 0.04, 6.6);
+    holder.rotation.y = Math.PI / 2;
+    const run = (seconds: number, v: number) => {
+      walk.vehicleSpeed = v;
+      for (let i = 0; i < seconds * 20; i++) {
+        holder.position.x += v / 20;
+        exam.update(0.05);
+      }
+    };
+    run(20, 8);
+    expect(score()).toBe(100);
+    run(6, 18);
+    const low = score()!;
+    expect(low).toBeLessThan(97);
+    run(60, 8);
+    expect(score()!).toBeGreaterThan(low);
+    // on foot: nothing is judged
+    walk.currentVehicle = null;
+    const now = score();
+    run(5, 40);
+    expect(score()).toBe(now);
+    exam.dispose();
+    expect(score()).toBeNull();
   });
 });

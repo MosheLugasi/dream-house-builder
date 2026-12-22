@@ -286,6 +286,18 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
     guide.update(s);
   };
 
+  /** "R": back into the lane, where the route was left */
+  const backToLane = (): void => {
+    if (phase !== 'drive' || !line || !judge || !car) return;
+    lineAt(line, Math.max(0, s - 1), at);
+    car.holder.position.set(at.x, at.z > 0.2 ? at.z + 0.04 : ctx.groundAt(at.x, at.y), at.y);
+    car.holder.rotation.set(0, at.heading, 0);
+    walk.unstick();
+    judge.jump();
+    offT = 0;
+    ctx.sfx('whoosh', 0.4);
+  };
+
   const hud = (): void => {
     if (!line || !judge || !plan) return;
     const step = line.steps.find((x) => x.to > s + 1) ?? line.steps[line.steps.length - 1];
@@ -297,7 +309,7 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
       else if (a.kind !== 'free') coach = { kind: a.kind, meters };
     }
     const meters = Math.max(0, Math.round((step.s - s) / 5) * 5);
-    const lost = !onRoute;
+    const lost = offT > 2.5 ? 'off' : onRoute ? null : 'way';
     const old = state().live;
     // (nothing new to read: no render)
     if (!old || old.text !== step.text || old.meters !== meters || old.lost !== lost || old.coach?.kind !== coach?.kind || old.coach?.meters !== coach?.meters)
@@ -327,6 +339,7 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
         else set({ stage: 'podium' });
       },
       again: () => begin(),
+      rescue: backToLane,
       back: () => {
         replan();
         if (state().stage !== 'no-roads') set({ stage: 'setup' });
@@ -399,16 +412,7 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
     key(code, down) {
       if (phase === 'idle') return code !== 'Escape' && /^(Key[BEFGTR]|Enter)$/.test(code);
       if (code === 'KeyR') {
-        // back into the lane, where the route was left
-        if (down && phase === 'drive' && plan && line && judge && car) {
-          lineAt(line, Math.max(0, s - 1), at);
-          car.holder.position.set(at.x, at.z > 0.2 ? at.z + 0.04 : ctx.groundAt(at.x, at.y), at.y);
-          car.holder.rotation.set(0, at.heading, 0);
-          walk.unstick();
-          judge.jump();
-          offT = 0;
-          ctx.sfx('whoosh', 0.4);
-        }
+        if (down) backToLane();
         return true;
       }
       // (nobody gets out, waves or changes cars in the middle of the course)

@@ -384,6 +384,24 @@ const ARROWS: Record<StepIcon, string> = {
 
 function Guidance({ live }: { live: DrivingLive }) {
   const c = live.coach;
+  const actions = useDrivingGame((s) => s.actions);
+  if (live.lost === 'off')
+    return (
+      <div className="dv-guide lost">
+        <div>
+          <strong>יצאתם מהמסלול</strong>
+        </div>
+        <button
+          className="btn"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            actions?.rescue();
+          }}
+        >
+          ↩ חזרה לכביש (R)
+        </button>
+      </div>
+    );
   return (
     <div className={`dv-guide ${live.lost ? 'lost' : ''}`}>
       <svg viewBox="0 0 56 56" aria-hidden="true">
@@ -397,7 +415,7 @@ function Guidance({ live }: { live: DrivingLive }) {
       <div>
         <strong>{live.meters > 0 ? `בעוד ${live.meters} מ׳` : 'עכשיו'}</strong>
         <span>{live.text}</span>
-        {live.lost && <small>יצאתם מהמסלול. החיצים מחזירים אתכם</small>}
+        {live.lost && <small>החיצים מחזירים אתכם למסלול</small>}
       </div>
       {c && (
         <div className={`dv-coach ${c.kind}`}>

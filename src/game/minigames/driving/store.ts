@@ -39,7 +39,8 @@ export interface DrivingLive {
   meters: number;
   /** what must be obeyed next */
   coach: { kind: 'stop' | 'yield' | 'green' | 'yellow' | 'red'; meters: number } | null;
-  lost: boolean;
+  /** away from the route: 'way' = the arrows lead back to it, 'off' = no way from here */
+  lost: 'off' | 'way' | null;
 }
 
 export interface RouteInfo {
@@ -60,6 +61,8 @@ export interface DrivingActions {
   /** the next player sits down / the same one again / the podium */
   next(): void;
   again(): void;
+  /** put the car back into its lane */
+  rescue(): void;
   back(): void;
   quit(): void;
 }

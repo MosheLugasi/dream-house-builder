@@ -65,7 +65,7 @@ export class RoadLocator {
   private buckets = new Map<number, Entry[]>();
   private cells = new Map<number, JunctionGeom>();
   /** the ways through each junction */
-  private ways: Array<{ j: JunctionGeom; lanes: Lane[] }> = [];
+  private ways: Array<{ j: JunctionGeom; lanes: Lane[]; reach: number }> = [];
   private ends = new Map<EdgeGeom, [Approach | null, Approach | null]>();
   // the last projection (no allocation per question)
   private s = 0;
@@ -96,7 +96,12 @@ export class RoadLocator {
     }
     for (const j of g.junctions) {
       const lanes = through.get(j.id);
-      if (lanes) this.ways.push({ j, lanes });
+      if (lanes) {
+        // (streets that meet at a sliver of an angle make long junctions)
+        let reach = 0;
+        for (const l of lanes) for (let i = 0; i < l.pts.length; i += 3) reach = Math.max(reach, Math.abs(l.pts[i] - j.x), Math.abs(l.pts[i + 1] - j.y));
+        this.ways.push({ j, lanes, reach: reach + 2 });
+      }
       if (j.cell) this.cells.set(bucketKey(j.cell[0], j.cell[1]), j);
       if (!j.outer.length) continue;
       let x0 = Infinity;
@@ -123,7 +128,7 @@ export class RoadLocator {
     const o = a.junction.ends.find((x) => x.edge !== e);
     if (!o) return a;
     const b = o.edge.body;
-    if (b.length > 1 && b[b.length - 1].s - b[0].s > 1) return a;
+    if (o.edge.len > 15 || (b.length > 1 && b[b.length - 1].s - b[0].s > 1)) return a;
     return this.approaches.get(`${o.edge.id}|${o.end === 'a' ? 'b' : 'a'}`) ?? a;
   }
 
@@ -196,7 +201,7 @@ export class RoadLocator {
   /** the way the traffic itself takes through a junction runs here (over a clipped corner of a tight one) */
   private onWay(x: number, y: number, h: number): boolean {
     for (const w of this.ways) {
-      if (Math.abs(w.j.x - x) > 45 || Math.abs(w.j.y - y) > 45 || Math.abs(w.j.z - h) > LEVEL) continue;
+      if (Math.abs(w.j.x - x) > w.reach || Math.abs(w.j.y - y) > w.reach || Math.abs(w.j.z - h) > LEVEL) continue;
       for (const l of w.lanes) if (projectLane(l, x, y).d < 2) return true;
     }
     return false;

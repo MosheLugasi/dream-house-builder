@@ -343,6 +343,7 @@ export class DriveJudge {
         this.toLine = p.left - car.hl - next.line;
         // (the street was joined past its stop line: it could not be obeyed)
         if (this.toLine < 0) this.crossed = 'green';
+        if (this.toLine < 2) this.stopped = true;
       }
       this.toLine = p.left - car.hl - next.line;
     }
