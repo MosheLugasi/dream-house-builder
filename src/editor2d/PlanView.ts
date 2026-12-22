@@ -1,3 +1,4 @@
+import { FirstTouch } from './firstTouch';
 import { getFurniture, itemSize, resolveColors } from '../catalog';
 import { getOpeningDef } from '../catalog/openings';
 import { finishes } from '../materials/finishes';
@@ -78,6 +79,7 @@ export class PlanView {
   private height = 0;
   private drag: Drag | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
+  private readonly firstTouch = new FirstTouch();
   private pinch: { d: number; cx: number; cy: number } | null = null;
   private cursor: Vec2 = { x: 0, y: 0 };
   private cursorOnCanvas = false;
@@ -402,7 +404,8 @@ export class PlanView {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.state().mode !== 'plan') return;
     const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    // (Ctrl+R reloads the page: it does not turn the furniture first)
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey) return;
     if (e.code === 'Space') {
       this.spaceDown = true;
       e.preventDefault();
@@ -462,11 +465,14 @@ export class PlanView {
     this.canvas.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, pos);
     if (this.pointers.size === 2) {
+      this.firstTouch.second(e);
       const [p1, p2] = [...this.pointers.values()];
       this.pinch = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), cx: (p1.x + p2.x) / 2, cy: (p1.y + p2.y) / 2 };
       this.drag = null;
       return;
     }
+    const { chainStart, chainFirst } = this;
+    this.firstTouch.down(e, () => Object.assign(this, { chainStart, chainFirst }));
     const world = this.toWorld(pos.x, pos.y);
     this.cursor = world;
     this.cursorOnCanvas = true;

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { parseProject } from '../src/io/storage';
 import { roadQuery } from '../src/model/roads/query';
 import { addBuilding, addLevel, addProp, updateProp } from '../src/store/actions';
+import { FirstTouch } from '../src/editor2d/firstTouch';
 import { newProject, useStore } from '../src/store/store';
 import { TEMPLATES } from '../src/model/templates';
 import { firstBad, OPS, seeded } from './helpers/editorFuzz';
@@ -75,5 +76,28 @@ describe('undo', () => {
     S().undo();
     expect(S().project.buildings[S().buildingIndex].id).toBe(id);
     expect(S().levelIndex).toBeLessThan(S().project.buildings[1].levels.length);
+  });
+});
+
+describe('two fingers on the plan', () => {
+  it('what the first finger of a pinch placed is taken back, a slow second finger changes nothing', () => {
+    newProject('empty');
+    const finger = (timeStamp: number) => ({ pointerType: 'touch', timeStamp }) as PointerEvent;
+    const touch = new FirstTouch();
+    const before = S().project;
+    S().setTool({ type: 'furniture', catalogId: 'tree-fruit' });
+    let chain = 'none';
+    const press = (t: number) => {
+      touch.down(finger(t), () => (chain = 'none'));
+      addProp('tree-fruit', { x: 30, y: 30 }, 0);
+      S().setTool({ type: 'select' });
+      chain = 'started';
+    };
+    press(1000);
+    touch.second(finger(1080));
+    expect([S().project === before, S().past.length, S().tool.type, chain]).toEqual([true, 0, 'furniture', 'none']);
+    press(2000);
+    touch.second(finger(3000));
+    expect([S().project.site.props.length, S().past.length, chain]).toEqual([1, 1, 'started']);
   });
 });
