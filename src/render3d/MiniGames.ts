@@ -5,11 +5,12 @@ import { sound, type Sfx as SoundSfx } from '../audio/sound';
 import { getFurniture } from '../catalog';
 import type { FurnitureDef } from '../catalog/types';
 import { report } from '../game/progress';
+import { loadPart } from '../assets/loadPart';
 import { miniGameMeta, type MiniGameId } from '../game/minigames/meta';
 import { plotById } from '../game/minigames/plots';
 import { miniGame } from '../game/minigames/registry';
 import { medalFor, useMiniGame } from '../game/minigames/store';
-import type { MiniGameContext, MiniGameResult, MiniGameSession, PlacedProp } from '../game/minigames/types';
+import type { MiniGameContext, MiniGameResult, MiniGameSession, PlacedProp, StreetAccess } from '../game/minigames/types';
 import type { FurnitureItem, Project } from '../model/types';
 import { useStore } from '../store/store';
 import type { ItemLayer } from './ItemLayer';
@@ -27,6 +28,7 @@ export interface MiniGameHost {
   night(): number;
   hour(): number;
   emit(kind: ParticleKind, at: THREE.Vector3, count: number, spread: number): void;
+  streets?: StreetAccess;
 }
 
 const AUDIO_SFX = new Set<string>([
@@ -51,6 +53,9 @@ export class MiniGames {
   private timers = new Set<ReturnType<typeof setTimeout>>();
   /** the neighbourhood missions run between rounds */
   readonly missions: MissionRuntime;
+  /** free driving with a score (loaded when the player asks for it) */
+  private exam: import('../game/minigames/driving/free').FreeExam | null = null;
+  private examWanted = false;
   /** a round waiting for the world to be ready (see startWhenReady) */
   private pending: ReturnType<typeof setTimeout> | null = null;
 
@@ -148,6 +153,7 @@ export class MiniGames {
             step(from);
           }),
       },
+      streets: host.streets,
       finish: (result) => this.finish(id, result),
       quit: () => this.stop(),
       elapsed: () => this.t,
@@ -260,7 +266,10 @@ export class MiniGames {
 
   update(dt: number): void {
     this.missions.update(Math.min(dt, 0.05), !!this.session);
-    if (!this.session) return;
+    if (!this.session) {
+      this.exam?.update(Math.min(dt, 0.05));
+      return;
+    }
     dt = Math.min(dt, 0.05);
     this.t += dt;
     try {
@@ -271,6 +280,21 @@ export class MiniGames {
       return;
     }
     this.updateNav(dt);
+  }
+
+  /** "🎓" beside the speedometer: a live score for driving around freely, on or off. */
+  toggleExam(): void {
+    this.examWanted = !this.examWanted;
+    this.exam?.dispose();
+    this.exam = null;
+    const streets = this.host.streets;
+    if (!this.examWanted || !streets) return;
+    void loadPart(() => import('../game/minigames/driving/free')).then(
+      (m) => {
+        if (this.examWanted && !this.exam) this.exam = new m.FreeExam(this.host.walk, streets);
+      },
+      () => (this.examWanted = false),
+    );
   }
 
   /** the arrow over the head points at the HUD target; the HUD gets distance and screen direction */
@@ -327,6 +351,9 @@ export class MiniGames {
 
   dispose(): void {
     this.stop();
+    this.examWanted = false;
+    this.exam?.dispose();
+    this.exam = null;
     this.missions.dispose();
     this.host.scene.remove(this.arrow, this.beacon);
   }

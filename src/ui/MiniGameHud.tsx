@@ -1,3 +1,5 @@
+import { lazy, Suspense } from 'react';
+import { loadPart } from '../assets/loadPart';
 import { MINI_GAME_META, miniGameMeta, type MiniGameId } from '../game/minigames/meta';
 import { needsVenue } from '../game/minigames/install';
 import { miniGame } from '../game/minigames/registry';
@@ -5,7 +7,13 @@ import { formatScore, useMiniGame } from '../game/minigames/store';
 import type { Engine } from '../render3d/Engine';
 import { Modal } from './Dialogs';
 import './contests.css';
+import { useStore } from '../store/store';
+import { DrivingInvite } from './DrivingInvite';
 import { MissionsButton, MissionsHud } from './MissionsHud';
+import { Optional } from './Optional';
+
+/** the driving contest has screens of its own */
+const DrivingHud = lazy(() => loadPart(() => import('./DrivingHud')));
 
 const engine = (): Engine | undefined => (window as unknown as { __engine?: Engine }).__engine;
 const MEDALS = ['', '🥉', '🥈', '🥇'];
@@ -13,7 +21,19 @@ const MEDAL_NAMES = ['', 'ארד', 'כסף', 'זהב'];
 
 function play(id: MiniGameId): void {
   const e = engine();
-  if (e) e.playMiniGame(id);
+  if (e) return e.playMiniGame(id);
+  // the 3D view has not been opened yet (the menu of the 2D editor, an invitation): open it, then start
+  useMiniGame.getState().set({ menuOpen: false, intro: null });
+  const st = useStore.getState();
+  if (st.scope !== 'site') st.setMode('site');
+  st.setMode('walk');
+  const t0 = Date.now();
+  const wait = setInterval(() => {
+    const ready = engine();
+    if (!ready && Date.now() - t0 < 60000) return;
+    clearInterval(wait);
+    if (useStore.getState().mode === 'walk') ready?.playMiniGame(id);
+  }, 150);
 }
 
 /** an on-screen game button: the same as pressing (and releasing) the keyboard key */
@@ -268,10 +288,18 @@ export function MiniGameHud() {
           {countdown}
         </div>
       )}
+      {active === 'driving' && (
+        <Optional>
+          <Suspense fallback={null}>
+            <DrivingHud />
+          </Suspense>
+        </Optional>
+      )}
       {intro && !active && <IntroCard id={intro} />}
       <ResultCard />
       <MiniGamesMenu />
       <MissionsHud />
+      <DrivingInvite onPlay={() => play('driving')} />
     </>
   );
 }

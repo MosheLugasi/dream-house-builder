@@ -17,7 +17,8 @@ export type MiniGameId =
   | 'parking'
   | 'cooking'
   | 'decor'
-  | 'hideseek';
+  | 'hideseek'
+  | 'driving';
 
 export interface MiniGameMeta {
   id: MiniGameId;
@@ -43,6 +44,7 @@ export const MINI_GAME_META: MiniGameMeta[] = [
   { id: 'dance', name: 'מופע ריקוד', icon: '💃', tagline: 'ללחוץ על החיצים בקצב המוזיקה על הבמה', color: '#8a46d8' },
   { id: 'treasure', name: 'ציד אוצרות', icon: '🗺️', tagline: 'חידות, רמזים ותיבות אוצר בכל השכונה', color: '#b8862d' },
   { id: 'farm', name: 'החווה שלי', icon: '🥕', tagline: 'לשתול, להשקות, לקטוף ולמכור בדוכן', color: '#6c9a2c' },
+  { id: 'driving', name: 'אלופי הכביש', icon: '🚦', tagline: 'מי נוהג הכי טוב? מסלול ברחובות שלכם, ציון על כל חוקי הדרך, 1–6 שחקנים', color: '#1f7fd1', contest: true },
   { id: 'decor', name: 'תחרות עיצוב', icon: '🛋️', tagline: 'לעצב חדר לפי נושא – ושלושה שופטים נותנים כוכבים', color: '#9b5de5', contest: true },
   { id: 'cooking', name: 'מטבח השף', icon: '👩‍🍳', tagline: 'לבשל מנות לפי מתכון לפני שהזמן נגמר – השופטים טועמים!', color: '#e2456b', contest: true },
   { id: 'parking', name: 'אלופת החנייה', icon: '🅿️', tagline: 'לחנות בדיוק בתוך המקום – ישר, ברוורס ובמקביל', color: '#3b6fd6', contest: true },

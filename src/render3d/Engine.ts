@@ -444,6 +444,13 @@ export class Engine {
       night: () => this.atmosphere.night,
       hour: () => this.time,
       emit: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
+      streets: {
+        query: () => this.rq,
+        life: (dt) => this.traffic.life(dt),
+        restart: (seed, near) => this.traffic.restart(seed, near),
+        summon: (id, at, heading) => this.summonVehicle(id, { at, heading }),
+        dismiss: () => this.dismissVehicle(),
+      },
     });
     this.walk.onGameKey = (code, down) => this.games.key(code, down);
     this.interactions.onMiniGame = (id) => this.games.offer(id as MiniGameId);
@@ -1025,6 +1032,11 @@ export class Engine {
 
   callPets(): void {
     this.interactions.callPets();
+  }
+
+  /** the streets of the site: lanes, limits, junctions (the driving HUD reads them) */
+  get streets(): RoadQuery {
+    return this.rq;
   }
 
   /**
