@@ -165,7 +165,8 @@ export class CockpitView {
       if (own) own.call(rig, this.ctx, Math.abs(speed) * 3.6, motor.sim);
       else instruments(this.ctx, rig, Math.abs(speed) * 3.6, motor.sim);
       this.display!.map!.needsUpdate = true;
-      this.nextPanel = now + (cockpit ? 45 : 160);
+      // (from outside the dials are a few pixels behind the glass: now and then is enough)
+      this.nextPanel = now + (cockpit ? 45 : 700);
     }
     if (!cockpit) {
       rig.mirrors.forEach((m, i) => {

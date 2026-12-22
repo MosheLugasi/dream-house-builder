@@ -48,10 +48,18 @@ export function contactShadowOf(catalogId: string, elevation: number, h: number)
  * window light, so a sofa or a cabinet seemed to float on the floor. A small top-down map around the
  * camera holds the blurred footprints of what stands there (and the height of the floor under each);
  * the shared indoor shader patch (IndoorAmbient.ts) darkens the floor's light with it. No extra draw
- * call; the map is redrawn only when the camera moves away from its centre or the furniture changes.
+ * call; the map is redrawn only when the camera moves away from its centre or the furniture changes –
+ * not at all while driving: at 60 km/h nobody sees what is under a bench, and it was a dozen maps a second.
  */
+/** faster than anyone runs (m/s): the map waits */
+const FAST = 8;
+
 export class ContactShadows {
   private canvas: HTMLCanvasElement | null = null;
+  private layer: HTMLCanvasElement | null = null;
+  /** how fast the focus moves, m/s (smoothed) */
+  private speed = 0;
+  private last = new THREE.Vector3(Number.NaN, 0, 0);
   private texture: THREE.CanvasTexture | null = null;
   private center = new THREE.Vector2(Number.NaN, Number.NaN);
   private half = 0;
@@ -72,17 +80,23 @@ export class ContactShadows {
       return;
     }
     this.timer -= dt;
+    const step = dt > 0 && dt < 0.5 ? this.last.distanceTo(focus) / dt : 0;
+    this.last.copy(focus);
+    // (a jump – a lift, a teleport – is over in a frame)
+    this.speed = step === step && step < 120 ? this.speed + (step - this.speed) * Math.min(1, dt * 4) : 0;
+    if (this.texture && this.speed > FAST) return;
     const moved = Math.hypot(focus.x - this.center.x, focus.z - this.center.y) > half * 0.35 || !(this.center.x === this.center.x);
-    const base = Math.floor(focus.y - BASE_BELOW);
-    const sources = this.sourcesOf(project, focus);
-    const changed = moved || half !== this.half || base !== this.base || sources.length !== this.sources.length || sources.some((s, i) => s !== this.sources[i]);
-    if (changed && (moved || this.timer <= 0)) {
+    if (moved || half !== this.half || this.timer <= 0) {
       this.timer = 0.15;
-      if (moved || half !== this.half) this.center.set(Math.round(focus.x), Math.round(focus.z));
-      this.half = half;
-      this.base = base;
-      this.sources = sources;
-      this.draw(this.footprints(project, focus));
+      const base = Math.floor(focus.y - BASE_BELOW);
+      const sources = this.sourcesOf(project, focus);
+      if (moved || half !== this.half || base !== this.base || sources.length !== this.sources.length || sources.some((s, i) => s !== this.sources[i])) {
+        if (moved || half !== this.half) this.center.set(Math.round(focus.x), Math.round(focus.z));
+        this.half = half;
+        this.base = base;
+        this.sources = sources;
+        this.draw(this.footprints(project, focus));
+      }
     }
     u.dhbContactAmount.value.set(this.texture ? strength : 0, this.base, RANGE);
   }
@@ -126,50 +140,51 @@ export class ContactShadows {
   }
 
   private draw(list: Footprint[]): void {
-    if (!this.canvas) {
-      this.canvas = document.createElement('canvas');
-      this.canvas.width = this.canvas.height = PX;
-    }
-    const ctx = this.canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
+    const make = (): HTMLCanvasElement => {
+      const c = document.createElement('canvas');
+      c.width = c.height = PX;
+      return c;
+    };
+    this.canvas ??= make();
+    this.layer ??= make();
+    // (never read back: two copies of the map to the main thread and a loop over its pixels were a hitch
+    // every few steps on a slow computer)
+    const ctx = this.canvas.getContext('2d');
+    const dark = this.layer.getContext('2d');
+    if (!ctx || !dark) return;
     const res = (this.half * 2) / PX;
     const x0 = this.center.x - this.half;
     const y0 = this.center.y - this.half;
-    const rect = (f: Footprint, grow: number) => {
-      ctx.save();
-      ctx.translate((f.x - x0) / res, (f.y - y0) / res);
-      ctx.rotate(f.rotation);
+    const rect = (c: CanvasRenderingContext2D, f: Footprint, grow: number) => {
+      c.save();
+      c.translate((f.x - x0) / res, (f.y - y0) / res);
+      c.rotate(f.rotation);
       const w = (f.w + grow * 2) / res;
       const d = (f.d + grow * 2) / res;
-      ctx.fillRect(-w / 2, -d / 2, w, d);
-      ctx.restore();
+      c.fillRect(-w / 2, -d / 2, w, d);
+      c.restore();
     };
+    for (const c of [ctx, dark]) {
+      c.fillStyle = '#000';
+      c.fillRect(0, 0, PX, PX);
+    }
     // green: the floor height under each footprint (grown well beyond the blur, lowest first)
-    ctx.filter = 'none';
-    ctx.clearRect(0, 0, PX, PX);
     const sorted = list.slice().sort((a, b) => a.floorY - b.floorY);
     for (const f of sorted) {
       const g = Math.max(0, Math.min(255, Math.round(((f.floorY - this.base) / RANGE) * 255)));
       ctx.fillStyle = `rgb(0,${g},0)`;
-      rect(f, 0.45);
+      rect(ctx, f, 0.45);
     }
-    const green = ctx.getImageData(0, 0, PX, PX);
     // red: darkness, a little smaller than the footprint (legs, plinths) and blurred out past its edge
-    ctx.clearRect(0, 0, PX, PX);
-    ctx.filter = `blur(${Math.max(1.5, 0.09 / res).toFixed(1)}px)`;
     for (const f of list) {
-      ctx.fillStyle = `rgba(255,0,0,${f.dark})`;
-      rect(f, -0.03);
+      dark.fillStyle = `rgba(255,0,0,${f.dark})`;
+      rect(dark, f, -0.03);
     }
+    ctx.filter = `blur(${Math.max(1.5, 0.09 / res).toFixed(1)}px)`;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(this.layer, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
     ctx.filter = 'none';
-    const red = ctx.getImageData(0, 0, PX, PX);
-    for (let i = 0; i < red.data.length; i += 4) {
-      red.data[i] = red.data[i + 3];
-      red.data[i + 1] = green.data[i + 1];
-      red.data[i + 2] = 0;
-      red.data[i + 3] = 255;
-    }
-    ctx.putImageData(red, 0, 0);
     if (!this.texture) {
       const tex = new THREE.CanvasTexture(this.canvas);
       tex.colorSpace = THREE.NoColorSpace;

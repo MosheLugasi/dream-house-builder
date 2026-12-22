@@ -322,4 +322,64 @@ describe('shader warm-up', () => {
     add();
     expect(gathered.at(-2)).toEqual(['lamp', 'late']);
   });
+
+  it('prepares the shadow maps\u2019 shaders too: one per way of drawing, and what casts a shadow waits for them', () => {
+    const made: { mat: THREE.Material; of: THREE.Object3D; target: unknown }[] = [];
+    const programs: { id: number; program: object; isReady: () => boolean; getUniforms: () => void }[] = [];
+    let ready = false;
+    let target: unknown = null;
+    const r = {
+      extensions: { get: () => ({}) },
+      info: { programs },
+      shadowMap: { enabled: true },
+      properties: { get: () => ({}) },
+      compile: (proxy: THREE.Object3D) =>
+        proxy.traverse((o) => {
+          const mat = (o as THREE.Mesh).material as THREE.Material;
+          const depth = mat.type === 'MeshDepthMaterial' || mat.type === 'MeshDistanceMaterial';
+          made.push({ mat, of: o, target });
+          programs.push({ id: programs.length + 1, program: {}, isReady: () => !depth || ready, getUniforms: () => undefined });
+        }),
+      getRenderTarget: () => target,
+      setRenderTarget: (t: unknown) => (target = t),
+    } as unknown as THREE.WebGLRenderer;
+    const warm = new ShaderWarmup(r);
+    const scene = new THREE.Scene();
+    const cam = new THREE.PerspectiveCamera();
+    const geo = new THREE.BoxGeometry();
+    const leaf = new THREE.MeshStandardMaterial({ map: new THREE.Texture(), alphaTest: 0.5, side: THREE.DoubleSide });
+    const add = (m: THREE.Mesh, cast = true): THREE.Mesh => {
+      m.castShadow = cast;
+      scene.add(m);
+      return m;
+    };
+    const a = add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial()));
+    add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 'red' })));
+    add(new THREE.Mesh(geo, leaf));
+    add(new THREE.InstancedMesh(geo, leaf, 3));
+    const floor = add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial()), false);
+    warm.scanSlice(scene);
+    warm.pump(scene, cam, null, 50);
+    const depth = made.filter((x) => x.mat.type === 'MeshDepthMaterial');
+    expect(depth.length).toBe(3);
+    expect(depth[0].mat.side).toBe(THREE.BackSide);
+    expect(depth[1].mat.alphaTest).toBe(0.5);
+    expect((depth[2].of as THREE.InstancedMesh).isInstancedMesh).toBe(true);
+    expect(depth.every((x) => !!x.target)).toBe(true);
+    expect(target).toBeNull();
+    // the floor casts none: it is there at once; the box waits for its shadow's shader
+    warm.pump(scene, cam, null, 50);
+    expect(floor.layers.isEnabled(0)).toBe(true);
+    expect(a.layers.isEnabled(0)).toBe(false);
+    ready = true;
+    warm.pump(scene, cam, null, 50);
+    expect(a.layers.isEnabled(0)).toBe(true);
+    // a lamp that casts shadows: the same ways of drawing once more, for its kind of map
+    const lamp = new THREE.PointLight();
+    lamp.castShadow = true;
+    scene.add(lamp);
+    warm.scan(scene, { all: true, hold: 1000 });
+    warm.pump(scene, cam, null, 50);
+    expect(made.filter((x) => x.mat.type === 'MeshDistanceMaterial').length).toBe(3);
+  });
 });
