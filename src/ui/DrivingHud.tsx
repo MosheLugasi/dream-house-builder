@@ -275,7 +275,7 @@ function Result() {
       {news?.best && <p className="dv-news">🏆 {news.before ? `שיא חדש במסלול הזה! (לפני כן: ${news.before.score})` : 'השיא הראשון במסלול הזה!'}</p>}
       {duel !== null && challenge && (
         <p className="dv-news">
-          🎯 {duel > 0 ? `ניצחתם את ${challenge.name}! (${challenge.score})` : duel < 0 ? `${challenge.name} עדיין מובילים עם ${challenge.score}. עוד ניסיון?` : `תיקו עם ${challenge.name}!`}
+          🎯 {duel > 0 ? `ניצחתם את ${challenge.name}! (${challenge.score})` : duel < 0 ? `${challenge.name} עדיין במקום הראשון עם ${challenge.score}. עוד ניסיון?` : `תיקו עם ${challenge.name}!`}
         </p>
       )}
       <Topics r={r} />
