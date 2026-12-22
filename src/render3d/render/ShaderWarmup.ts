@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bodyShadows } from '../character/bodyShadows';
 
 /** a WebGLProgram as three keeps it (`renderer.info.programs`) */
 interface Program {
@@ -435,7 +436,8 @@ export class ShaderWarmup {
     for (const o of this.list) {
       const m = o as THREE.Mesh;
       if (!m.isMesh || !m.castShadow || m.customDepthMaterial) continue;
-      for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+      const mats = bodyShadows.materials(m);
+      for (const mat of Array.isArray(mats) ? mats : [mats]) {
         for (const point of points ? [false, true] : [false]) {
           const key = `${state}|${point ? 1 : 0}${depthLook(m, mat)}`;
           if (this.depthMade.has(key)) continue;

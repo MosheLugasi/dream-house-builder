@@ -85,6 +85,7 @@ import { PlotEdges } from './plotEdges';
 import { sound } from '../audio/sound';
 import { useWalk } from '../store/walk';
 import { Character, normalizeLook, type Activity } from './Character';
+import { bodyShadows } from './character/bodyShadows';
 
 import { DAY_MOMENTS, momentOf, type TimeOfDay } from './dayMoments';
 import { DriveSystem, isRepairSpot } from './drive/DriveSystem';
@@ -366,7 +367,9 @@ export class Engine {
         this.offstage.back();
         this.batches.forShadows();
       }
-      shadows(lights, scene, camera);
+      // (nothing to draw: nothing to prepare)
+      if (!lights.length || !(renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate)) return shadows(lights, scene, camera);
+      bodyShadows.during(() => shadows(lights, scene, camera));
     };
     this.scene.onAfterRender = () => this.batches.endRender();
     this.selectionBox.visible = false;

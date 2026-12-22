@@ -26,6 +26,7 @@ import { acquireHumanMaterials, releaseHumanMaterials } from './character/human/
 import { type PropParts, buildProp, disposeProp } from './character/props';
 import { specOf } from './character/spec';
 import { FACE_COUNT, SHOE_STYLE_OPTIONS, modestLook } from './character/options';
+import { bodyShadows } from './character/bodyShadows';
 import { indoorView } from './render/indoorView';
 
 export { DEFAULT_LOOK } from './characterTypes';
@@ -355,6 +356,7 @@ export class Character {
     this.human = null;
     const release = () => {
       mesh.parent?.remove(mesh);
+      bodyShadows.remove(mesh);
       mesh.skeleton.dispose();
       if (human) {
         releaseHumanMaterials(look, human.mats);
@@ -483,6 +485,7 @@ export class Character {
     mesh.name = 'character-body';
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    bodyShadows.add(mesh);
     mesh.add(bones[0]);
     mesh.bind(new THREE.Skeleton(bones, inverses), new THREE.Matrix4());
     // the pose changes every frame: keep the generous static bounds of the geometry
