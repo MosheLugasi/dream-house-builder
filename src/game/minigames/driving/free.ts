@@ -102,10 +102,12 @@ export class FreeExam {
   }
 }
 
+/** a contact below this height over the road is the kerb, m */
+const KERB_TOP = 0.3;
 const hit: Hit = { dv: 0, other: 'thing', forward: 0, side: 0 };
 
 /** A physics hit as the examiner wants it: where on the car, and by whom (reused object). */
-export function hitOf(e: ImpactEvent, holder: { position: { x: number; z: number }; rotation: { y: number } }, streets: StreetAccess): Hit {
+export function hitOf(e: ImpactEvent, holder: { position: { x: number; y: number; z: number }; rotation: { y: number } }, streets: StreetAccess): Hit {
   const dx = e.x - holder.position.x;
   const dy = e.z - holder.position.z;
   const s = Math.sin(holder.rotation.y);
@@ -115,6 +117,8 @@ export function hitOf(e: ImpactEvent, holder: { position: { x: number; z: number
   hit.forward = dx * s + dy * c;
   hit.side = dx * c - dy * s;
   hit.heading = undefined;
+  hit.low = e.otherKind === 'static' && e.y < holder.position.y + KERB_TOP;
+  hit.astray = e.otherKind === 'prop' && streets.query().onAsphalt(e.x, e.z);
   if (hit.other === 'traffic') {
     // the traffic car at the place of the hit
     const life = streets.life(0);

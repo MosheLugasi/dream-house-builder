@@ -345,6 +345,13 @@ describe('driving: every mistake counts, once', () => {
       expect(x.faults()).toEqual([]);
       expect(x.events.map((e) => e.code)).toEqual(['blameless']);
     }
+    // the underside brushed the kerb; a lamp post in the middle of the lane
+    const f = onStreet();
+    f.car.speed = 7;
+    f.run(2);
+    f.judge.hit(f.car, { dv: 1.6, other: 'thing', forward: 1, side: 1, low: true });
+    f.judge.hit(f.car, { dv: 3.6, other: 'thing', forward: 2, side: 0, astray: true });
+    expect(f.faults()).toEqual([]);
     // into the back of a car
     const e = onStreet();
     e.car.speed = 7;

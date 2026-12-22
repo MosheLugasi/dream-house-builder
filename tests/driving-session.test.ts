@@ -5,7 +5,7 @@ import { getFurniture } from '../src/catalog';
 import { decodeChallenge } from '../src/game/minigames/driving/challenge';
 import type { DriveJudge } from '../src/game/minigames/driving/judge';
 import { lineAt, networkFingerprint, type RoutePlan } from '../src/game/minigames/driving/route';
-import { FreeExam } from '../src/game/minigames/driving/free';
+import { FreeExam, hitOf } from '../src/game/minigames/driving/free';
 import { startDriving } from '../src/game/minigames/driving/session';
 import { useDrivingGame } from '../src/game/minigames/driving/store';
 import type { MiniGameContext, MiniGameSession } from '../src/game/minigames/types';
@@ -229,5 +229,21 @@ describe('driving around freely with a score', () => {
     expect(score()).toBe(now);
     exam.dispose();
     expect(score()).toBeNull();
+  });
+});
+
+describe('what a hit is', () => {
+  const q = roadQuery({ roads: Array.from({ length: 40 }, (_, i): [number, number] => [i, 0]) });
+  const streets = { query: () => q, life: () => newStreetLife() } as never;
+  const holder = { position: { x: 50, y: 0.04, z: 6.5 }, rotation: { y: Math.PI / 2 } };
+  const event = (patch: object) => ({ id: 'v', dv: 1.6, x: 52, y: 0.6, z: 6.5, otherKind: 'static', otherId: null, ...patch }) as never;
+
+  it('knows the kerb from a wall, and a thing in the road from one beside it', () => {
+    expect(hitOf(event({ y: 0.13 }), holder, streets)).toMatchObject({ low: true, astray: false });
+    expect(hitOf(event({ y: 0.7 }), holder, streets)).toMatchObject({ low: false, astray: false, other: 'thing' });
+    expect(hitOf(event({ otherKind: 'prop' }), holder, streets)).toMatchObject({ low: false, astray: true });
+    expect(hitOf(event({ otherKind: 'prop', z: 9.4 }), holder, streets)).toMatchObject({ astray: false });
+    // where on the car: 2 m ahead of its middle
+    expect(hitOf(event({}), holder, streets).forward).toBeCloseTo(2);
   });
 });

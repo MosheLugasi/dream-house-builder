@@ -100,6 +100,10 @@ export interface Hit {
   side: number;
   /** heading of the other car */
   heading?: number;
+  /** something no higher than a kerb touched the underside (the wheels on the pavement are judged by themselves) */
+  low?: boolean;
+  /** a thing that stands on the road, where nothing should stand */
+  astray?: boolean;
 }
 
 /** seconds between two looks at the situation */
@@ -643,7 +647,7 @@ export class DriveJudge {
 
   /** The physics reports a hit. Whoever stands, or is hit from behind or on the flank, did nothing wrong. */
   hit(car: CarState, h: Hit): void {
-    if (h.dv < 0.9) return;
+    if (h.dv < 0.9 || (h.low && h.dv < 3)) return;
     const v = Math.max(this.speedBefore(), Math.abs(car.speed));
     const recent = this.t - this.lastFault < 5;
     const cont = this.t - this.lastHit < 5;
@@ -657,6 +661,7 @@ export class DriveJudge {
       const lawful = !recent && this.place.against === 0 && this.place.surface === 'asphalt';
       if ((behind && car.speed > -0.3) || (lawful && (flank || across) && !gaveWay)) mine = false;
     }
+    if (h.astray && !recent && this.place.against === 0 && this.place.surface === 'asphalt') mine = false;
     if (!cont) this.hitPoints = 0;
     this.lastHit = this.t;
     if (!mine) {
