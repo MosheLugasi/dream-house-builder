@@ -48,6 +48,7 @@ export function touchHint(text: string, game: MiniGameId | null): string {
   // what is left of the keyboard: "(E)" goes, and so does a part that begins with a key (it has a button of its own)
   return out
     .replace(/\s*\([A-Z]\)/g, '')
+    .replace(/\([A-Z] (?=[א-ת])/g, '(')
     .split(' · ')
     .filter((part) => !/^(?:[A-Z]|Shift|רווח|\d\s*[–/-]\s*\d)(?![A-Za-z])/.test(part))
     .join(' · ');

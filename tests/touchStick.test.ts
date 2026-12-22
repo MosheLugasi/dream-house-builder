@@ -39,6 +39,7 @@ describe('the keys beside the stick', () => {
     // what has a button on the screen needs no key, what has none is not promised
     expect(touchHint('W/S – גז ובלם · R – חזרה למסלול · H – צופר', 'race')).toBe('🕹️ – גז ובלם · ↩️ – חזרה למסלול');
     expect(touchHint('לבחור כלי – או לעלות (E) על כלי שחונה בפיטס', 'race')).toBe('לבחור כלי – או לעלות על כלי שחונה בפיטס');
+    expect(touchHint('מחלקים מכתב לכל בית (E ליד הדלת)', null)).toBe('מחלקים מכתב לכל בית (ליד הדלת)');
     expect(touchHint('1–3 לבחירת רכב · E – הרכב הראשון', 'parking')).toBe('');
   });
 

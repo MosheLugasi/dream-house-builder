@@ -7,6 +7,8 @@ import { useProgress } from '../game/progress';
 import type { Engine } from '../render3d/Engine';
 import { useStore } from '../store/store';
 import { Modal } from './Dialogs';
+import { useTouch } from './TouchStick';
+import { touchHint } from './touchKeys';
 import './missions.css';
 
 const engine = (): Engine | undefined => (window as unknown as { __engine?: Engine }).__engine;
@@ -189,6 +191,7 @@ export function MissionsHud() {
     return () => clearTimeout(h);
   }, [toast]);
   const walking = mode === 'walk' && !game;
+  const touch = useTouch();
   return (
     <>
       {walking && tracker && (
@@ -197,7 +200,7 @@ export function MissionsHud() {
             📜 {tracker.icon} {tracker.title}
           </div>
           <div className="ms-tracker-step">
-            ➡ {tracker.step}
+            ➡ {touch ? touchHint(tracker.step, null) : tracker.step}
             {tracker.progress && <b> {tracker.progress}</b>}
           </div>
           {tracker.note && <div className="ms-tracker-note">{tracker.note}</div>}

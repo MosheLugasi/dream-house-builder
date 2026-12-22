@@ -206,7 +206,7 @@
 .app:has(.touch-stick) > .mg-choices ~ .mg-hint {
   bottom: 106px;
 }
-.app:has(.touch-stick) .mg-choice kbd {
+.app:has(.touch-stick) :is(.mg-choice, .ms-prompt) kbd {
   display: none;
 }
 /* a game: its panel is in the left corner; the buttons of the walk wait until it is over */
