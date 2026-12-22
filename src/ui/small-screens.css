@@ -184,7 +184,8 @@
 .touch-stick ~ .action-panel {
   min-width: 0;
 }
-.touch-stick ~ :is(.drive-gauges, .flight-hud) ~ .action-panel {
+.touch-stick ~ .drive-gauges ~ .action-panel,
+.touch-stick ~ .action-panel:has(~ .flight-hud) {
   inset-inline-start: auto;
   left: 148px;
   bottom: 88px;
@@ -249,7 +250,7 @@
   .touch-stick .ts-keys {
     width: 144px;
   }
-  .touch-stick:has(~ :is(.drive-gauges, .flight-hud)),
+  .touch-stick:has(~ .drive-gauges),
   .app:has(> .mg-hud) .touch-stick {
     bottom: 14px;
   }
@@ -259,10 +260,25 @@
   .touch-stick:not(:has(.ts-pad)) ~ .action-panel {
     bottom: 104px;
   }
-  .touch-stick ~ :is(.drive-gauges, .flight-hud) ~ .action-panel {
+  .touch-stick ~ .drive-gauges ~ .action-panel {
     left: auto;
     inset-inline-start: 12px;
     bottom: 292px;
+  }
+  /* (the cockpit is as wide as the phone: the stick stands on it) */
+  .touch-stick ~ .flight-hud {
+    bottom: 8px;
+    inset-inline: 0;
+    width: max-content;
+    margin-inline: auto;
+  }
+  .touch-stick:has(~ .flight-hud),
+  .touch-stick ~ .action-panel:has(~ .flight-hud) {
+    bottom: 214px;
+  }
+  .touch-stick ~ .action-panel:has(~ .flight-hud) {
+    left: auto;
+    inset-inline-start: 12px;
   }
   .touch-stick ~ .drive-gauges .speed-limit {
     inset-inline: 0 auto;
@@ -310,6 +326,11 @@
 @media (max-height: 530px) {
   .touch-stick ~ .view-controls {
     gap: 5px;
+  }
+  .lift-panel {
+    z-index: 6;
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
   }
   .miniAtlas:has(~ .touch-stick) {
     top: auto;

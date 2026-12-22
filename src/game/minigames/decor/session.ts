@@ -216,7 +216,8 @@ export function startDecor(ctx: MiniGameContext): MiniGameSession {
 
   // ---- intro ---------------------------------------------------------------------------------------
   const start = site(ROOM.w / 2, ROOM.d + 1.2);
-  walk.teleport(start, Math.PI, 0);
+  // (looking into the set: the camera is behind the player, not inside the room between the labels)
+  walk.teleport(start, 0, 0);
   walk.faceTo(centre);
   ctx.ui.set({
     card: { icon: theme.icon, title: `הנושא: ${theme.name}`, lines: [theme.brief, '7 מקומות בחדר – בחרו מה מתאים לכל אחד'], color: '#9b5de5' },
