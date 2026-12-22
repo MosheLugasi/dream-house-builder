@@ -350,7 +350,7 @@ export class CB {
     this.m.box(b, x0, y0, z0, x1, y1, z1, skip);
     // (box() writes default attribute values: set the style of what was just added)
     const at = b.extra.get('cityFar')!.data;
-    for (let i = start; i < at.length / 4; i++) at[i * 4 + 3] = style;
+    for (let i = start; i < at.length / 4; i++) at.a[i * 4 + 3] = style;
   }
 
   /**
