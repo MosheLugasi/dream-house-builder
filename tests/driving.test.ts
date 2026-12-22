@@ -353,6 +353,49 @@ describe('driving: every mistake counts, once', () => {
     expect(e.faults()).toEqual(['crash']);
   });
 
+  it('after the stop: out in front of a car from the left, or not', () => {
+    // the side street comes up from the south into a street that runs east – west
+    const roads: [number, number][] = [];
+    for (let i = -8; i <= 8; i++) roads.push([i, 0]);
+    for (let j = 1; j <= 8; j++) roads.push([0, j]);
+    const l = roadLocator(roadQuery({ roads }));
+    const out = (other: Partial<RoadUser> | null, wait = 1) => {
+      const life = newStreetLife();
+      const o = user({ y: 6.6, heading: Math.PI / 2, ...other });
+      life.cars.push(o);
+      life.nCars = other ? 1 : 0;
+      const events: JudgeEvent[] = [];
+      const judge = new DriveJudge(l, life, (e) => events.push(e));
+      const car: CarState = { x: 6.6, y: 40, z: 0.03, heading: Math.PI, speed: 0, hl: 2.15, hw: 0.92 };
+      let still = 0;
+      for (let t = 0; t < 20 && car.y > 4; t += 1 / 30) {
+        const room = judge.ahead ? judge.toLine - 0.6 : 99;
+        const go = still > wait || room > 30;
+        const want = go ? 5 : Math.min(7, Math.sqrt(Math.max(0, 5 * room)));
+        car.speed += Math.max(-0.4, Math.min(0.1, want - car.speed));
+        if (car.speed < 0.15 && !go) {
+          car.speed = 0;
+          still += 1 / 30;
+          // (the other one is where the test wants it at the moment the car moves off)
+          if (other && still > wait) o.x = other.x!;
+        }
+        car.y -= car.speed / 30;
+        if (still > wait) o.x += o.speed / 30;
+        else o.x = -900;
+        judge.tick(1 / 30, car, 0);
+      }
+      return events.map((e) => e.code).filter((c) => c !== 'slow');
+    };
+    expect(out(null)).toEqual(['stop']);
+    // eight meters a second, there in a moment
+    expect(out({ x: -10, speed: 8 })).toEqual(['give-way']);
+    // far away; standing; turning off; from the right, on its own side
+    expect(out({ x: -45, speed: 8 })).toEqual(['stop']);
+    expect(out({ x: -4, speed: 0 })).toEqual(['stop']);
+    expect(out({ x: -4, speed: 4 })).toEqual(['stop']);
+    expect(out({ x: 24, speed: 8, y: 3.4, heading: -Math.PI / 2 })).toEqual(['stop']);
+  });
+
   it('stop signs on routes: driven through, rolled over', () => {
     let seen = 0;
     for (let seed = 1; seed <= 8; seed++) {

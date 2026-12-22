@@ -31,6 +31,7 @@ export type FaultCode =
   | 'rolling'
   | 'no-entry'
   | 'ring-yield'
+  | 'give-way'
   | 'red'
   | 'over-line'
   | 'bump'
@@ -56,6 +57,7 @@ export const FAULTS: Readonly<Record<FaultCode, { topic: Topic; points: number }
   rolling: { topic: 'signs', points: 3 },
   'no-entry': { topic: 'signs', points: 12 },
   'ring-yield': { topic: 'signs', points: 6 },
+  'give-way': { topic: 'signs', points: 6 },
   red: { topic: 'lights', points: 14 },
   'over-line': { topic: 'lights', points: 2 },
   bump: { topic: 'safety', points: 5 },
@@ -381,11 +383,14 @@ export class DriveJudge {
     if (car.speed < 0.3) return; // (pushed, or rolling back)
     if (a.kind === 'stop') {
       if (this.stopped) {
-        if (this.neat) this.praise(car, 'stop');
+        if (this.cutsOff(car)) this.fault(car, 'give-way');
+        else if (this.neat) this.praise(car, 'stop');
       } else this.fault(car, this.slowest < 1.8 ? 'rolling' : 'no-stop');
     } else if (a.kind === 'signal') {
       if (this.crossed === 'red' && this.isRed(a, clock)) this.fault(car, 'red');
       else if (this.waitedRed && !this.overLine) this.praise(car, 'wait');
+    } else if (a.kind === 'yield' && !a.junction.ring) {
+      if (v > 1.5 && this.cutsOff(car)) this.fault(car, 'give-way');
     } else if (a.kind === 'yield' && a.junction.ring && v > 1.5) {
       // someone in the ring, a moment away from the left
       const j = a.junction;
@@ -404,6 +409,28 @@ export class DriveJudge {
         }
       }
     }
+  }
+
+  /**
+   * Driving out of a side street right before somebody: a car from the left (whatever way one turns, its lane
+   * is crossed) that comes fast – it neither stops nor turns off here – and is there in a moment.
+   */
+  private cutsOff(car: CarState): boolean {
+    const life = this.life;
+    const hx = Math.sin(car.heading);
+    const hy = Math.cos(car.heading);
+    for (let i = 0; life && i < life.nCars; i++) {
+      const o = life.cars[i];
+      if (o.speed < 6.5 || o.blocking || Math.abs(o.z - car.z) > 2) continue;
+      // (its way runs from our left to our right)
+      if (-Math.sin(o.heading) * hy + Math.cos(o.heading) * hx < 0.85) continue;
+      const rx = o.x - car.x;
+      const ry = o.y - car.y;
+      const left = rx * hy - ry * hx - o.hl;
+      const ahead = rx * hx + ry * hy;
+      if (left > 1 && left < o.speed * 1.5 && ahead > 0 && ahead < car.hl + 8) return true;
+    }
+    return false;
   }
 
   // ---- speed ------------------------------------------------------------------------------------------
