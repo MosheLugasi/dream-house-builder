@@ -11,6 +11,7 @@ import { OPENINGS } from '../catalog/openings';
 import { finishes } from '../materials/finishes';
 import { BALCONY_STYLES, COVER_LABELS, RAILING_LABELS } from '../model/balcony';
 import { frontSide, freePlot, wallBox, type Box } from '../model/freePlot';
+import { getGraph } from '../model/graph';
 import { claimIds, projectIds } from '../model/ids';
 import { roadQuery } from '../model/roads/query';
 import { kindsFromName, ROOM_KINDS, roomKindInfo } from '../model/home/roomKind';
@@ -39,7 +40,10 @@ export const HOUSE_FORMAT = 'dream-house-builder-house';
 export const MAX_FILE = 4_000_000;
 /** half the side of the ground a house may cover, m */
 const REACH = 200;
-const MOST = { levels: 12, walls: 1500, openings: 1200, furniture: 2500, rooms: 300, balconies: 80, garden: 150 };
+/** no plot is looked for that is wider than this, m */
+const WIDEST = 110;
+/** per level, except `levels`, `garden` and `pieces` (wall pieces between crossings, of the whole house) */
+const MOST = { levels: 12, walls: 300, openings: 400, furniture: 1200, rooms: 200, balconies: 60, garden: 150, pieces: 4000 };
 
 export interface House {
   building: Building;
@@ -249,11 +253,17 @@ function gardenOf(b: Building, p: Pick<Project, 'site' | 'buildings'>): Furnitur
     .map((x) => x.f);
 }
 
+/** Walls that cross each other thousands of times would keep every visitor's computer busy. */
+const tooBig = (h: House): boolean => h.building.levels.reduce((n, l) => n + getGraph(l.walls).edges.length, 0) > MOST.pieces;
+
 /** The text of the file (no names, no family, no place, no ids that tell when things were made). */
 export function packHouse(b: Building, p: Pick<Project, 'site' | 'buildings'>): string {
   let n = 0;
   const house = cleanHouse({ building: b, garden: gardenOf(b, p) }, (prefix) => `${prefix}${++n}`);
   if (!house) throw new Error('הבית עוד ריק – בנו קיר ראשון ואז אפשר לתת אותו');
+  // (never half a house)
+  const most = Math.max(...b.levels.flatMap((l) => [l.walls.length / MOST.walls, l.openings.length / MOST.openings, l.furniture.length / MOST.furniture]));
+  if (b.levels.length > MOST.levels || most > 1 || tooBig(house)) throw new Error('הבית הזה גדול מדי בשביל קובץ מתנה. אפשר לשמור את כל השכונה ב״גיבוי לקובץ״');
   return JSON.stringify({ format: HOUSE_FORMAT, version: 1, ...house });
 }
 
@@ -270,6 +280,7 @@ export function readHouse(raw: string): House {
   if (data.version !== 1) throw new Error('הבית נבנה בגרסה חדשה יותר של המשחק. רעננו את הדף ונסו שוב');
   const house = cleanHouse(data, newId);
   if (!house) throw new Error('בקובץ הזה אין בית');
+  if (tooBig(house)) throw new Error('הבית בקובץ הזה גדול מדי');
   return house;
 }
 
@@ -282,12 +293,15 @@ export function settle(p: Pick<Project, 'site' | 'buildings'>, house: House, nea
   for (const r of house.garden.length ? [9, 3, 0] : [0]) {
     const garden = house.garden.filter((f) => f.x > walls.x0 - r && f.x < walls.x1 + r && f.y > walls.y0 - r && f.y < walls.y1 + r);
     const box = { ...walls };
-    for (const f of garden) {
+    // (what stands outdoors on the ground floor's plan belongs to the building and comes in any case)
+    for (const f of [...garden, ...building.levels[0].furniture]) {
+      if (f.x < walls.x0 - 12 || f.x > walls.x1 + 12 || f.y < walls.y0 - 12 || f.y > walls.y1 + 12) continue;
       box.x0 = Math.min(box.x0, f.x - 1);
       box.y0 = Math.min(box.y0, f.y - 1);
       box.x1 = Math.max(box.x1, f.x + 1);
       box.y1 = Math.max(box.y1, f.y + 1);
     }
+    if (box.x1 - box.x0 > WIDEST || box.y1 - box.y0 > WIDEST) continue;
     const at = freePlot(p.site, p.buildings, box.x1 - box.x0, box.y1 - box.y0, near, front);
     if (!at) continue;
     building.rotation = at.rotation;

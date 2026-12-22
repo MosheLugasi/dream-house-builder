@@ -138,8 +138,14 @@ describe('opening a file from outside', () => {
     const { building } = readHouse(wrap(many));
     expect(building.levels.length).toBe(12);
     const flood = readHouse(wrap({ levels: [{ walls: [wall('a', 1)], furniture: Array.from({ length: 9000 }, () => ({ catalogId: 'tree', x: 1, y: 1 })) }] }, Array.from({ length: 9000 }, () => ({ catalogId: 'tree', x: 1, y: 1 }))));
-    expect(flood.building.levels[0].furniture.length).toBe(2500);
+    expect(flood.building.levels[0].furniture.length).toBe(1200);
     expect(flood.garden.length).toBe(150);
+    // walls that cross each other ten thousand times
+    const mesh = Array.from({ length: 300 }, (_, i) => (i % 2 ? { a: { x: i / 5, y: -1 }, b: { x: i / 5, y: 70 } } : { a: { x: -1, y: i / 5 }, b: { x: 70, y: i / 5 } }));
+    expect(() => readHouse(wrap({ levels: [{ walls: mesh }] }))).toThrow(/גדול/);
+    const b = buildTemplate('house-small')!;
+    b.levels[0].furniture = Array.from({ length: 1300 }, (_, i) => ({ id: `f${i}`, catalogId: 'tree', x: 1, y: 1, rotation: 0, elevation: 0 }));
+    expect(() => packHouse(b, sample)).toThrow(/גדול/);
   });
 
   it('a file spoiled anywhere either opens as a sound house or is refused', () => {
@@ -228,6 +234,7 @@ describe('free ground', () => {
       const { building: b } = placed;
       const box = wallBox(b)!;
       const wrong = new Set<string>();
+      for (const f of b.levels[0].furniture) if (roads.kindAt(toSite(b, f).x, toSite(b, f).y)) wrong.add(`${f.catalogId} on a road`);
       for (let x = box.x0; x <= box.x1; x += 0.5) {
         for (let y = box.y0; y <= box.y1; y += 0.5) {
           const q = toSite(b, { x, y });
@@ -282,12 +289,12 @@ describe('in the game', () => {
     const { project } = useStore.getState();
     const raw = packHouse(project.buildings[0], project);
     const { garden } = readHouse(raw);
-    expect(garden.length).toBeGreaterThan(3);
+    expect(garden.length).toBeGreaterThan(1);
     await openFile(new File([raw], 'x.json'));
     let s = useStore.getState();
     expect(useProgress.getState().flash).toContain('🎁');
     expect(s.project.buildings.length).toBe(project.buildings.length + 1);
-    expect(s.project.site.props.length).toBeGreaterThan(project.site.props.length + 3);
+    expect(s.project.site.props.length).toBe(project.site.props.length + garden.length);
     const b = s.project.buildings[s.project.buildings.length - 1];
     expect(s.selection).toEqual({ kind: 'building', id: b.id });
     expect(s.mode).toBe('site');
