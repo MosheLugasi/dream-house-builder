@@ -9,6 +9,7 @@ import { sound } from '../../audio/sound';
 import { itemSize } from '../../catalog';
 import { asleepAt, choose, DOINGS, saying, wants, type Doing } from '../../game/residents/day';
 import { familyById, type Family, type Member } from '../../game/residents/families';
+import { gather, type GatherPlace } from '../../game/residents/gather';
 import { NavGrid, stairPath, type NavFloorInput, type NavStep } from '../../game/residents/nav';
 import { useFamily } from '../../game/residents/store';
 import { happiness, type Happiness } from '../../game/residents/wishes';
@@ -89,6 +90,8 @@ interface Person {
   lag: number;
   /** has decided on something and looks for the way there */
   goal: Spot | 'about' | null;
+  /** there is room for raised arms where they welcome the player */
+  roomy: boolean;
   /** the place they are getting up from */
   home: { x: number; y: number; facing: number } | null;
 }
@@ -274,8 +277,10 @@ export class Residents {
     // on a struggling machine only some of a big family is at home
     const count = Math.min(family.members.length, budget.sim < 0.5 ? 3 : 5);
     const welcome = useFamily.getState().welcome === b.id;
+    // everybody comes to the door – that is, to the player
+    const places = welcome ? this.gathering(home, count) : [];
     for (let i = 0; i < count; i++) {
-      this.enter(home, family.members[i], i, welcome);
+      this.enter(home, family.members[i], i, places[i] ?? null);
       // (a body a frame)
       this.pause = true;
       yield;
@@ -369,22 +374,28 @@ export class Residents {
     return open.map((s) => ({ s, r: rank(s) })).sort((a, b) => a.r - b.r)[0].s;
   }
 
-  private enter(home: Home, m: Member, index: number, welcome: boolean): void {
+  /** Places to welcome the player at: in the open part of the room, in sight (somebody finds a place in any case). */
+  private gathering(home: Home, n: number): GatherPlace[] {
+    const me = this.host.walk;
+    const floor = Math.max(0, home.nav.floors.findIndex((f) => Math.abs(f.y - me.feetY) < 1));
+    const places = gather(home.nav, floor, home.part, { x: me.pos.x, y: me.pos.y, facing: me.facing }, n, home.doors);
+    if (!places.length) {
+      const cell = this.freeCell(home, floor, { x: me.pos.x + Math.sin(me.facing) * 1.6, y: me.pos.y + Math.cos(me.facing) * 1.6 }, 1.4);
+      if (cell >= 0) places.push({ cell, roomy: false });
+    }
+    return places;
+  }
+
+  private enter(home: Home, m: Member, index: number, place: GatherPlace | null): void {
     const ch = new Character(m.look);
-    const p: Person = { m, ch, state: 'do', x: 0, y: 0, h: 0, floor: 0, facing: 0, speed: 0, path: [], leg: 0, spot: null, doing: null, left: 0, k: 0, cell: -1, waited: 0, note: 0, greeted: 0, bubble: null, icon: this.icon('💬'), lag: 0, goal: null, home: null };
+    const p: Person = { m, ch, state: 'do', x: 0, y: 0, h: 0, floor: 0, facing: 0, speed: 0, path: [], leg: 0, spot: null, doing: null, left: 0, k: 0, cell: -1, waited: 0, note: 0, greeted: 0, bubble: null, icon: this.icon('💬'), lag: 0, goal: null, roomy: false, home: null };
     p.icon.visible = false;
-    if (welcome) {
-      // everybody comes to the door – that is, to the player
-      const me = this.host.walk;
-      const floor = Math.max(0, home.nav.floors.findIndex((f) => Math.abs(f.y - me.feetY) < 1));
-      const a = me.facing + (index - (home.family.members.length - 1) / 2) * 0.62;
-      const at = { x: me.pos.x + Math.sin(a) * 2, y: me.pos.y + Math.cos(a) * 2 };
-      const cell = this.freeCell(home, floor, at, 1.4);
-      if (cell >= 0) {
-        this.stand(p, home.nav.at(cell), cell);
-        p.state = 'greet';
-        p.left = 6.5 + index * 0.6;
-      }
+    if (place) {
+      this.stand(p, home.nav.at(place.cell), place.cell);
+      p.state = 'greet';
+      p.left = 6.5 + index * 0.6;
+      p.roomy = place.roomy;
+      p.facing = Math.atan2(this.host.walk.pos.x - p.x, this.host.walk.pos.y - p.y);
     }
     if (p.state !== 'greet') {
       const spot = this.decide(p);
@@ -438,10 +449,10 @@ export class Residents {
 
   private welcome(home: Home): void {
     useFamily.getState().set({ welcome: null });
-    const first = this.people[0];
+    const first = this.people.find((p) => p.state === 'greet') ?? this.people[0];
     if (!first) return;
     this.say(first, home.family.hello, 6);
-    this.people.forEach((p, i) => p.state === 'greet' && setTimeout(() => this.people.includes(p) && p.ch.gesture(i % 2 ? 'cheer' : 'wave'), 300 + i * 250));
+    this.people.forEach((p, i) => p.state === 'greet' && setTimeout(() => this.people.includes(p) && p.ch.gesture(i % 2 && p.roomy ? 'cheer' : 'wave'), 300 + i * 250));
     audio.play('fanfare', { volume: 0.7 });
     this.host.emit('confetti', first.ch.headWorld(v3).add(v3b.set(0, 0.6, 0)), 46, 1.3);
   }

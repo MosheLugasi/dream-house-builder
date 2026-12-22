@@ -251,6 +251,52 @@ export class NavGrid {
     return this.point(cell);
   }
 
+  /** Is everything within `r` m of a free cell's middle free too? */
+  roomy(cell: number, r: number): boolean {
+    const k = cell % this.size;
+    const i = k % this.nx;
+    const j = (k - i) / this.nx;
+    const n = Math.ceil(r / CELL);
+    for (let dj = -n; dj <= n; dj++) {
+      for (let di = -n; di <= n; di++) {
+        if (Math.hypot(di, dj) * CELL > r + 1e-6) continue;
+        const ii = i + di;
+        const jj = j + dj;
+        if (ii < 0 || jj < 0 || ii >= this.nx || jj >= this.ny || this.solid[cell + dj * this.nx + di]) return false;
+      }
+    }
+    return true;
+  }
+
+  /** The free cells of a floor within `reach` m of walking from one of them, the nearest first. */
+  spread(start: number, reach: number): Array<{ cell: number; way: number }> {
+    if (start < 0 || this.solid[start]) return [];
+    const { nx, ny, size, solid } = this;
+    const base = start - (start % size);
+    const way = new Map<number, number>([[start, 0]]);
+    const out = [{ cell: start, way: 0 }];
+    // (steps of 1 and √2 in rings: near enough to the order of a full search for a room)
+    for (let n = 0; n < out.length; n++) {
+      const { cell } = out[n];
+      const d = way.get(cell)!;
+      out[n].way = d * CELL;
+      const k = cell - base;
+      const i = k % nx;
+      const j = (k - i) / nx;
+      for (const [di, dj, w] of DIRS) {
+        const ii = i + di;
+        const jj = j + dj;
+        if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+        const q = base + jj * nx + ii;
+        if (solid[q] || (di && dj && (solid[base + j * nx + ii] || solid[base + jj * nx + i])) || (d + w) * CELL > reach) continue;
+        const had = way.get(q);
+        if (had === undefined) out.push({ cell: q, way: 0 });
+        if (had === undefined || d + w < had) way.set(q, d + w);
+      }
+    }
+    return out;
+  }
+
   /** Straight walk between two points of a floor without touching anything? */
   clear(floor: number, a: Vec2, b: Vec2): boolean {
     const d = Math.hypot(b.x - a.x, b.y - a.y);

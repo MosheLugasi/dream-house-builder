@@ -4,9 +4,11 @@ import '../src/catalog';
 import { getFurniture } from '../src/catalog';
 import { placedBoxes, placedSeats } from '../src/catalog/placed';
 import { FAMILIES } from '../src/game/residents/families';
+import { gather } from '../src/game/residents/gather';
+import { NavGrid } from '../src/game/residents/nav';
 import { useFamily } from '../src/game/residents/store';
 import { furnishRoom, guessKinds } from '../src/model/furnish';
-import { getGraph } from '../src/model/graph';
+import { getGraph, roomAt } from '../src/model/graph';
 import { sampleProject } from '../src/model/neighborhood';
 import { buildTemplate } from '../src/model/templates';
 import { levelElevation, SLAB, type Building } from '../src/model/types';
@@ -131,6 +133,59 @@ describe('a family at home', () => {
     expect(d.people.some((q) => q.state !== 'greet')).toBe(true);
     res.stop();
     expect(res.debug().people.length).toBe(0);
+  });
+
+  it('welcomes the player in the open room, in sight, out of the doorways, wherever the visit starts', () => {
+    let starts = 0;
+    let places = 0;
+    for (const id of ['house-family', 'house-two-storey', 'house-small', 'house-balconies']) {
+      const b = house(id, 'rotem');
+      const world = worldOf(b);
+      const y = levelElevation(b, 0);
+      const doors = world.doors.filter((d) => Math.abs(d.y - y) < 1);
+      const rooms = getGraph(b.levels[0].walls).rooms;
+      const nav = new NavGrid({ x0: -8, y0: -8, x1: 22, y1: 20 }, [
+        { y, walls: world.walls.filter((w) => y > w.y0 - 0.15 && y < w.y1 - 0.5), boxes: world.boxes.filter((q) => y < q.y1 - 0.1 && y + 1.4 > q.y0), open: () => true },
+      ]);
+      nav.fill(0);
+      nav.finish([]);
+      for (const room of rooms) {
+        const cell = nav.nearest(0, room.labelPoint, 2);
+        if (cell < 0) continue;
+        const me = nav.at(cell);
+        for (let k = 0; k < 4; k++) {
+          const facing = (k * Math.PI) / 2;
+          const at = gather(nav, 0, nav.partOf(cell), { x: me.x, y: me.y, facing }, 5, world.doors);
+          starts++;
+          places += at.length;
+          const pts = at.map((q) => nav.at(q.cell));
+          pts.forEach((p, i) => {
+            for (const d of doors) expect(Math.hypot(d.center.x - p.x, d.center.y - p.y)).toBeGreaterThanOrEqual(1);
+            for (const q of pts.slice(i + 1)) expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThanOrEqual(0.8);
+            expect(Math.hypot(p.x - me.x, p.y - me.y)).toBeGreaterThan(1.3);
+            // nothing between them: no wall, no closed door
+            for (let t = 0; t <= 1; t += 0.05) {
+              const q = { x: me.x + (p.x - me.x) * t, y: me.y + (p.y - me.y) * t };
+              for (const d of doors) expect(Math.hypot(d.center.x - q.x, d.center.y - q.y)).toBeGreaterThan(0.4);
+              expect(roomAt(getGraph(b.levels[0].walls), q)).toBeTruthy();
+            }
+            // raised arms touch nothing
+            if (at[i].roomy) {
+              for (const w of world.walls) {
+                if (w.y0 > y + 1) continue;
+                const dx = w.b.x - w.a.x;
+                const dy = w.b.y - w.a.y;
+                const t = Math.max(0, Math.min(1, ((p.x - w.a.x) * dx + (p.y - w.a.y) * dy) / (dx * dx + dy * dy || 1)));
+                expect(Math.hypot(p.x - w.a.x - dx * t, p.y - w.a.y - dy * t) - w.half).toBeGreaterThan(0.55);
+              }
+            }
+          });
+          if (room.area > 25) expect(at.length, `${id} ${room.area}`).toBe(5);
+        }
+      }
+    }
+    expect(starts).toBeGreaterThan(40);
+    expect(places / starts).toBeGreaterThan(1);
   });
 
   it.each(FAMILIES.slice(0, 4).map((f) => f.id))('%s: a whole day in a two-storey house without walking through walls', (family) => {
