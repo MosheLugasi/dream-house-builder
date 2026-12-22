@@ -15,7 +15,7 @@ import { PerfMonitor, type PerfSnapshot } from './render/perfMonitor';
 import { GpuTimer } from './render/gpuTimer';
 import { cullTheta, FarCuller, type CullEntry } from './render/farCull';
 import { farProxyFor, farProxyMaterial } from './render/farProxy';
-import { shadowEvery, viewWide } from './render/viewRange';
+import { shadowEvery, sunShadowBias, viewWide } from './render/viewRange';
 import { QUALITY_STEPS } from './render/AdaptiveQuality';
 import { loadAutoLevel, saveAutoLevel, useQualityInfo, type Quality } from '../store/quality';
 import { applySoon, holdDownloadsFor, onAssetApplied, onAssetTierRefresh, pumpAssets, refreshAssetTier, setAssetDevice, setTextureUploader } from '../assets/loader';
@@ -1410,6 +1410,11 @@ export class Engine {
       cam.far = 420;
       cam.updateProjectionMatrix();
     }
+    // (in proportion to the texels: walking, the old fixed 13 cm let the sun leak in under ceilings and along
+    // the corners of rooms, and shadows let go of the feet of what threw them)
+    const bias = sunShadowBias(range, sun.shadow.mapSize.x);
+    sun.shadow.bias = -bias.depth / (cam.far - cam.near);
+    sun.shadow.normalBias = bias.normal;
     sun.target.position.copy(center);
     sun.position.copy(sun.target.position).addScaledVector(this.atmosphere.lightDir, 200);
     // Walking, the character, people, pets and cars cast moving shadows: the map is drawn every frame.
@@ -1436,6 +1441,7 @@ export class Engine {
       } else this.sunShadowAge++;
     }
   }
+
   /** The far shadow map follows the focus (redrawn only when it has moved on: see FarShadows.ts). */
   private updateFarShadows(dt: number): void {
     const project = useStore.getState().project;

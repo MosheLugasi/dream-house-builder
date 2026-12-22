@@ -54,3 +54,9 @@ export function shadowEvery(r: ShadowRate): number {
   if (r.height > 40) every *= 2;
   return Math.min(6, every);
 }
+
+/** How far (m) a surface is moved towards the sun / along its normal before it is looked up in the sun's shadow map. */
+export function sunShadowBias(range: number, mapSize: number): { depth: number; normal: number } {
+  const texel = (2 * range) / Math.max(1, mapSize);
+  return { depth: Math.min(0.126, 0.03 + 1.2 * texel), normal: Math.min(0.06, 0.012 + texel) };
+}

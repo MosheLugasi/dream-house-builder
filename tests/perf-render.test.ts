@@ -6,7 +6,7 @@ import { formatReport, PerfMonitor, quantile, systemsLine, type PerfSnapshot } f
 import { cullTheta, CULL_THETA, FarCuller, farLimit, proxyLimit, PROXY_MAX } from '../src/render3d/render/farCull';
 import { buildFarProxy, farProxyMaterial } from '../src/render3d/render/farProxy';
 import { getFurniture } from '../src/catalog';
-import { shadowEvery, shadowLead, viewWide, walkShadowRange } from '../src/render3d/render/viewRange';
+import { shadowEvery, shadowLead, sunShadowBias, viewWide, walkShadowRange } from '../src/render3d/render/viewRange';
 import { QUALITY_STEPS } from '../src/render3d/render/AdaptiveQuality';
 
 describe('performance overlay', () => {
@@ -343,6 +343,15 @@ describe('view range, shadow square and shadow rate', () => {
     expect(shadowEvery({ auto: true, stepEvery: 2, view: 0.5, height: 1.6 })).toBe(3);
     expect(shadowEvery({ auto: true, stepEvery: 1, view: 1, height: 120 })).toBe(2);
     expect(shadowEvery({ auto: true, stepEvery: 3, view: 0.4, height: 120 })).toBe(6);
+  });
+
+  it('the shadow bias follows the size of a texel: small around the walker, as before in the wide editor view', () => {
+    const walk = sunShadowBias(26, 2048);
+    expect(walk.depth).toBeLessThan(0.07);
+    // (more than the texels a soft edge reaches into)
+    expect(walk.depth + walk.normal).toBeGreaterThan(3 * (52 / 2048));
+    expect(sunShadowBias(170, 4096).depth).toBeCloseTo(0.126, 3);
+    expect(sunShadowBias(18, 1024).depth).toBeLessThan(0.08);
   });
 });
 
