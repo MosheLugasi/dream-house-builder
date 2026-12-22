@@ -18,5 +18,9 @@ export function preloadPhysics(): Promise<unknown> {
   return mod;
 }
 
+/** An error that comes out of the engine's WebAssembly: this world cannot be used any more, a new one can. */
+export const physicsFailure = (e: unknown): boolean =>
+  (typeof WebAssembly !== 'undefined' && e instanceof WebAssembly.RuntimeError) || /recursive use of an object|null pointer passed to rust/.test(String(e));
+
 export type { PhysicsWorld } from './world';
 export type { ImpactEvent, VehicleState, WalkItem, WalkPhysics, WalkerBody } from './types';

@@ -61,7 +61,7 @@ import { StreetDamage } from './StreetDamage';
 import { listenerPosition } from './streetAudio';
 import { Particles, Stars } from './Life';
 import { Traffic } from './Traffic';
-import { loadPhysics, preloadPhysics, type ImpactEvent, type PhysicsWorld } from '../physics';
+import { loadPhysics, physicsFailure, preloadPhysics, type ImpactEvent, type PhysicsWorld } from '../physics';
 import { playCrash } from '../physics/feedback';
 import { MiniGames } from './MiniGames';
 import { useMiniGame } from '../game/minigames/store';
@@ -742,7 +742,11 @@ export class Engine {
       const now = performance.now();
       const still = this.stillFor(now);
       if (still > 2000 && now < this.nextFrameAt) return;
-      this.frame();
+      try {
+        this.frame();
+      } catch (e) {
+        this.recoverPhysics(e);
+      }
       // (per-system main-thread times: render/frameStats.ts)
       endFrame();
       if (still > 2000) {
@@ -1946,25 +1950,41 @@ export class Engine {
           p.dispose();
           return;
         }
-        this.physics = p;
         p.impacts.add(this.onImpact);
         p.setWorld(this.walk.world);
+        this.physics = p;
         this.walk.physics = p;
         this.traffic.setPhysics(p);
       })
       .catch((err) => console.warn('physics unavailable, walking without it', err));
   }
 
+  private physicsFailedAt = -Infinity;
+  /**
+   * A failure inside the physics engine (WebAssembly) leaves it unusable: every later call fails too, and with it
+   * every frame – the picture and the car would stand still for good. It is started anew instead (a second failure
+   * soon after: walking and driving go on without it). Any other error goes on to the console as it is.
+   */
+  private recoverPhysics(e: unknown): void {
+    if (!this.physics || !physicsFailure(e)) throw e;
+    console.error('the physics failed and is started again', e);
+    this.stopPhysics(true);
+    const now = performance.now();
+    if (now - this.physicsFailedAt > 10000 && this.mode === 'walk') this.startPhysics();
+    this.physicsFailedAt = now;
+  }
+
   /** Leave walk mode: everything that was knocked about goes back to its place. */
-  private stopPhysics(): void {
+  private stopPhysics(failed = false): void {
     this.streetDamage.clear();
     this.physicsLoad++;
     const p = this.physics;
     if (!p) return;
     this.physics = null;
     this.walk.physics = null;
+    if (failed) p.dispose(true); // (nothing may call it any more)
     this.traffic.setPhysics(null);
-    p.dispose();
+    if (!failed) p.dispose();
     if (this.brokenLamps.size) {
       this.brokenLamps.clear();
       this.lights.setSources(this.collectLamps());

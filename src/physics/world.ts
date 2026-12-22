@@ -1595,8 +1595,9 @@ export class PhysicsWorld implements WalkPhysics {
     }
   }
 
-  dispose(): void {
-    for (const r of this.recs.values()) if (r.role !== 'traffic') this.restoreHolder(r);
+  /** `failed`: the engine itself broke down (physicsFailure): the vehicles stay where they are, and there is nothing to free. */
+  dispose(failed = false): void {
+    for (const r of this.recs.values()) if (r.role !== 'traffic' && !(failed && r.role === 'vehicle')) this.restoreHolder(r);
     this.recs.clear();
     this.recsVersion++;
     this.synced.list = null;
@@ -1605,6 +1606,7 @@ export class PhysicsWorld implements WalkPhysics {
     this.planar = [];
     this.boxColliders.clear();
     this.impacts.clear();
+    if (failed) return;
     this.world.free();
     this.queue.free();
   }
