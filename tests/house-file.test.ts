@@ -36,6 +36,8 @@ describe('a house as a file for a friend', () => {
         expect(m.balconies?.length ?? 0).toBe(l.balconies?.length ?? 0);
         // every door and window is in the same wall
         expect(m.openings.map((o) => bare(m.walls.find((w) => w.id === o.wallId)))).toEqual(bare(l.openings.map((o) => l.walls.find((w) => w.id === o.wallId))));
+        // the game's own names for rooms are kept
+        expect(m.roomStyles.map((s) => s.name)).toEqual(l.roomStyles.map((s) => s.name));
         expect(getGraph(m.walls).rooms.map((r) => r.area.toFixed(1))).toEqual(getGraph(l.walls).rooms.map((r) => r.area.toFixed(1)));
       });
       // … and once more, exactly

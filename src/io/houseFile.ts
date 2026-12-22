@@ -54,7 +54,7 @@ export interface House {
 export const GIFT_NAME = 'בית במתנה';
 const LEVEL_NAMES = ['קומת קרקע', 'קומה א׳', 'קומה ב׳', 'קומה ג׳', 'קומה ד׳', 'קומה ה׳', 'קומה ו׳', 'קומה ז׳'];
 /** the names a room may have in a file: they say what it is for, never whose it is */
-const ROOM_WORDS = new Set([...ROOM_KINDS.map((k) => k.name), 'שירותים', 'מסדרון', 'מרפסת', 'סלון ומטבח', 'סלון ופינת אוכל', 'מטבח ופינת אוכל', 'חדר הורים', 'חדר אורחים', 'חדר כיתה', 'חנות']);
+const ROOM_WORDS = new Set([...ROOM_KINDS.map((k) => k.name), 'שירותים', 'מסדרון', 'מרפסת', 'סלון ומטבח', 'סלון ופינת אוכל', 'מטבח ופינת אוכל', 'חדר הורים', 'חדר אורחים', 'חדר שינה הורים', 'חדר שינה ראשי', 'חדר מגורים', 'מבואה', 'כיתה א׳', 'כיתה ב׳', 'חדר מוזיקה ומשחק', 'ספרייה', 'מרכול', 'בית קפה', 'חנות']);
 
 /** "החדר של נועה" → "חדר ילדים"; a name that says nothing about the room is left out. */
 export function plainRoomName(name: unknown): string | undefined {
