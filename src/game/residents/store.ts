@@ -4,15 +4,18 @@ import { create } from 'zustand';
 interface FamilyState {
   /** the panel is open */
   open: boolean;
+  /** a wish is being fulfilled right now (the panel stepped aside and comes back afterwards) */
+  granting: boolean;
   /** building whose new family still has to say hello (the next visit) */
   welcome: string | null;
   /** wishes and dream homes already celebrated: `building:family:wish` */
   celebrated: Set<string>;
-  set(patch: Partial<Pick<FamilyState, 'open' | 'welcome'>>): void;
+  set(patch: Partial<Pick<FamilyState, 'open' | 'granting' | 'welcome'>>): void;
 }
 
 export const useFamily = create<FamilyState>((set) => ({
   open: false,
+  granting: false,
   welcome: null,
   celebrated: new Set(),
   set: (patch) => set(patch),

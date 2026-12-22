@@ -51,12 +51,12 @@ export const fits = (facts: HouseFacts, f: Family): Happiness => happiness(facts
 /** Do what a wish needs: pick up the thing, open the furnishing of a fitting room, choose the tool… */
 export function grant(fix: WishFix): void {
   const st = useStore.getState();
-  // (on a small screen the panel would cover the plan)
-  if (window.innerWidth < 900) useFamily.getState().set({ open: false });
+  // the panel makes room for the plan, and is back when something was placed
+  if (fix.do !== 'level') useFamily.getState().set({ open: false, granting: true });
   switch (fix.do) {
     case 'item':
       st.setTool({ type: 'furniture', catalogId: fix.id });
-      st.setHint(fix.outside ? 'לחצו במקום שמתאים בגינה, מחוץ לבית' : 'לחצו במקום שמתאים בבית');
+      useProgress.getState().setFlash(fix.outside ? '👆 לחצו במקום שמתאים בגינה, מחוץ לבית' : '👆 לחצו במקום שמתאים בבית');
       break;
     case 'furnish': {
       const at = roomFor(fix.kind);
@@ -64,7 +64,6 @@ export function grant(fix: WishFix): void {
         st.setTool({ type: 'room' });
         return;
       }
-      useFamily.getState().set({ open: false });
       if (at.level !== st.levelIndex) st.setLevelIndex(at.level);
       void useFurnish.getState().open(at.point).then(() => useFurnish.getState().change({ kinds: [fix.kind] }));
       break;
@@ -124,6 +123,10 @@ function celebrate(building: string, family: Family, before: Happiness, now: Hap
   const fresh = now.states.filter((s) => s.done && !was.has(s.wish.id) && !seen.has(`${building}:${family.id}:${s.wish.id}`));
   if (!fresh.length) return;
   for (const s of fresh) seen.add(`${building}:${family.id}:${s.wish.id}`);
+  if (useFamily.getState().granting) {
+    comeBack();
+    useStore.getState().setTool({ type: 'select' });
+  }
   report('wish-granted', fresh.length);
   const dream = now.dream && !seen.has(`${building}:${family.id}`);
   if (dream) {
@@ -137,6 +140,11 @@ function celebrate(building: string, family: Family, before: Happiness, now: Hap
   useProgress.getState().setFlash(fresh.length === 1 ? `💝 משאלה התגשמה: ${fresh[0].wish.icon} ${fresh[0].wish.text}` : `💝 ${fresh.length} משאלות של ${family.name} התגשמו!`);
 }
 
+/** The panel that stepped aside is back (on a small screen its chip is enough: what was placed may still be moved). */
+function comeBack(): void {
+  useFamily.getState().set({ open: window.innerWidth >= 900, granting: false });
+}
+
 /** Follow the building being edited while its editor is open (a moment after the last change). */
 export function watchHome(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -148,12 +156,21 @@ export function watchHome(): () => void {
       if (st.scope === 'building' && st.mode !== 'walk') compute();
     }, ms);
   };
+  const settle = () => {
+    if (!useFamily.getState().granting) return;
+    setTimeout(() => {
+      if (useFamily.getState().granting && !useFurnish.getState().session && useStore.getState().tool.type === 'select') comeBack();
+    }, 700);
+  };
   compute();
   const a = useStore.subscribe((s, p) => {
+    // one thing was placed, or the tool was put away
+    if (s.tool !== p.tool && s.tool.type === 'select') settle();
     if (s.project !== p.project || s.buildingIndex !== p.buildingIndex) later(s.buildingIndex !== p.buildingIndex ? 0 : 220);
   });
   const b = useFurnish.subscribe((s, p) => {
     if (!s.session !== !p.session) later(60);
+    if (!s.session && p.session) settle();
   });
   return () => {
     if (timer) clearTimeout(timer);

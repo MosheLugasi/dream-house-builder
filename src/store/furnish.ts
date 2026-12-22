@@ -5,7 +5,7 @@
  */
 import { create } from 'zustand';
 import { audio } from '../audio';
-import { report } from '../game/progress';
+import { report, useProgress } from '../game/progress';
 import { getGraph, roomAt, styleOfRoom } from '../model/graph';
 import type { RoomKind } from '../model/home/roomKind';
 import { newId, type Building, type Project, type Vec2 } from '../model/types';
@@ -163,7 +163,7 @@ export const useFurnish = create<FurnishState>((set, get) => {
       if (st.tool.type !== 'select') st.setTool({ type: 'select' });
       const at = point ?? (st.selection?.kind === 'room' ? st.selection.point : roomsToDo()[0]);
       if (at) begin(at);
-      else st.setHint('קודם בונים חדר – ואז אפשר לרהט אותו');
+      else useProgress.getState().setFlash('קודם בונים חדר – ואז אפשר לרהט אותו');
     },
     change: (patch) => {
       const s = get().session;
