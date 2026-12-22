@@ -1101,7 +1101,7 @@ export class Engine {
     const kind = def.vehicle.kind;
     const street = !def.vehicle.aircraft && kind !== 'bicycle' && kind !== 'scooter';
     const road = street ? { on: (x: number, z: number) => this.rq.onRoad(x, z), heading: (x: number, z: number) => this.rq.headingAt(x, z) } : undefined;
-    const spot = findSpawnSpot(walk.world, { x: from.x, z: from.y, y, heading, w: def.size.w, d: def.size.d, exact, road });
+    const spot = findSpawnSpot(walk.world, { x: from.x, z: from.y, y, heading, w: def.size.w, d: def.size.d, h: def.size.h, exact, road });
     if (!spot) {
       useWalk.getState().toast('אין כאן מקום פנוי לכלי רכב 🙁');
       return null;

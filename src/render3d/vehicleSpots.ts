@@ -54,11 +54,12 @@ function isWater(world: SpotWorld, x: number, z: number, y: number): boolean {
 /**
  * Is a circle (feet at height y, body 1.4 m tall) clear of walls and solid boxes?
  * `ignore`: box ids that do not count (the vehicle itself, boxes replaced by surfaces).
+ * `tall`: the height of a vehicle, that must pass under what hangs there too (an upper floor, a gate).
  */
-export function circleFree(world: SpotWorld, x: number, z: number, r: number, y: number, ignore?: ReadonlySet<string>): boolean {
+export function circleFree(world: SpotWorld, x: number, z: number, r: number, y: number, ignore?: ReadonlySet<string>, tall = 0): boolean {
   const p = { x, y: z };
   for (const w of world.walls) {
-    if (y < w.y0 - 0.15 || y > w.y1 - 0.5) continue;
+    if (y < w.y0 - Math.max(0.15, tall) || y > w.y1 - 0.5) continue;
     if (w.openY !== undefined && Math.abs(y - w.openY) < 0.45) continue;
     const min = w.half + r;
     if (x < Math.min(w.a.x, w.b.x) - min || x > Math.max(w.a.x, w.b.x) + min) continue;
@@ -69,7 +70,7 @@ export function circleFree(world: SpotWorld, x: number, z: number, r: number, y:
     const reach = b.hw + b.hd + r;
     if (Math.abs(x - b.x) > reach || Math.abs(z - b.y) > reach) continue;
     if (b.id !== undefined && (ignore?.has(b.id) || world.surfaceOwners?.has(b.id))) continue;
-    if (y > b.y1 - 0.1 || y + 1.4 < b.y0) continue;
+    if (y > b.y1 - 0.1 || y + Math.max(1.4, tall) < b.y0) continue;
     const c = Math.cos(-b.rotation);
     const s = Math.sin(-b.rotation);
     const rx = x - b.x;
@@ -112,7 +113,7 @@ export function floorAt(world: SpotWorld, x: number, z: number, from: number, st
 }
 
 /** A vehicle footprint (heading = plan heading: +Z local points along (sin h, cos h)) as a row of circles: is it clear? */
-export function footprintFree(world: SpotWorld, x: number, z: number, heading: number, w: number, d: number, y: number, ignore?: ReadonlySet<string>): boolean {
+export function footprintFree(world: SpotWorld, x: number, z: number, heading: number, w: number, d: number, y: number, ignore?: ReadonlySet<string>, tall = 0): boolean {
   const r = Math.max(0.2, w / 2);
   const n = Math.max(1, Math.ceil(d / (r * 1.6)));
   const fx = Math.sin(heading);
@@ -122,9 +123,9 @@ export function footprintFree(world: SpotWorld, x: number, z: number, heading: n
     const t = n === 1 ? 0 : -span + (2 * span * i) / (n - 1);
     const cx = x + fx * t;
     const cz = z + fz * t;
-    if (!circleFree(world, cx, cz, r, y + 0.05, ignore)) return false;
+    if (!circleFree(world, cx, cz, r, y + 0.05, ignore, tall)) return false;
     if (isWater(world, cx, cz, y)) return false;
-    if (surfaceBlocks(world.surfaces, cx, cz, y, 0.05, 1.5)) return false;
+    if (surfaceBlocks(world.surfaces, cx, cz, y, 0.05, Math.max(1.5, tall))) return false;
   }
   return true;
 }
@@ -132,9 +133,9 @@ export function footprintFree(world: SpotWorld, x: number, z: number, heading: n
 /**
  * Room to stand and drive along a heading, from `back` behind the middle to `ahead` in front of it: a row of
  * circles that follows the ground up and down ramps, so a slope is no obstacle but a wall, a hole or a kerb
- * higher than `step` is.
+ * higher than `step` is. `tall`: the vehicle's height (a truck does not fit under every ramp).
  */
-export function driveRoom(world: SpotWorld, x: number, z: number, heading: number, w: number, back: number, ahead: number, y: number, ignore?: ReadonlySet<string>, step = 0.35): boolean {
+export function driveRoom(world: SpotWorld, x: number, z: number, heading: number, w: number, back: number, ahead: number, y: number, ignore?: ReadonlySet<string>, step = 0.35, tall = 0): boolean {
   const r = Math.max(0.2, w / 2);
   const fx = Math.sin(heading);
   const fz = Math.cos(heading);
@@ -147,8 +148,8 @@ export function driveRoom(world: SpotWorld, x: number, z: number, heading: numbe
       const next = floorAt(world, cx, cz, floor, step);
       if (floor - next > step + 0.1) return false;
       floor = next;
-      if (!circleFree(world, cx, cz, r, floor + 0.12, ignore) || isWater(world, cx, cz, floor)) return false;
-      if (surfaceBlocks(world.surfaces, cx, cz, floor, step, 1.5)) return false;
+      if (!circleFree(world, cx, cz, r, floor + 0.12, ignore, tall) || isWater(world, cx, cz, floor)) return false;
+      if (surfaceBlocks(world.surfaces, cx, cz, floor, step, Math.max(1.5, tall))) return false;
       if (t >= reach) break;
     }
   }
@@ -281,6 +282,8 @@ export function findWaterSpot(world: SpotWorld, water: (x: number, z: number) =>
 }
 
 export interface SpawnQuery {
+  /** how tall the vehicle is (a bus does not stand under a low ramp) */
+  h?: number;
   /** where the walker stands / where the player clicked */
   x: number;
   z: number;
@@ -322,7 +325,7 @@ export function findSpawnSpot(world: SpotWorld, q: SpawnQuery, maxRadius = 60): 
     const g1 = world.groundAt(x + fx * hd, z + fz * hd);
     const g2 = world.groundAt(x - fx * hd, z - fz * hd);
     if (Math.abs(g1 - ground) > 0.2 || Math.abs(g2 - ground) > 0.2) return null;
-    if (!footprintFree(world, x, z, heading, q.w + 0.3, q.d + 0.3, ground)) return null;
+    if (!footprintFree(world, x, z, heading, q.w + 0.3, q.d + 0.3, ground, undefined, q.h)) return null;
     return { x, z, y: ground, heading };
   };
   // room to drive off: a few meters ahead are free (not nose to nose with a wall)
@@ -332,7 +335,7 @@ export function findSpawnSpot(world: SpotWorld, q: SpawnQuery, maxRadius = 60): 
     const fz = Math.cos(s.heading);
     const tip = { x: s.x + fx * (hd + RUN), y: s.z + fz * (hd + RUN) };
     if (underBuilding(world, tip.x, tip.y) || wallBetween(world, { x: s.x, y: s.z }, tip, s.y)) return false;
-    return footprintFree(world, s.x + fx * (hd + RUN / 2 + 0.2), s.z + fz * (hd + RUN / 2 + 0.2), s.heading, q.w, RUN, s.y);
+    return footprintFree(world, s.x + fx * (hd + RUN / 2 + 0.2), s.z + fz * (hd + RUN / 2 + 0.2), s.heading, q.w, RUN, s.y, undefined, q.h);
   };
   /** at a place: the first heading with room ahead, else (unless `need`) the first one that fits */
   const best = (x: number, z: number, hs: number[], need: boolean): Spot | null => {

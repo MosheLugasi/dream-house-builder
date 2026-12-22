@@ -1687,7 +1687,7 @@ export class WalkController {
       const y = floorAt(world, x, z, at.y, 0.6);
       if (Math.abs(y - at.y) > 1.5) return null;
       // the vehicle itself and a car's length ahead of the bonnet
-      return driveRoom(world, x, z, heading, w + 0.1, d / 2 + 0.1, d / 2 + 3.5, y, ignore) ? y : null;
+      return driveRoom(world, x, z, heading, w + 0.1, d / 2 + 0.1, d / 2 + 3.5, y, ignore, undefined, v.def.size.h) ? y : null;
     };
     if (!away && free(at.x, at.z, phi) !== null) return null;
     const road = (x: number, z: number, y: number) => surfaceTop(world.surfaces, x, z, y + 0.1)?.s.tag === 'road' || this.groundKind?.(x, z) === 'asphalt';

@@ -6,6 +6,8 @@ import { buildRoadWorld, drawLine, raiseNodes, roadDriver, roadFaults, routesOf 
 import { lineAt } from '../src/model/roads/geometry';
 import { roadQuery, siteReach } from '../src/model/roads/query';
 import type { RoadKind } from '../src/model/roads/types';
+import type { WalkWorld } from '../src/render3d/WalkController';
+import { driveRoom } from '../src/render3d/vehicleSpots';
 import { physicsProfile } from '../src/physics/profile';
 import { addProp, setRoad } from '../src/store/actions';
 import { newProject, useStore } from '../src/store/store';
@@ -246,5 +248,14 @@ describe('a vehicle that is stuck', () => {
     d.walk.unstick();
     expect(Math.hypot(d.holder.position.x - 16, d.holder.position.z - 6.5)).toBeGreaterThan(2.5);
     d.dispose();
+  });
+
+  it('is not put under something lower than it is', () => {
+    const wall = { a: { x: -5, y: 10 }, b: { x: 5, y: 10 }, half: 0.1, y0: 3, y1: 6 };
+    const deck = { x: 0, y: 30, rotation: 0, hw: 5, hd: 2, y0: 2.4, top: 0.6 };
+    const world = { walls: [wall], boxes: [], floors: [], surfaces: [deck], groundAt: () => 0 } as unknown as WalkWorld;
+    const fits = (z: number, tall: number) => driveRoom(world, 0, z, 0, 2, 3, 6, 0, undefined, undefined, tall);
+    expect([fits(8, 1.5), fits(8, 3.3)]).toEqual([true, false]);
+    expect([fits(27, 1.5), fits(27, 2.9)]).toEqual([true, false]);
   });
 });
