@@ -62,8 +62,12 @@ function rememberedMbps(): number | null {
 
 let device: DeviceTier = 'high';
 const phone = hasDom && isPhone();
-/** until the engine knows the device and has measured the first downloads: what the browser says */
-let tier: AssetTier = hasDom ? pickAssetTier(readNetInfo(), rememberedMbps(), device, { offline: offlineTier(), phone }) : 'standard';
+/** the line as the page's own code came over it (a megabyte: enough to tell a slow one before the first model is asked for) */
+const startMbps = hasDom ? estimateThroughput(readDownloads()) ?? rememberedMbps() : null;
+/** until the engine knows the device: by that, or what the browser says */
+let tier: AssetTier = hasDom ? pickAssetTier(readNetInfo(), startMbps, device, { offline: offlineTier(), phone }) : 'standard';
+/** the engine has confirmed the tier: from now on going up needs a margin */
+let settled = false;
 const tierListeners = new Set<(t: AssetTier) => void>();
 
 /** Which downloads to use (light textures on slow connections, photographed skies on fast ones). */
@@ -100,7 +104,7 @@ export function tieredPath(path: string, t: AssetTier = tier): string {
 // ---- downloads -----------------------------------------------------------------------------------
 
 const queue = new DownloadQueue(DOWNLOAD_LIMIT[tier]);
-queue.parkFrom = parkAhead(tier, hasDom ? rememberedMbps() : null) && !offlineTier() ? PRIORITY.ahead : Infinity;
+queue.parkFrom = parkAhead(tier, startMbps) && !offlineTier() ? PRIORITY.ahead : Infinity;
 
 /**
  * Bytes to keep downloading at once: about two seconds of the line (see `DownloadQueue.bytesTarget`),
@@ -114,7 +118,7 @@ function bytesTarget(mbps: number | null, t: AssetTier): number {
 /** file sizes from the build's offline list (`src/pwa/precache.ts`); the dev server has none */
 let sizes: Record<string, [number, string]> | null = null;
 queue.sizeOf = (key) => sizes?.[tieredPath(key)]?.[0];
-queue.bytesTarget = bytesTarget(rememberedMbps(), tier);
+queue.bytesTarget = bytesTarget(startMbps, tier);
 if (hasDom && !import.meta.env?.DEV && typeof fetch === 'function') {
   fetch(new URL('offline-files.json', document.baseURI).href)
     .then((r) => (r.ok ? (r.json() as Promise<{ assets?: Record<string, [number, string]> }>) : null))
@@ -188,7 +192,8 @@ export function refreshAssetTier(): AssetTier {
       /* private mode */
     }
   }
-  const t = pickAssetTier(readNetInfo(), measured ?? rememberedMbps(), device, { current: tier, offline: offlineTier(), phone });
+  const t = pickAssetTier(readNetInfo(), measured ?? rememberedMbps(), device, { current: settled ? tier : undefined, offline: offlineTier(), phone });
+  settled = true;
   setAssetTier(t);
   return t;
 }
