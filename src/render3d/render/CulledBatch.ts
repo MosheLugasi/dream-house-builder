@@ -143,7 +143,7 @@ export class CulledBatch extends THREE.BatchedMesh {
     t._visibilityChanged = false;
   }
 
-  override onBeforeRender = (_r: THREE.WebGLRenderer, _s: THREE.Scene, camera: THREE.Camera, geometry: THREE.BufferGeometry): void => {
+  override onBeforeRender = (_r: THREE.WebGLRenderer, _s: THREE.Scene, camera: THREE.Camera, geometry: THREE.BufferGeometry, _m?: THREE.Material): void => {
     const t = this as unknown as Internals;
     if (this.mainIds) t._indirectTexture = this.mainIds;
     this.look(camera, geometry);
@@ -161,6 +161,21 @@ export class CulledBatch extends THREE.BatchedMesh {
     t._indirectTexture = this.shadowIds;
     this.look(shadowCamera, geometry);
   };
+
+  /** Draw it `layer` steps behind in depth, as `buildSite.ts#setDepthLayer` does for a mesh. */
+  pushBack(layer: number): void {
+    const cull = this.onBeforeRender;
+    this.onBeforeRender = (r, s, c, g, mat?: THREE.Material): void => {
+      cull(r, s, c, g);
+      if (!mat) return;
+      mat.polygonOffset = true;
+      mat.polygonOffsetFactor = mat.polygonOffsetUnits = layer;
+    };
+    this.onAfterRender = (_r, _s, _c, _g, mat): void => {
+      mat.polygonOffset = false;
+      mat.polygonOffsetFactor = mat.polygonOffsetUnits = 0;
+    };
+  }
 
   /** (the lists are made anew at the new size) */
   override setInstanceCount(count: number): void {

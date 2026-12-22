@@ -64,20 +64,23 @@ float cityNoise( vec2 p ) {
   return mix( mix( a, b, f.x ), mix( c, d, f.x ), f.y );
 }
 /**
- * What glass reflects in the world direction R: the scene's sky light 'env' (sampled by the caller from the
+ * What glass reflects in the world direction R: the scene's sky light 'env' (and 'around', its average on
+ * that side; both sampled by the caller from the
  * environment map) with clouds above the horizon and a skyline of other buildings (lit windows at night)
  * around it. 'seed' turns the skyline per building.
  */
-vec3 cityReflection( vec3 env, vec3 R, float glow, float seed ) {
+vec3 cityReflection( vec3 env, vec3 around, vec3 R, float glow, float seed ) {
   float lum = dot( env, vec3( 0.3, 0.59, 0.11 ) );
+  // (the sky picture is dark below the horizon: what stands there is lit by the sky and the sun like anything else)
+  float lit = max( lum, dot( around, vec3( 0.3, 0.59, 0.11 ) ) * 0.8 );
   float az = ( atan( R.z, R.x ) + seed * 6.2832 ) * 9.0;
   float cell = floor( az );
   float hgt = 0.015 + 0.22 * cityH( cell * 1.7 + 0.3 ) * cityH( cell * 0.31 + 3.0 );
   // (a flat mirror shows the grid as finely as a direct view would: several pixels a window)
   vec2 wc = vec2( az * 5.0, R.y * 90.0 );
   if ( R.y < hgt && R.y > -0.06 ) {
-    // a reflected building: grey (the sky picture is brown below the horizon), darker than the sky, a grid of windows
-    vec3 b = mix( lum * vec3( 0.97, 1.0, 1.05 ), env, 0.12 ) * ( 0.5 + 0.35 * cityH( cell * 3.1 + 1.0 ) );
+    // a reflected building: grey, darker than the sky, a grid of windows
+    vec3 b = lit * vec3( 0.98, 1.0, 1.03 ) * ( 0.5 + 0.4 * cityH( cell * 3.1 + 1.0 ) );
     vec2 wf = fract( wc );
     float win = step( 0.3, wf.x ) * step( 0.35, wf.y );
     b *= 1.0 - 0.3 * win * ( 1.0 - glow );
@@ -92,7 +95,7 @@ vec3 cityReflection( vec3 env, vec3 R, float glow, float seed ) {
     return mix( env, vec3( max( lum * 1.6, 0.0 ) ) + env * 0.25, c );
   }
   // below the skyline: the streets and roofs of the city, darker than the hazy horizon
-  return mix( env, vec3( lum ) * vec3( 0.42, 0.44, 0.43 ), smoothstep( -0.04, -0.2, R.y ) );
+  return mix( env, vec3( lit ) * vec3( 0.42, 0.44, 0.43 ), smoothstep( -0.04, -0.2, R.y ) );
 }
 `;
 
@@ -354,7 +357,7 @@ if ( cityGlass > 0.001 ) {
     cityEnv = getIBLRadiance( geometryViewDir, geometryNormal, 0.05 ) * 1.6;
     cityWallEnv = getIBLRadiance( geometryViewDir, geometryNormal, 0.9 ) * 0.35;
   #endif
-  vec3 cityRef = cityReflection( cityEnv, cityRw, cityGlow, cityBSeed );
+  vec3 cityRef = cityReflection( cityEnv, cityWallEnv / 0.35, cityRw, cityGlow, cityBSeed );
   float cityRz = dot( cityRw, cityNw );
   if ( cityReveal > 0.0 && cityRz > 0.01 ) {
     vec2 cityEx = cityOpen.xy + vec2( dot( cityRw, cityTw ), cityRw.y ) / cityRz * cityReveal;

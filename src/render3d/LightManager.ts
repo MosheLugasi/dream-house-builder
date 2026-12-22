@@ -46,7 +46,7 @@ interface Slot {
 const DAY_SCALE = 0.025;
 const NIGHT_SCALE = 0.075;
 /** street lamps (they reach further than any room) burn this much brighter than their catalog intensity */
-const STREET = 3.6;
+const STREET = 5.5;
 /** what a lamp's catalog intensity comes to at night (see `strength` in `update`) */
 export const nightPower = (s: Pick<LampSource, 'intensity' | 'distance'>): number => s.intensity * NIGHT_SCALE * (s.distance > 15 ? STREET : 1);
 

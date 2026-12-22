@@ -489,6 +489,9 @@ export class RoadView {
     this.fixtures.push({ id:box.id!,def,holder,size:{ w:box.hw*2,d:box.hd*2,h:box.y1-box.y0 } });
   }
   private treeIds: string[] = [];
+  /** the tiles of road and sidewalk, and those the static batches draw */
+  private tiles: THREE.Group | null = null;
+  private tileIds: string[] = [];
   private glow: THREE.Points | null = null;
   private owned: THREE.Material[] = [];
   private ownGeoms: THREE.BufferGeometry[] = [];
@@ -520,12 +523,34 @@ export class RoadView {
       if (FLAT_ROAD.has(m.name) || m.name === 'pavers') setDepthLayer(m, DEPTH_LAYER.road);
     });
     this.group.add(roads);
+    this.tiles = roads;
     this.details = new StreetDetails(q);
     this.group.add(this.details.group);
     this.furniture = roadFurniture(q);
     this.buildFurniture(this.furniture);
     this.night = -1;
     return true;
+  }
+
+  /**
+   * Walking: the streets' tiles (a few meshes each, ~200 draw calls in every view) are drawn through the
+   * static batches. Not while editing, where every change of a street builds them all again.
+   */
+  batch(on: boolean): void {
+    const b = itemBatches.current;
+    if (!b || !this.tiles || on === !!this.tileIds.length) return;
+    if (on) {
+      for (const t of this.tiles.children) {
+        const id = `street:${t.name}`;
+        b.add(id, t);
+        this.tileIds.push(id);
+      }
+    } else this.unbatch();
+  }
+
+  private unbatch(): void {
+    for (const id of this.tileIds) itemBatches.current?.remove(id);
+    this.tileIds = [];
   }
 
   private buildFurniture(f: RoadFurniture): void {
@@ -750,6 +775,8 @@ export class RoadView {
     this.details = undefined;
     for (const id of this.treeIds) itemBatches.current?.remove(id);
     this.treeIds = [];
+    this.unbatch();
+    this.tiles = null;
     this.fixtures.length = 0;
     this.anchors.clear();
     this.boxes = [];

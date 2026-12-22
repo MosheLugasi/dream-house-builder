@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { batchStats, CulledBatch } from '../src/render3d/render/CulledBatch';
+import { FarGlass } from '../src/render3d/render/FarGlass';
+import { setDepthLayer } from '../src/render3d/buildSite';
+import { StaticBatches } from '../src/render3d/StaticBatches';
+import { ChunkPool } from '../src/render3d/terrain/ChunkPool';
+import { chunkGeometry, TerrainView } from '../src/render3d/terrain/TerrainView';
+import { sampleProject } from '../src/model/neighborhood';
+import { roadQuery } from '../src/model/roads/query';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const camAt = (x: number, z: number, to: THREE.Vector3): THREE.PerspectiveCamera => {
@@ -98,4 +105,107 @@ describe('a batch that culls its instances cheaply', () => {
     expect(own.sees(cam, true)).toBe(true);
     own.dispose();
   });
+});
+
+describe('many things in one draw call', () => {
+  it('window glass is drawn together from a distance, and by itself close by', () => {
+    const mat = new THREE.MeshPhysicalMaterial({ transparent: true });
+    const list = [10, 20, 60, 200, 900].map((x) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1.2, 0.02), mat);
+      m.position.x = x;
+      m.updateMatrixWorld();
+      return { obj: m, r: 0.8, minDist: 50, center: m.position.clone() };
+    });
+    const f = new FarGlass();
+    f.set(list);
+    expect(f.group.children).toHaveLength(1);
+    const b = f.group.children[0] as unknown as THREE.BatchedMesh;
+    const own = (): boolean[] => list.map((e) => e.obj.visible);
+    const drawn = (): boolean[] => list.map((_, i) => b.getVisibleAt(i));
+    f.update(new THREE.Vector3(), 0.002);
+    expect(own()).toEqual([true, true, false, false, false]);
+    expect(drawn()).toEqual([false, false, true, true, false]);
+    f.update(new THREE.Vector3(60, 0, 0), 0.002);
+    expect(own()).toEqual([false, false, true, false, false]);
+    // (the same list again changes nothing; none gives every pane back)
+    f.set(list);
+    expect(drawn()).toEqual([true, true, false, true, false]);
+    f.set(null);
+    expect(own()).toEqual([true, true, true, true, true]);
+    expect(f.group.children).toHaveLength(0);
+  });
+
+  it('thin layers on the ground keep their depth offset in the static batches', () => {
+    const scene = new THREE.Scene();
+    const b = new StaticBatches();
+    scene.add(b.group);
+    const tile = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial();
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(9, 9), mat);
+    const curb = new THREE.Mesh(new THREE.PlaneGeometry(9, 1), mat);
+    setDepthLayer(road, 2);
+    tile.add(road, curb);
+    scene.add(tile);
+    scene.updateMatrixWorld();
+    b.add('t', tile);
+    expect(road.visible || curb.visible).toBe(false);
+    expect(b.group.children).toHaveLength(2);
+    const seen = (b.group.children as THREE.BatchedMesh[]).map((m) => {
+      m.onBeforeRender(null as any, scene, camAt(0, 0, new THREE.Vector3(1, 0, 0)), m.geometry, mat, null as any);
+      const at = mat.polygonOffset ? mat.polygonOffsetFactor : 0;
+      m.onAfterRender(null as any, scene, null as any, m.geometry, mat, null as any);
+      return at;
+    });
+    expect(seen.sort()).toEqual([0, 2]);
+    expect(mat.polygonOffset).toBe(false);
+  });
+
+  it('terrain chunks take turns in the slots of a pool', () => {
+    const n = 4;
+    const geo = (x: number): THREE.BufferGeometry => {
+      const V = (n + 1) ** 2;
+      const nrm = new Float32Array(V * 3).map((_, i) => (i % 3 === 1 ? 1 : 0));
+      return chunkGeometry(x, 0, n, new Float32Array(V).fill(x), nrm, new Uint8Array(V * 8), 2);
+    };
+    const p = new ChunkPool(2, (n + 1) ** 2 + 8 * n, 6 * n * n + 24 * n, new THREE.MeshStandardMaterial(), 2);
+    const a = p.put(geo(0));
+    const b = p.put(geo(64));
+    expect([a, b, p.put(geo(128))]).toEqual([0, 1, -1]);
+    p.drop(a);
+    expect(p.shown).toBe(1);
+    expect(p.put(geo(128))).toBe(a);
+    expect(p.shown).toBe(2);
+    const at = p.mesh.geometry.attributes.position;
+    expect(at.getX(0)).toBe(128);
+    p.show(a, false);
+    p.show(b, false);
+    expect(p.mesh.visible).toBe(false);
+  });
+
+  it('the open country is drawn in two calls, and nothing is lost on the way round it', () => {
+    const q = roadQuery(sampleProject().site);
+    expect(q.terrain).toBeTruthy();
+    const v = new TerrainView();
+    // (no pictures and no trees here)
+    (v as any).mat.sync = () => {};
+    v.forest.update = v.forest.setField = (() => {}) as any;
+    v.setField(Object.create(q.terrain!, { lakes: { value: [] }, streams: { value: [] } }));
+    const meshes = (): CulledBatch[] => v.group.children.filter((m) => /^terrain-(fine|coarse)/.test(m.name)) as unknown as CulledBatch[];
+    const count = (): number => {
+      let k = 0;
+      for (const m of meshes()) for (let i = 0; i < m.instanceCount; i++) if (m.getVisibleAt(i)) k++;
+      return k;
+    };
+    v.update(new THREE.Vector3(-300, 5, -760), 'grass', 1e9);
+    const all = count();
+    expect(all).toBeGreaterThan(200);
+    expect(meshes()).toHaveLength(2);
+    expect(meshes().some((m) => m.castShadow)).toBe(true);
+    for (const [x, z] of [[600, 600], [0, 0], [-700, 300], [-300, -760]]) {
+      v.update(new THREE.Vector3(x, 5, z), 'grass', 1e9);
+      v.update(new THREE.Vector3(x, 5, z), 'grass', 1e9);
+      expect(count()).toBe(all);
+    }
+    v.dispose();
+  }, 60000);
 });

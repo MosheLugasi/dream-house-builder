@@ -81,6 +81,8 @@ export function visibleAreas(site: Site): { finish: string; rects: Rect[] }[] {
  */
 export function setDepthLayer(mesh: THREE.Mesh, layer: number): void {
   if (layer <= 0) return;
+  // (the static batches draw such meshes too, with the same offset)
+  mesh.userData.depthLayer = layer;
   mesh.onBeforeRender = (_r, _s, _c, _g, material) => {
     material.polygonOffset = true;
     material.polygonOffsetFactor = layer;

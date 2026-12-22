@@ -14,6 +14,7 @@ import { addTime, endFrame, lap, stamp, systemTimes } from './render/frameStats'
 import { PerfMonitor, type PerfSnapshot } from './render/perfMonitor';
 import { GpuTimer } from './render/gpuTimer';
 import { cullTheta, FarCuller, type CullEntry } from './render/farCull';
+import { FarGlass } from './render/FarGlass';
 import { farProxyFor, farProxyMaterial } from './render/farProxy';
 import { shadowEvery, sunShadowBias, viewWide } from './render/viewRange';
 import { QUALITY_STEPS } from './render/AdaptiveQuality';
@@ -233,6 +234,7 @@ export class Engine {
   private gpuTimer: GpuTimer;
   /** placed vehicles, rides, pets and stars far away are not drawn (render/farCull.ts) */
   private farCull = new FarCuller();
+  private farGlass = new FarGlass();
   private farDirty = true;
   /** the buildings' window panes (null: the buildings changed) */
   private farPanes: CullEntry[] | null = null;
@@ -292,7 +294,7 @@ export class Engine {
     useQualityInfo.setState({ device: this.deviceTier });
     this.warm = new ShaderWarmup(renderer);
     // (a far stand-in's shader is prepared before it is drawn, like any new object)
-    this.farCull.onCreate = (m) => this.warm.hold(m);
+    this.farCull.onCreate = this.farGlass.onCreate = (m) => this.warm.hold(m);
     // (what appears near the camera – the walker, a summoned car – is prepared before the rest)
     this.warm.focus = this.camera.position;
     // a finish got its full-resolution or photographic textures (in an idle slot / when the pictures
@@ -338,7 +340,7 @@ export class Engine {
     itemBatches.current = this.batches;
     // (a new batch waits hidden until its shader is ready, like any other new object)
     this.batches.onCreate = (bm) => this.warm.hold(bm);
-    this.scene.add(this.batches.group);
+    this.scene.add(this.batches.group, this.farGlass.group);
     this.scene.onBeforeRender = (_r, _s, camera) => {
       this.batches.sync(camera);
       this.batches.beginRender();
@@ -568,6 +570,7 @@ export class Engine {
     this.batches.dispose();
     this.realism.dispose();
     this.farCull.clear();
+    this.farGlass.clear();
     this.gpuTimer.dispose();
     this.renderer.dispose();
     el.remove();
@@ -695,6 +698,7 @@ export class Engine {
     const ground = walking && this.flight.active ? (this.flight.state?.groundY ?? 0) : this.walk.y;
     const theta = cullTheta({ quality: this.quality, view: budget.view, height: walking ? cam.y - ground : 0, speed: walking ? this.camSpeed : 0 });
     this.farCull.update(cam, theta, 0.34, 150, budget.view);
+    this.farGlass.update(cam, theta);
   }
 
   /** The far-away vehicles, rides, pets (placed props the batches do not draw) and the walk-mode stars. */
@@ -726,7 +730,8 @@ export class Engine {
         panes.push({ obj: m, r: Math.max(0.4, sphere.radius), minDist: 50, center: sphere.center });
       });
     }
-    for (const p of this.farPanes) list.push(p);
+    // (walking: drawn together from a distance, render/FarGlass.ts)
+    if (this.mode !== 'walk') for (const p of this.farPanes) list.push(p);
     if (this.mode === 'walk') {
       // (stars are small but should be seen from a distance: never hidden nearer than 110 m)
       for (const o of this.stars.group.children) list.push({ obj: o, r: 0.35, minDist: 110 });
@@ -743,6 +748,7 @@ export class Engine {
     }
     this.farSummoned = this.summoner.vehicle?.holder ?? null;
     this.farCull.set(list);
+    this.farGlass.set(this.mode === 'walk' ? this.farPanes : null);
   }
 
   // ---- run loop ------------------------------------------------------------------------------
@@ -1650,6 +1656,7 @@ export class Engine {
       changed = true;
     }
     if (this.roadView.update(project.site)) changed = true;
+    this.roadView.batch(walking);
     // the open country: its field follows the terrain and the flat ground the town keeps clear of it
     this.rq.setTerrain(project.site);
     const terrainMoved = this.rq.terrain !== this.terrainField;

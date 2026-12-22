@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CHUNK_N, TERRAIN_CHUNK, lakeDist, type TerrainField } from '../../model/terrain/field';
 import { waterMaterial } from '../effects';
-import { setDepthLayer } from '../buildSite';
+import { ChunkPool } from './ChunkPool';
 import { TerrainMaterial } from './TerrainMaterial';
 import { FOREST_RANGES, TerrainForest } from './TerrainForest';
 
@@ -14,6 +14,7 @@ import { FOREST_RANGES, TerrainForest } from './TerrainForest';
  *  - Every such chunk first gets a light far mesh (8 m quads), then – near the camera – the fine one
  *    the game's heights come from (2 m quads, `TerrainField.chunk`). Skirts hide the cracks where two
  *    levels meet. The work is spread over the frames (`update(…, budgetMs)`), nearest chunks first.
+ *  - The chunks of a level are drawn with one draw call (`ChunkPool`).
  *  - The terrain is drawn a little behind the ground areas and roads in depth (like the ground plane),
  *    so level ground areas and streets always win where they meet.
  */
@@ -21,16 +22,23 @@ import { FOREST_RANGES, TerrainForest } from './TerrainForest';
 const COARSE_N = 8;
 /** fine meshes within this distance of the camera (m) */
 const FINE_R = { low: 150, normal: 230 } as const;
+/** … and dropped this much farther away */
+const FINE_KEEP = 140;
 const DEPTH = 2.5;
+/** vertices and indices of a chunk of n × n quads (with its skirts: see `chunkGeometry`) */
+const vertsOf = (n: number): number => (n + 1) ** 2 + 8 * n;
+const indicesOf = (n: number): number => 6 * n * n + 24 * n;
 
 interface ChunkView {
   ci: number;
   cj: number;
   cx: number;
   cz: number;
-  coarse: THREE.Mesh | null;
-  fine: THREE.Mesh | null;
+  /** slots in the pools (null: not built yet, FLAT: nothing to draw) */
+  coarse: number | null;
+  fine: number | null;
 }
+const FLAT = -1;
 
 /** A grid mesh of a chunk (n × n quads, positions in site coordinates) with skirts round its edges. */
 export function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array, nrm: Float32Array, w: Uint8Array, skirt: number): THREE.BufferGeometry {
@@ -113,6 +121,7 @@ export function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array
 /** The water surfaces: one shape per lake (islands cut out), a ribbon per stream following its level. */
 function waterMeshes(field: TerrainField): THREE.Mesh[] {
   const out: THREE.Mesh[] = [];
+  if (!field.lakes.length && !field.streams.length) return out;
   const mat = waterMaterial();
   for (const l of field.lakes) {
     const shape = new THREE.Shape(l.poly.map((p) => new THREE.Vector2(p.x, p.y)));
@@ -195,6 +204,8 @@ export class TerrainView {
   private field: TerrainField | null = null;
   private readonly mat = new TerrainMaterial();
   private chunks: ChunkView[] = [];
+  private coarse: ChunkPool | null = null;
+  private fine: ChunkPool | null = null;
   private water: THREE.Mesh[] = [];
   readonly forest = new TerrainForest();
   private quality: 'low' | 'normal' = 'normal';
@@ -247,13 +258,12 @@ export class TerrainView {
   }
 
   private clear(): void {
-    for (const c of this.chunks) {
-      for (const m of [c.coarse, c.fine]) {
-        if (!m) continue;
-        this.group.remove(m);
-        m.geometry.dispose();
-      }
+    for (const p of [this.coarse, this.fine]) {
+      if (!p) continue;
+      this.group.remove(p.mesh);
+      p.dispose();
     }
+    this.coarse = this.fine = null;
     this.chunks = [];
     for (const m of this.water) {
       this.group.remove(m);
@@ -262,24 +272,31 @@ export class TerrainView {
     this.water = [];
   }
 
-  private mesh(c: ChunkView, fine: boolean): THREE.Mesh | null {
+  private pool(fine: boolean): ChunkPool {
+    const have = fine ? this.fine : this.coarse;
+    if (have) return have;
+    const n = fine ? CHUNK_N : COARSE_N;
+    // (as many fine chunks as there can be within their range at the best quality, wherever the camera is)
+    const r = FINE_R.normal + FINE_KEEP + TERRAIN_CHUNK;
+    const cap = fine ? Math.min(this.chunks.length, Math.ceil((Math.PI * r * r) / TERRAIN_CHUNK ** 2)) : this.chunks.length;
+    const p = new ChunkPool(cap, vertsOf(n), indicesOf(n), this.mat.material, DEPTH);
+    p.mesh.name = fine ? 'terrain-fine' : 'terrain-coarse';
+    this.group.add(p.mesh);
+    if (fine) this.fine = p;
+    else this.coarse = p;
+    return p;
+  }
+
+  private build(c: ChunkView, fine: boolean): number {
     const f = this.field!;
     let data;
     if (fine) {
       const ch = f.chunk(c.ci, c.cj);
       data = { h: ch.h, nrm: ch.nrm, w: ch.w, flat: ch.flat };
     } else data = f.sampleChunk(c.ci, c.cj, COARSE_N);
-    if (data.flat) return null;
+    if (data.flat) return FLAT;
     const n = fine ? CHUNK_N : COARSE_N;
-    const g = chunkGeometry(c.ci * TERRAIN_CHUNK, c.cj * TERRAIN_CHUNK, n, data.h, data.nrm, data.w, fine ? 1.2 : 5);
-    const m = new THREE.Mesh(g, this.mat.material);
-    m.name = fine ? 'terrain-fine' : 'terrain-coarse';
-    m.receiveShadow = true;
-    m.castShadow = fine;
-    setDepthLayer(m, DEPTH);
-    m.matrixAutoUpdate = false;
-    this.group.add(m);
-    return m;
+    return this.pool(fine).put(chunkGeometry(c.ci * TERRAIN_CHUNK, c.cj * TERRAIN_CHUNK, n, data.h, data.nrm, data.w, fine ? 1.2 : 5));
   }
 
   /**
@@ -316,33 +333,29 @@ export class TerrainView {
         this.building = true;
         break;
       }
-      if (d < fineR && !c.fine) {
-        c.fine = this.mesh(c, true);
-        if (!c.fine) c.fine = c.coarse ?? null;
+      if (d < fineR && c.fine === null) {
+        c.fine = this.build(c, true);
         this.changed = true;
-      } else if (!c.coarse) {
-        c.coarse = this.mesh(c, false);
+      } else if (c.coarse === null) {
+        c.coarse = this.build(c, false);
         this.changed = true;
-        if (!c.coarse) c.coarse = new THREE.Mesh(); // (flat after all: nothing to draw)
       }
     }
+    let nearest = Infinity;
     for (const { c, d } of order) {
       // fine meshes far behind are dropped again (memory); the far mesh stands in
-      if (c.fine && c.fine !== c.coarse && d > fineR + 140) {
-        this.group.remove(c.fine);
-        c.fine.geometry.dispose();
+      if (c.fine !== null && d > fineR + FINE_KEEP) {
+        if (c.fine !== FLAT) this.fine!.drop(c.fine);
         c.fine = null;
       }
-      const useFine = !!c.fine && d < fineR + 40;
-      if (c.fine && c.fine.visible !== useFine) {
-        c.fine.visible = useFine;
-        this.changed = true;
-      }
-      if (c.coarse && c.coarse !== c.fine && c.coarse.visible !== !useFine) {
-        c.coarse.visible = !useFine;
-        this.changed = true;
-      }
+      const has = c.fine !== null && c.fine !== FLAT;
+      const useFine = has && d < fineR + 40;
+      if (has && this.fine!.show(c.fine!, useFine)) this.changed = true;
+      if (useFine) nearest = Math.min(nearest, d);
+      if (c.coarse !== null && c.coarse !== FLAT && this.coarse!.show(c.coarse, !useFine)) this.changed = true;
     }
+    // (hills throw shadows only where there are any near)
+    if (this.fine) this.fine.mesh.castShadow = nearest < 90;
     this.forest.update(camera, Math.max(1, budgetMs * 0.5));
   }
 

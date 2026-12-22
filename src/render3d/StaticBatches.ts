@@ -187,7 +187,7 @@ const _v = new THREE.Vector3();
 const _c = new THREE.Color();
 
 /** Attribute layout of a geometry (a batch can only hold geometries with the same one). */
-function layout(g: THREE.BufferGeometry): string {
+export function layout(g: THREE.BufferGeometry): string {
   // (geometries without an index get a trivial one: both kinds share batches)
   return Object.keys(g.attributes)
     .sort()
@@ -200,7 +200,7 @@ function layout(g: THREE.BufferGeometry): string {
 
 /** The geometry as a batch takes it: with an index (a trivial one when it has none), shared per source. */
 const indexed = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
-function withIndex(g: THREE.BufferGeometry): THREE.BufferGeometry {
+export function withIndex(g: THREE.BufferGeometry): THREE.BufferGeometry {
   if (g.index) return g;
   let w = indexed.get(g);
   if (!w) {
@@ -224,7 +224,8 @@ function batchable(m: THREE.Mesh): boolean {
   if (mat.transparent || mat.blending !== THREE.NormalBlending || m.renderOrder !== 0) return false;
   if (m.customDepthMaterial || m.customDistanceMaterial) return false;
   // a mesh with its own render hook (rides that tick while on screen, vehicle lamps…) must keep rendering
-  if (m.onBeforeRender !== DEFAULT_ON_BEFORE_RENDER || m.onAfterRender !== DEFAULT_ON_AFTER_RENDER) return false;
+  // (but for the depth offset of thin layers on the ground, which the batch applies itself: buildSite.ts#setDepthLayer)
+  if (m.userData.depthLayer === undefined && (m.onBeforeRender !== DEFAULT_ON_BEFORE_RENDER || m.onAfterRender !== DEFAULT_ON_AFTER_RENDER)) return false;
   const g = m.geometry;
   // (draw groups do not matter with a single material: the batch draws the whole geometry)
   if (!g.attributes.position || Object.keys(g.morphAttributes).length) return false;
@@ -317,11 +318,11 @@ export class StaticBatches {
   /** merge materials that differ only in colour (off: one batch per material, as before) */
   mergeColors = true;
   /** things standing still close by are looked at this often (frames); what the eye is right beside, always */
-  naps = 3;
+  naps = 4;
   /** items farther than this (m, beyond their reach) are followed a slice per frame */
   nearDistance = 70;
   /** … in this many slices */
-  slices = 6;
+  slices = 8;
   /** a member's material is compared with its batch's this often (frames): a lamp glows a few frames late at most */
   lookEvery = 4;
   private frame = 0;
@@ -415,7 +416,8 @@ export class StaticBatches {
 
   private batchFor(mesh: THREE.Mesh, material: THREE.Material): Batch {
     const mkey = this.mergeColors ? materialKey(material) : material.uuid;
-    const rest = `|${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}|${layout(mesh.geometry)}`;
+    const layer = (mesh.userData.depthLayer as number | undefined) ?? 0;
+    const rest = `|${mesh.castShadow ? 1 : 0}${mesh.receiveShadow ? 1 : 0}${layer ? `d${layer}` : ''}|${layout(mesh.geometry)}`;
     const key = mkey + rest;
     let b = this.batches.get(key);
     if (!b) {
@@ -431,6 +433,7 @@ export class StaticBatches {
       bm.boundingSphere = sphere;
       bm.perObjectFrustumCulled = true;
       bm.sortObjects = false;
+      if (layer) bm.pushBack(layer);
       bm.name = `batch:${material.name || material.type}`;
       const merged = mkey !== material.uuid;
       b = { key, sphere, casts: mesh.castShadow, huge: false, seen: 0, seenBySphere: 0, rest, mesh: bm, geos: new Map(), vcap: verts, icap: index, merged, rep: (material as THREE.MeshStandardMaterial).color?.clone() ?? new THREE.Color(1, 1, 1), insts: new Set(), looks: new Map(), shown: 0 };
@@ -860,7 +863,7 @@ export class StaticBatches {
       this.measure(item);
     }
     const lively = this.frame < item.lively;
-    const every = reach <= near * 0.12 ? 1 : lively ? (reach <= near * 2 ? 1 : 2) : reach <= near * 0.4 ? this.naps : reach <= near ? this.naps + 1 : reach <= near * 2 ? this.slices : this.slices * 2;
+    const every = reach <= near * 0.12 ? 1 : lively ? (reach <= near * 2 ? 1 : 2) : reach <= near * 0.4 ? this.naps : reach <= near ? this.naps + 2 : reach <= near * 2 ? this.slices : this.slices * 2;
     item.nap.rest(every);
     // (close by, something may be put into it at any time: a flame, a stream of water)
     item.nap.hush(!item.own && reach > near * 0.4);
