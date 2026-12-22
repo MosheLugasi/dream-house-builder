@@ -1,5 +1,6 @@
 import { FURNITURE, getFurniture, resolveColors } from '../catalog';
 import { buildForWarmup } from '../catalog/items/_vehicleModels';
+import { isRoadCar } from '../catalog/items/roadCarIds';
 import { placedSize } from '../catalog/placed';
 import { finishes } from '../materials/finishes';
 import { holdDownloadsFor } from '../assets/loader';
@@ -39,8 +40,12 @@ export function takePrebuilt(key: string): Object3D | undefined {
  */
 export class Prebuilder {
   private queue: Job[] = [];
-  /** the vehicles' first builds (listVehicles), done before anything else */
+  /** the vehicles' first builds (listVehicles) */
   private vehicles: Job[] = [];
+  /** … and those of the detailed road cars, only in the editor's idle time: walk mode does not wait for them */
+  private detailed: Job[] = [];
+  /** detailed road cars built once (their bodies are laid out: building one again takes no time) */
+  readonly laidOut = new Set<string>();
   private vehiclesListed = false;
   private seen = new Set<string>();
   private handle = 0;
@@ -116,19 +121,23 @@ export class Prebuilder {
   }
 
   /**
-   * List every vehicle once, ahead of the project's items: walk mode builds them all for their shaders
-   * (render3d/vehicleWarmup.ts), and the detailed cars' first build lays out their bodies (200–500 ms
-   * each; later builds reuse that). Done in the editor's first idle seconds – or, if walk mode comes first,
-   * while it prepares (`buildVehicles`) – it is no hitch while walking, driving or flying.
+   * List every vehicle once: walk mode builds them all for their shaders (render3d/vehicleWarmup.ts), and a
+   * first build takes some time. Done in the editor's idle time – or, if walk mode comes first, while it
+   * prepares (`buildVehicles`) – it is no hitch while walking, driving or flying. The five detailed road cars
+   * take 200–700 ms each to lay out their bodies (later builds reuse that), together most of what a slow
+   * computer waited for at the door: walk mode opens without them, and one that was never laid out is when
+   * it is first needed – in the vehicle picker, or placed in the project.
    */
   listVehicles(): void {
     if (this.vehiclesListed) return;
     this.vehiclesListed = true;
     for (const def of FURNITURE) {
       if (!def.vehicle) continue;
-      this.vehicles.push(() => {
+      const detailed = isRoadCar(def.id);
+      (detailed ? this.detailed : this.vehicles).push(() => {
         try {
           buildForWarmup(() => def.build({ colors: resolveColors(def) }));
+          if (detailed) this.laidOut.add(def.id);
         } catch {
           /* reported when it is summoned */
         }
@@ -166,12 +175,13 @@ export class Prebuilder {
     return this.queue.length;
   }
 
+  /** (what every 3D view needs first) */
   private next(): Job | undefined {
-    return this.vehicles.shift() ?? this.queue.shift();
+    return this.queue.shift() ?? this.vehicles.shift() ?? this.detailed.shift();
   }
 
   private get left(): number {
-    return this.vehicles.length + this.queue.length;
+    return this.vehicles.length + this.queue.length + this.detailed.length;
   }
 
   /** Run jobs for at most `budgetMs` (or until the queue is empty); returns the jobs left. */
