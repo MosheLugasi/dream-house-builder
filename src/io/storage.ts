@@ -33,8 +33,8 @@ const TAB = Math.random().toString(36).slice(2, 10);
 let revCounter = 0;
 /** project id → the revision this tab last loaded or wrote */
 const knownRev = new Map<string, string | undefined>();
-/** project objects whose content is exactly what storage holds (no need to save them again) */
-const stored = new WeakSet<object>();
+/** project id → the project object whose content is exactly what this tab last loaded or wrote (undo brings back older ones) */
+const stored = new Map<string, Project>();
 
 function storage(): Storage | null {
   try {
@@ -117,9 +117,9 @@ export function storedRev(id: string): string | undefined {
   return revOf(storage()?.getItem(projectKey(id)) ?? null).rev;
 }
 
-/** True when this exact project object was loaded from or written to storage by this tab. */
+/** True when this exact project object is what this tab last loaded from or wrote to storage. */
 export function isStored(project: Project): boolean {
-  return stored.has(project);
+  return stored.get(project.id) === project;
 }
 
 /** Does the browser hold another version of this project (worked on since a backup of it was made)? */
@@ -151,7 +151,7 @@ export function lostOwnSave(id: string, base: string | undefined): boolean {
 
 function remember(project: Project, rev: string | undefined): void {
   knownRev.set(project.id, rev);
-  stored.add(project);
+  stored.set(project.id, project);
   tabStorage()?.setItem(CURRENT_KEY, project.id);
 }
 
@@ -252,6 +252,7 @@ export function deleteProject(id: string): void {
   s.setItem(INDEX_KEY, JSON.stringify(readIndex(s).filter((m) => m.id !== id)));
   if (s.getItem(CURRENT_KEY) === id) s.removeItem(CURRENT_KEY);
   knownRev.delete(id);
+  stored.delete(id);
 }
 
 /**

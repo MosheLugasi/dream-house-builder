@@ -362,7 +362,7 @@ export class Residents {
   private taken(s: Spot, by?: Person): boolean {
     for (const p of this.people) {
       if (p === by) continue;
-      for (const q of [p.spot, p.goal]) if (q && q !== 'about' && (q.key === s.key || (q.floor === s.floor && Math.hypot(q.p.x - s.p.x, q.p.y - s.p.y) < 0.45))) return true;
+      for (const q of [p.spot, p.goal]) if (q && q !== 'about' && (q.key === s.key || (q.floor === s.floor && Math.abs(q.seatHeight - s.seatHeight) < 0.6 && Math.hypot(q.p.x - s.p.x, q.p.y - s.p.y) < 0.45))) return true;
     }
     return !!s.seat && this.host.walk.seat === s.seat;
   }
@@ -932,10 +932,10 @@ export class Residents {
   }
 
   /** (scripted checks) who does what, where */
-  debug(): { family: string | null; people: Array<{ id: string; state: string; doing: string | null; x: number; y: number; h: number; floor: number }>; spots: Record<string, number> } {
+  debug(): { family: string | null; people: Array<{ id: string; state: string; doing: string | null; x: number; y: number; h: number; floor: number; up: number }>; spots: Record<string, number> } {
     return {
       family: this.home?.family.id ?? null,
-      people: this.people.map((p) => ({ id: p.m.id, state: p.state, doing: p.doing, x: p.x, y: p.y, h: p.h, floor: p.floor })),
+      people: this.people.map((p) => ({ id: p.m.id, state: p.state, doing: p.doing, x: p.x, y: p.y, h: p.h, floor: p.floor, up: p.spot?.seatHeight ?? 0 })),
       spots: Object.fromEntries([...(this.home?.spots ?? [])].map(([k, v]) => [k, v.length])),
     };
   }

@@ -115,6 +115,22 @@ describe('what one can do with the items (walk mode)', () => {
     expect(run).toBeGreaterThan(300);
   }, 120_000);
 
+  it('both beds of a bunk bed can be chosen', () => {
+    const def = FURNITURE.find((d) => d.id === 'bunk-bed')!;
+    const { interactions, walk } = alone(def);
+    walk.world.seats = seatsOf(def, 0, 0, 0, 0, 0, 'it');
+    const heights = ['למטה', 'למעלה'].map((where) => {
+      walk.teleport({ x: 0.95, y: 0.1 }, 0, 0);
+      const c = (interactions as unknown as { buildChoices(): Array<{ label: string; run(): void }> }).buildChoices().find((x) => x.label.includes(`לשכב ${where}`));
+      c?.run();
+      const h = walk.seat?.height ?? 0;
+      walk.standUp();
+      return h;
+    });
+    expect(heights[0]).toBeGreaterThan(0.3);
+    expect(heights[1]).toBeGreaterThan(heights[0] + 0.6);
+  });
+
   it('getting up from a seat or a bed along a wall never ends behind the wall', () => {
     const wrong = new Set<string>();
     let sat = 0;

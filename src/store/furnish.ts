@@ -63,11 +63,23 @@ interface FurnishState {
 
 /** the project this module wrote last: any other change means the player moved on */
 let written: Project | null = null;
+let writing = false;
 
 function write(fn: (d: Project) => void): void {
-  useStore.getState().update(fn, { transient: true });
+  writing = true;
+  try {
+    useStore.getState().update(fn, { transient: true });
+  } finally {
+    writing = false;
+  }
   written = useStore.getState().project;
 }
+
+/** the floor being edited */
+const place = (): string => {
+  const { project, levelIndex } = useStore.getState();
+  return `${project.id}/${currentBuilding(project).id}/${levelIndex}`;
+};
 
 const buildingOf = (p: Project, id: string): Building | undefined => p.buildings.find((b) => b.id === id);
 
@@ -153,6 +165,7 @@ export const useFurnish = create<FurnishState>((set, get) => {
     open: async (point) => {
       if (get().busy) return;
       set({ busy: true });
+      const at0 = place();
       try {
         await loadEngine();
       } catch {
@@ -162,7 +175,8 @@ export const useFurnish = create<FurnishState>((set, get) => {
         set({ busy: false });
       }
       const st = useStore.getState();
-      if (st.scope !== 'building') return;
+      // (on a slow line the player may have gone for a walk meanwhile, or to another house)
+      if (st.scope !== 'building' || (st.mode !== 'plan' && st.mode !== 'view3d') || at0 !== place()) return;
       if (get().session) get().done();
       if (st.tool.type !== 'select') st.setTool({ type: 'select' });
       const at = point ?? (st.selection?.kind === 'room' ? st.selection.point : roomsToDo()[0]);
@@ -288,11 +302,8 @@ function dropIdleStep(s: FurnishSession): void {
 useStore.subscribe((s, p) => {
   const ses = useFurnish.getState().session;
   if (!ses) return;
-  if (s.project !== p.project && s.project !== written) {
-    // `write` updates `written` right after the store changed: look once it has
-    queueMicrotask(() => {
-      if (useFurnish.getState().session && useStore.getState().project !== written) useFurnish.setState({ session: null });
-    });
+  if (s.project !== p.project) {
+    if (!writing) useFurnish.setState({ session: null });
     return;
   }
   if (s.mode !== p.mode && s.mode !== 'plan' && s.mode !== 'view3d') useFurnish.getState().done();

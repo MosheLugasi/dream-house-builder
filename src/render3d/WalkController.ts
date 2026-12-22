@@ -1039,6 +1039,12 @@ export class WalkController {
     return best;
   }
 
+  /** The upper bunk over a bed, if it has one. */
+  bunkOver(s: SeatInstance): SeatInstance | null {
+    if (s.kind !== 'lie') return null;
+    return this.world.seats.find((t) => t.kind === 'lie' && t.itemId === s.itemId && t.height > s.height + 0.5 && Math.hypot(t.pos.x - s.pos.x, t.pos.y - s.pos.y) < 0.4) ?? null;
+  }
+
   private nearestVehicle(): WalkVehicle | null {
     let best: WalkVehicle | null = null;
     let bestD = Infinity;

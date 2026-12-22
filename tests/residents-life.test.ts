@@ -227,7 +227,8 @@ describe('a family at home', () => {
           expect(q.h).toBeGreaterThan(-0.05);
           expect(q.h).toBeLessThan(heights[heights.length - 1] + 0.05);
           if (q.state === 'do') {
-            const key = `${q.x.toFixed(2)},${q.y.toFixed(2)},${q.floor}`;
+            // (one above the other in a bunk bed is fine)
+            const key = `${q.x.toFixed(2)},${q.y.toFixed(2)},${q.floor},${q.up.toFixed(1)}`;
             spots.set(key, (spots.get(key) ?? 0) + 1);
           }
           if (q.state !== 'move') continue;

@@ -724,7 +724,12 @@ export class Interactions {
     if (extra) out.push(...extra);
     if (vehicle) out.push({ id: 'vehicle', label: vehicle.label, icon: vehicle.icon, run: vehicle.run });
     const seat = walk.nearestSeat();
-    if (seat) out.push({ id: `seat:${seat.pos.x.toFixed(2)},${seat.pos.y.toFixed(2)}`, label: `${seat.kind === 'lie' ? 'לשכב' : 'לשבת'} · ${seat.name}`, icon: seat.kind === 'lie' ? ICON.lie! : ICON.sit!, run: () => walk.sitOn(seat) });
+    if (seat) {
+      const id = `seat:${seat.pos.x.toFixed(2)},${seat.pos.y.toFixed(2)}`;
+      const over = walk.bunkOver(seat);
+      out.push({ id, label: `${seat.kind === 'lie' ? (over ? 'לשכב למטה' : 'לשכב') : 'לשבת'} · ${seat.name}`, icon: seat.kind === 'lie' ? ICON.lie! : ICON.sit!, run: () => walk.sitOn(seat) });
+      if (over) out.push({ id: `${id}:up`, label: `לשכב למעלה · ${seat.name}`, icon: ICON.lie!, run: () => walk.sitOn(over) });
+    }
     const cands: Array<{ d: number; c: Choice }> = [];
     for (const inst of this.insts.values()) {
       if (!inst.act.size && !inst.def.ride) continue;

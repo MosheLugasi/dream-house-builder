@@ -14,7 +14,7 @@ import { detectWalls, skewOf, WORK, type GrayImage } from '../model/trace/detect
 import { pictureToPlan, wallsToLevel, type PicturePlace } from '../model/trace/toLevel';
 import { getGraph } from '../model/graph';
 import type { Vec2 } from '../model/types';
-import { currentBuilding, currentLevel, useStore } from './store';
+import { currentBuilding, currentLevel, flushSave, useStore } from './store';
 
 /** remembered per browser: is there any picture at all (else the database is never opened) */
 export const TRACE_FLAG = 'dhb.trace';
@@ -66,10 +66,15 @@ export const lineLength = (s: Pick<TraceState, 'line' | 'place'>): number => (s.
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 function keep(): void {
   if (saveTimer) clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const s = useTrace.getState();
-    if (blob && s.place) void putPicture(s.key, { blob, place: s.place });
-  }, 400);
+  saveTimer = setTimeout(keepNow, 400);
+}
+/** Write what `keep` was going to write, before the picture makes room for another one. */
+function keepNow(): void {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const s = useTrace.getState();
+  if (blob && s.place) void putPicture(s.key, { blob, place: s.place });
 }
 
 /** Read a picture file, at most `MAX_SIDE` pixels long (a phone's photo has five times that). */
@@ -160,6 +165,9 @@ export const useTrace = create<TraceState>((set, get) => {
         st.setTool({ type: 'select' });
         underlay.redraw();
         keep();
+        keepNow();
+        // (a project nobody changed yet is not saved: the picture would have nothing to come back to)
+        flushSave();
         audio.play('place');
       } catch {
         set({ message: '' });
@@ -208,7 +216,7 @@ export const useTrace = create<TraceState>((set, get) => {
     },
     setOpacity: (opacity) => replace({ opacity }),
     detect: async (over = false) => {
-      const { picture, place, busy } = get();
+      const { picture, place, busy, key } = get();
       if (!picture || !place || busy) return;
       const st = useStore.getState();
       if (currentLevel(st.project, st.levelIndex).walls.length && !over) {
@@ -217,6 +225,7 @@ export const useTrace = create<TraceState>((set, get) => {
       }
       set({ busy: true, confirm: false, message: '' });
       await new Promise((r) => setTimeout(r, 30));
+      if (get().key !== key) return set({ busy: false });
       // a hand-drawn measuring line is never quite right: the walls themselves say what is level
       const skew = skewOf(gray(picture, place, Math.max(place.w, place.h) * place.scale / 700));
       const level: Place = { ...place, rotation: place.rotation - skew };
@@ -287,14 +296,40 @@ underlay.drawn = () => {
   if (useTrace.getState().open) useTrace.setState((s) => ({ tick: s.tick + 1 }));
 };
 
+/** pictures being copied for a project that became a copy: what looks for one waits for them */
+let copying: Promise<unknown> = Promise.resolve();
+
+/** The project goes on under another id (both this tab and another one changed it, or a backup of it was opened). */
+async function copyPictures(from: string, to: string): Promise<void> {
+  const keys = await pictureKeys();
+  for (const k of keys) {
+    const at = to + k.slice(from.length);
+    if (!k.startsWith(`${from}/`) || keys.includes(at)) continue;
+    const p = await getPicture<Place>(k);
+    if (p) await putPicture(at, p);
+  }
+}
+
 /** Bring the picture of the level being edited (if it has one). */
 async function follow(): Promise<void> {
   const key = keyNow();
   const s = useTrace.getState();
   if (s.key === key) return;
+  keepNow();
+  const [from, building] = s.key.split('/');
+  const { project } = useStore.getState();
+  if (from && from !== project.id && project.buildings.some((b) => b.id === building)) {
+    copying = copying.then(() => copyPictures(from, project.id));
+    if (s.picture && s.key.slice(from.length) === key.slice(project.id.length)) {
+      // the same floor: nothing moves on the screen
+      useTrace.setState({ key });
+      return;
+    }
+  }
   useTrace.setState({ key, picture: null, place: null, open: false, line: null, message: '', confirm: false });
   blob = null;
   underlay.redraw();
+  await copying;
   const got = await getPicture<Place>(key);
   if (!got || keyNow() !== key || useTrace.getState().picture) return;
   try {
@@ -317,6 +352,8 @@ async function tidy(): Promise<void> {
 
 void follow();
 setTimeout(() => void tidy(), 4000);
+// (removing a floor or a house brings another one to the same index)
 useStore.subscribe((s, p) => {
-  if (s.levelIndex !== p.levelIndex || s.buildingIndex !== p.buildingIndex || s.project.id !== p.project.id) void follow();
+  if ((s.project !== p.project || s.levelIndex !== p.levelIndex || s.buildingIndex !== p.buildingIndex) && keyNow() !== useTrace.getState().key) void follow();
 });
+if (typeof window !== 'undefined') window.addEventListener('pagehide', keepNow);
