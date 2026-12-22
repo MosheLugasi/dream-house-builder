@@ -668,6 +668,12 @@ export class DriveJudge {
 
   private lanes(dt: number, car: CarState, p: Place, v: number): void {
     const moved = v * dt;
+    if (p.edge) this.alley = p.edge.spec.right < NARROW;
+    if (this.alley && (this.roundT > 0 || this.t - this.meeting < 2)) {
+      // (no way past somebody in an alley but over the pavement)
+      this.offMute = Math.max(this.offMute, 0.5);
+      this.offT = this.offD = 0;
+    }
     this.sideMute -= dt;
     this.wayMute -= dt;
     this.offMute -= dt;
@@ -678,11 +684,7 @@ export class DriveJudge {
 
     // off the road; a tight corner cut over the kerb is a smaller thing, and known only when it is over
     const on = p.surface === 'asphalt';
-    if (p.edge) this.alley = p.edge.spec.right < NARROW;
-    if (!on && (this.roundT > 0 || this.t - this.meeting < 2) && this.alley) {
-      // (no way past somebody in an alley but over the pavement)
-      this.offT = this.offD = 0;
-    } else if (!on && v > 0.7) {
+    if (!on && v > 0.7) {
       this.offT += dt;
       this.offD += moved;
       this.backOn = 0;
