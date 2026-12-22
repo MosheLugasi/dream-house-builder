@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GpuGeometry, type Piece } from './GpuGeometry';
 
 /**
  * A `BatchedMesh` that is cheap to look through. three's own one, for every batch and every pass, takes
@@ -11,19 +12,33 @@ import * as THREE from 'three';
  *    which for most batches is seldom.
  *
  * The batch must not have a transform of its own (instance matrices are world matrices).
+ *
+ * Given a `GpuGeometry` it has no copy of its geometry in memory either: three's batch keeps every vertex a
+ * second time (with room to grow: 300 MB for the city), only to send it to the graphics card once.
  */
 
 /** the parts of three's BatchedMesh used here (r187, private there: `tests/culledBatch.test.ts` guards them) */
 interface Internals {
   _instanceInfo: Array<{ visible: boolean; active: boolean; geometryIndex: number }>;
-  _geometryInfo: Array<{ start: number; count: number }>;
+  _geometryInfo: Piece[];
   _multiDrawStarts: Int32Array;
   _multiDrawCounts: Int32Array;
   _multiDrawCount: number;
   _multiDrawBytesPerElement: number;
   _indirectTexture: THREE.DataTexture;
   _visibilityChanged: boolean;
+  _geometryInitialized: boolean;
+  _maxVertexCount: number;
+  _maxIndexCount: number;
+  _nextVertexStart: number;
+  _nextIndexStart: number;
 }
+
+/** bytes of one index */
+const indexBytes = (g: THREE.BufferGeometry): number => {
+  const i = g.index as (THREE.BufferAttribute & { elementSize?: number }) | null;
+  return i ? i.elementSize ?? (i.array as Uint16Array).BYTES_PER_ELEMENT : 1;
+};
 
 const planes = new Float64Array(24);
 const last = new Float64Array(16);
@@ -80,6 +95,99 @@ export class CulledBatch extends THREE.BatchedMesh {
   /** the list of the shadow maps (made when the batch first casts) */
   private shadowIds: THREE.DataTexture | null = null;
   private mainIds: THREE.DataTexture | null = null;
+  private store: GpuGeometry | null = null;
+
+  /** Keep the geometry on the graphics card only (before the first one is added). `flush` before every render. */
+  useGpu(gl: WebGL2RenderingContext): void {
+    this.store = new GpuGeometry(gl);
+  }
+
+  /** bytes of the geometry on the graphics card / of those in use (0: three's own way) */
+  get gpuBytes(): { held: number; used: number } {
+    return this.store?.bytes((this as unknown as Internals)._geometryInfo) ?? { held: 0, used: 0 };
+  }
+
+  /** Send what was added since the last time to the graphics card. */
+  flush(): void {
+    const t = this as unknown as Internals;
+    const g = this.store?.flush(t._geometryInfo, this.geometry);
+    if (g) this.geometry = g;
+  }
+
+  /** The graphics card lost everything: send it all again with the next `flush`. */
+  forget(): void {
+    this.store?.forget();
+  }
+
+  /** Give back room on the graphics card that deleted geometries left (does nothing when there is little). */
+  tidy(): void {
+    if (this.store?.loose((this as unknown as Internals)._geometryInfo)) this.optimize();
+  }
+
+  // (three's private methods: the first geometry decides the attributes; a geometry gets its place)
+  _initializeGeometry(reference: THREE.BufferGeometry): void {
+    const t = this as unknown as Internals;
+    if (this.store) {
+      if (t._geometryInitialized) return;
+      if (this.store.start(reference, this.geometry)) {
+        t._geometryInitialized = true;
+        return;
+      }
+      // (attributes of a kind it does not know)
+      this.store = null;
+    }
+    (THREE.BatchedMesh.prototype as unknown as { _initializeGeometry(g: THREE.BufferGeometry): void })._initializeGeometry.call(this, reference);
+  }
+
+  override setGeometryAt(id: number, geometry: THREE.BufferGeometry): number {
+    if (!this.store) return super.setGeometryAt(id, geometry);
+    const t = this as unknown as Internals;
+    const at = t._geometryInfo[id];
+    const n = geometry.attributes.position.count;
+    const m = geometry.index!.count;
+    if (n > at.reservedVertexCount || m > at.reservedIndexCount) throw new Error('batch: the geometry does not fit its place');
+    at.vertexCount = n;
+    at.start = at.indexStart;
+    at.count = at.indexCount = m;
+    at.boundingBox = geometry.boundingBox?.clone() ?? null;
+    at.boundingSphere = geometry.boundingSphere?.clone() ?? null;
+    t._visibilityChanged = true;
+    this.store.put(id, geometry);
+    return id;
+  }
+
+  override deleteGeometry(id: number): this {
+    super.deleteGeometry(id);
+    this.store?.drop(id);
+    return this;
+  }
+
+  /** (with a store only the places change here: `flush` moves the geometries) */
+  override optimize(): this {
+    if (!this.store) return super.optimize();
+    const t = this as unknown as Internals;
+    let v = 0;
+    let i = 0;
+    for (const at of t._geometryInfo.filter((p) => p.active).sort((a, b) => a.vertexStart - b.vertexStart)) {
+      at.vertexStart = v;
+      at.start = at.indexStart = i;
+      v += at.reservedVertexCount;
+      i += at.reservedIndexCount;
+    }
+    t._nextVertexStart = v;
+    t._nextIndexStart = i;
+    t._visibilityChanged = true;
+    this.store.changed = true;
+    return this;
+  }
+
+  override setGeometrySize(vertices: number, indices: number): void {
+    if (!this.store) return super.setGeometrySize(vertices, indices);
+    const t = this as unknown as Internals;
+    if (t._nextVertexStart > vertices || t._nextIndexStart > indices) throw new Error('batch: cannot shrink below what is in use');
+    t._maxVertexCount = vertices;
+    t._maxIndexCount = indices;
+  }
 
   setSphereAt(id: number, center: THREE.Vector3, radius: number): void {
     if (id * 4 + 4 > this.spheres.length) {
@@ -117,7 +225,7 @@ export class CulledBatch extends THREE.BatchedMesh {
     const counts = t._multiDrawCounts;
     const ids = t._indirectTexture.image.data as unknown as Uint32Array;
     const s = this.spheres;
-    const bytes = geometry.index ? (geometry.index.array as Uint16Array).BYTES_PER_ELEMENT : 1;
+    const bytes = indexBytes(geometry);
     let n = 0;
     let changed = false;
     for (let i = 0, l = info.length; i < l; i++) {
@@ -192,6 +300,7 @@ export class CulledBatch extends THREE.BatchedMesh {
     if (this.mainIds) t._indirectTexture = this.mainIds;
     this.shadowIds?.dispose();
     this.shadowIds = this.mainIds = null;
+    this.store?.dispose();
     return super.dispose() as unknown as this;
   }
 }

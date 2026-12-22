@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CulledBatch } from './render/CulledBatch';
+import { CountingIndex } from './render/GpuGeometry';
 import { Nap, napClock, NapGroup, setNap } from './render/napping';
 
 /**
@@ -200,7 +201,7 @@ export function layout(g: THREE.BufferGeometry): string {
     .join(',');
 }
 
-/** The geometry as a batch takes it: with an index (a trivial one when it has none), shared per source. */
+/** The geometry as a batch takes it: with an index (one that just counts when it has none), shared per source. */
 const indexed = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 export function withIndex(g: THREE.BufferGeometry): THREE.BufferGeometry {
   if (g.index) return g;
@@ -208,10 +209,8 @@ export function withIndex(g: THREE.BufferGeometry): THREE.BufferGeometry {
   if (!w) {
     w = new THREE.BufferGeometry();
     for (const k of Object.keys(g.attributes)) w.setAttribute(k, g.attributes[k]);
-    const n = g.attributes.position.count;
-    const idx = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
-    for (let i = 0; i < n; i++) idx[i] = i;
-    w.setIndex(new THREE.BufferAttribute(idx, 1));
+    w.boundingSphere = g.boundingSphere;
+    w.setIndex(new CountingIndex(g.attributes.position.count));
     indexed.set(g, w);
   }
   return w;
@@ -341,6 +340,8 @@ export class StaticBatches {
   stats = { meshes: 0, batches: 0, culled: 0, lodFar: 0, merged: 0, followed: 0 };
   /** scales the level-of-detail distances (lower = the far models sooner) */
   lodScale = 1;
+  /** keep the batches' geometry on this graphics card only (null, as in tests: three's own way, with a copy in memory) */
+  gl: WebGL2RenderingContext | null = null;
   /** a new batch was made (the engine prepares its shader before it is drawn: render/ShaderWarmup.ts) */
   onCreate: ((mesh: THREE.BatchedMesh) => void) | null = null;
 
@@ -375,6 +376,22 @@ export class StaticBatches {
   /** Look at everything in the next frame (the project or the view changed: things are shown, hidden, moved). */
   wake(): void {
     napClock.wake = true;
+  }
+
+  /** The graphics card lost everything it had (the browser gave its memory to somebody else): send it again. */
+  restore(): void {
+    for (const b of this.batches.values()) b.mesh.forget();
+  }
+
+  /** bytes of geometry the batches hold on the graphics card, and use (diagnostics) */
+  gpuBytes(): { held: number; used: number } {
+    const sum = { held: 0, used: 0 };
+    for (const b of this.batches.values()) {
+      const n = b.mesh.gpuBytes;
+      sum.held += n.held;
+      sum.used += n.used;
+    }
+    return sum;
   }
 
   /** Give an item's meshes back to normal rendering (and drop its instances). */
@@ -428,6 +445,7 @@ export class StaticBatches {
       const verts = Math.max(1024, g.attributes.position.count * 4);
       const index = Math.max(2048, (g.index ? g.index.count : g.attributes.position.count) * 4);
       const bm = new CulledBatch(16, verts, index, material);
+      if (this.gl) bm.useGpu(this.gl);
       bm.castShadow = mesh.castShadow;
       bm.receiveShadow = mesh.receiveShadow;
       // (instances are culled one by one, the whole batch first by the sphere around them all)
@@ -733,7 +751,11 @@ export class StaticBatches {
     }
     napClock.stirred.length = 0;
     let drawn = 0;
+    // (now and then: does one of them hold much more room than it needs, after its items were swapped for others?)
+    let tidy = frame % 16 === 0 ? (frame / 16) % Math.max(1, this.batches.size) : -1;
     for (const b of this.batches.values()) {
+      if (tidy-- === 0) b.mesh.tidy();
+      b.mesh.flush();
       const on = b.shown > 0;
       if (b.mesh.visible !== on) b.mesh.visible = on;
       // (nothing of it in view, and no shadow map wants it: the renderer passes it by. Not `visible`: a new

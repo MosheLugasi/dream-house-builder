@@ -342,6 +342,8 @@ export class Engine {
     itemBatches.current = this.batches;
     // (a new batch waits hidden until its shader is ready, like any other new object)
     this.batches.onCreate = (bm) => this.warm.hold(bm);
+    this.batches.gl = gl as WebGL2RenderingContext;
+    renderer.domElement.addEventListener('webglcontextrestored', () => this.batches.restore());
     this.scene.add(this.batches.group, this.farGlass.group);
     this.scene.onBeforeRender = (_r, _s, camera) => {
       this.batches.sync(camera);
