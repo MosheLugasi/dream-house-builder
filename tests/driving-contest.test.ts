@@ -3,7 +3,12 @@ import { getFurniture } from '../src/catalog';
 import { against, challengeLink, cleanName, decodeChallenge, DRIVE_CARS, encodeChallenge, NAME_MAX, type Challenge } from '../src/game/minigames/driving/challenge';
 import { mergeBooks, readBook } from '../src/game/minigames/driving/records';
 import { FAULTS, PRAISE } from '../src/game/minigames/driving/judge';
-import { FAULT_TEXT, PRAISE_TEXT } from '../src/game/minigames/driving/score';
+import { roadLocator } from '../src/game/minigames/driving/locate';
+import { planRoute } from '../src/game/minigames/driving/route';
+import { DriveTally, FAULT_TEXT, PRAISE_TEXT } from '../src/game/minigames/driving/score';
+import { sampleProject } from '../src/model/neighborhood';
+import { roadQuery } from '../src/model/roads/query';
+import { drive } from './helpers/simDriver';
 
 const c: Challenge = { net: 853830784, size: 'medium', seed: 123456, car: 'car-family', name: 'דנה 7', score: 87, praise: 5, time: 243 };
 
@@ -79,4 +84,21 @@ describe('driving contest: the book of records', () => {
     for (const k of Object.keys(FAULTS)) expect(FAULT_TEXT[k as keyof typeof FAULT_TEXT].tip.length).toBeGreaterThan(10);
     for (const k of Object.keys(PRAISE)) expect(PRAISE_TEXT[k as keyof typeof PRAISE_TEXT]).toBeTruthy();
   });
+});
+
+describe('driving contest: the arrow keys', () => {
+  // the game's own car physics under keys that are down or up, decided a few times a second: whoever keeps the
+  // rules like that must not be blamed for what the keys and the tight corners make of it
+  const loc = roadLocator(roadQuery(sampleProject().site));
+  it.each(['car-compact', 'car-pickup', 'minibus', 'moto-vespa'])('%s: a tidy drive scores high on every route', (id) => {
+    for (let seed = 31; seed <= 36; seed++) {
+      const plan = planRoute(loc, 'medium', seed)!;
+      const d = drive(loc, plan, plan.phase, { keys: id });
+      expect(d.done).toBe(true);
+      const t = new DriveTally();
+      for (const e of d.events) t.add(e);
+      expect(d.faults.length, `${id} ${seed}: ${d.faults.join()}`).toBeLessThan(2);
+      expect(t.result(d.time, plan.par, 0, d.judge.held).score).toBeGreaterThanOrEqual(97);
+    }
+  }, 30000);
 });

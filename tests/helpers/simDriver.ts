@@ -1,9 +1,13 @@
+import { getFurniture } from '../../src/catalog';
 import { DriveJudge, type CarState, type JudgeEvent } from '../../src/game/minigames/driving/judge';
 import type { RoadLocator } from '../../src/game/minigames/driving/locate';
 import { lineAt, project, type Line, type RoutePlan } from '../../src/game/minigames/driving/route';
 import { approachOf, SPEED_LIMIT } from '../../src/model/roads/rules';
 import { signalState } from '../../src/model/roads/signals';
 import type { StreetLife } from '../../src/model/roads/users';
+import type { PlanarVelocity } from '../../src/physics/drive';
+import { easyCap, groundTraction } from '../../src/physics/vehicleParams';
+import { steerToward, tunedParams, VehicleSim } from '../../src/physics/vehicleSim';
 
 /**
  * A simulated driver: a bicycle model that steers after a route's driving line and keeps the rules it reads
@@ -20,6 +24,8 @@ export interface Habits {
   drift?: (s: number) => number;
   /** hard braking at this route place down to standing */
   slamAt?: number;
+  /** somebody at the arrow keys of the real car (this catalog id): all or nothing, decided a few times a second */
+  keys?: string;
   life?: StreetLife;
   onTick?: (car: CarState, s: number, t: number, judge: DriveJudge) => void;
   dt?: number;
@@ -80,6 +86,7 @@ export function drive(loc: RoadLocator, plan: Line & Pick<RoutePlan, 'legs' | 'o
   const p = { x: 0, y: 0, z: 0, heading: 0 };
   const q = { x: 0, y: 0, z: 0, heading: 0 };
   const maxT = h.maxT ?? 1500;
+  const rig = h.keys ? keyboard(h.keys) : null;
   while (t < maxT && s < plan.len - 0.6) {
     const near = project(plan, car.x, car.y, s - 4, s + 12);
     s = Math.max(s, near.s);
@@ -88,7 +95,7 @@ export function drive(loc: RoadLocator, plan: Line & Pick<RoutePlan, 'legs' | 'o
     const base = 2.5;
     const rx = car.x - (Math.sin(car.heading) * base) / 2;
     const ry = car.y - (Math.cos(car.heading) * base) / 2;
-    const look = 3.2 + car.speed * 0.32;
+    const look = h.keys ? 4.2 + car.speed * 0.5 : 3.2 + car.speed * 0.32;
     lineAt(plan, s + look - base / 2, p);
     const side = h.drift?.(s + look) ?? 0;
     const px = p.x - Math.cos(p.heading) * side;
@@ -143,13 +150,8 @@ export function drive(loc: RoadLocator, plan: Line & Pick<RoutePlan, 'legs' | 'o
       if (car.speed < 0.1) slam = true;
     }
     if (v < 0.12) v = 0;
-    car.speed += Math.max(-brake * dt, Math.min(2.6 * dt, v - car.speed));
-    if (car.speed < 0) car.speed = 0;
-    // bicycle: the middle of the car
-    const beta = Math.atan(Math.tan(steer) / 2);
-    car.x += Math.sin(car.heading + beta) * car.speed * dt;
-    car.y += Math.cos(car.heading + beta) * car.speed * dt;
-    car.heading += ((car.speed * Math.cos(beta) * Math.tan(steer)) / base) * dt;
+    if (rig) rig(car, a, v, dt);
+    else roll(car, v, brake, steer, base, dt);
     lineAt(plan, s, p);
     car.z = p.z + 0.05;
     t += dt;
@@ -157,6 +159,53 @@ export function drive(loc: RoadLocator, plan: Line & Pick<RoutePlan, 'legs' | 'o
     judge.tick(dt, car, phase + t);
   }
   return { events, faults: events.filter((e) => e.kind === 'fault').map((e) => e.code), time: t, done: s >= plan.len - 1, judge, off };
+}
+
+/** a bicycle model: the middle of the car */
+function roll(car: CarState, v: number, brake: number, steer: number, base: number, dt: number): void {
+  car.speed = Math.max(0, car.speed + Math.max(-brake * dt, Math.min(2.6 * dt, v - car.speed)));
+  const beta = Math.atan(Math.tan(steer) / 2);
+  car.x += Math.sin(car.heading + beta) * car.speed * dt;
+  car.y += Math.cos(car.heading + beta) * car.speed * dt;
+  car.heading += ((car.speed * Math.cos(beta) * Math.tan(steer)) / base) * dt;
+}
+
+/** the game's own car (physics/vehicleSim.ts, easy driving) under the arrow keys */
+function keyboard(id: string): (car: CarState, aim: number, v: number, dt: number) => void {
+  const p = tunedParams(getFurniture(id)!)!;
+  const sim = new VehicleSim(p);
+  sim.env.easy = true;
+  sim.env.cap = easyCap(p);
+  const g = groundTraction(p, 'asphalt');
+  sim.env.grip.fill(g.grip);
+  sim.env.rolling.fill(g.rolling);
+  const vel: PlanarVelocity = { vx: 0, vz: 0, w: 0 };
+  let wheels = 0;
+  let turn = 0;
+  let gas = 0;
+  let look = 0;
+  return (car, aim, v, dt) => {
+    look -= dt;
+    if (look <= 0) {
+      look = 0.13;
+      // (positive aim = to the left; + = right for the keys)
+      const need = car.speed < 1 ? 0 : aim;
+      turn = Math.abs(need) < 0.05 ? 0 : -Math.sign(need);
+      gas = v < 0.1 ? -1 : car.speed < v - 0.4 ? 1 : car.speed > v + 1 ? -1 : 0;
+    }
+    const side = vel.vx * Math.cos(car.heading) - vel.vz * Math.sin(car.heading);
+    wheels = steerToward(p, wheels, turn, car.speed, side, dt, true, vel.w);
+    const c = sim.controls;
+    c.steer = wheels;
+    c.direction = 1;
+    c.throttle = gas > 0 ? 1 : 0;
+    c.brake = gas < 0 ? 1 : gas === 0 ? (Math.abs(car.speed) < 1.2 ? 1 : 0.1) : 0;
+    sim.step(vel, car.heading, dt);
+    car.x += vel.vx * dt;
+    car.y += vel.vz * dt;
+    car.heading += vel.w * dt;
+    car.speed = vel.vx * Math.sin(car.heading) + vel.vz * Math.cos(car.heading);
+  };
 }
 
 function dirOf(e: { line: Array<{ x: number; y: number; tx: number; ty: number }> }, l: { pts: number[]; len: number }): 1 | -1 {

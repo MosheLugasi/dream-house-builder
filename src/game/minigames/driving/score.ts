@@ -116,10 +116,10 @@ export class DriveTally {
 
   /**
    * The result. `par` is what a tidy driver needs for the route (s), `skipped` the share of the route (0–1)
-   * that was left out by a short cut.
+   * that was left out by a short cut, `held` the time spent standing at lights and behind others (s).
    */
-  result(time: number, par: number, skipped = 0): DriveScore {
-    const late = Math.min(15, Math.max(0, Math.round((time / par - 1.6) * 20)));
+  result(time: number, par: number, skipped = 0, held = 0): DriveScore {
+    const late = Math.min(15, Math.max(0, Math.round(((time - held) / par - 1.6) * 20)));
     const cut = Math.round(Math.max(0, skipped - 0.03) * 60);
     const score = Math.max(0, Math.round(100 - this.lost + this.back - late - cut));
     const medal = medalFor(score);

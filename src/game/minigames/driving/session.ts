@@ -192,10 +192,11 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
 
   const endTurn = (arrived: boolean): void => {
     if (phase !== 'drive' || !plan || !loc || !streets) return;
+    const held = judge?.held ?? 0;
     stopDriving();
     const { setup, turns, turn } = state();
     const left = arrived ? skipped / plan.len : Math.max(0, 1 - done);
-    const result = tally.result(time, plan.par, left);
+    const result = tally.result(time, plan.par, left, held);
     const name = turns[turn].name;
     const next = turns.map((t, i) => (i === turn ? { ...t, result } : t));
     const kept = arrived ? keepDrive(recordKey(plan.id, setup.car), name, result) : { before: null, best: false };

@@ -197,7 +197,7 @@ export class RoadLocator {
   private onWay(x: number, y: number, h: number): boolean {
     for (const w of this.ways) {
       if (Math.abs(w.j.x - x) > 45 || Math.abs(w.j.y - y) > 45 || Math.abs(w.j.z - h) > LEVEL) continue;
-      for (const l of w.lanes) if (projectLane(l, x, y).d < 1.4) return true;
+      for (const l of w.lanes) if (projectLane(l, x, y).d < 2) return true;
     }
     return false;
   }

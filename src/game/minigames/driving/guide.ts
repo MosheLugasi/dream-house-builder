@@ -26,9 +26,9 @@ export class RouteGuide {
 
   constructor() {
     // a chevron on the ground, 1.5 m wide, pointing to +z
-    const w = 0.75;
-    const t = 0.55;
-    const d = 0.7;
+    const w = 0.85;
+    const t = 0.8;
+    const d = 0.8;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, d, w, 0, 0, w, 0, -t, 0, 0, d - t, -w, 0, -t, -w, 0, 0], 3));
     g.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5]);

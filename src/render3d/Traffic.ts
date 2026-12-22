@@ -608,11 +608,12 @@ export class Traffic {
    */
   restart(seed: number, near: Vec2): void {
     this.rnd = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
+    this.tick = 0;
     const cars = this.cars.filter((c) => !c.borrowed && c.handing === -1);
     for (const c of cars) if (!c.offstage) c.pos = { x: 1e5, y: 1e5 };
     cars.forEach((c, i) => {
       if (c.offstage) return;
-      c.crashed = c.idle = 0;
+      c.crashed = c.idle = c.retry = c.waited = c.honked = 0;
       if (c.hazard) c.hazard.visible = false;
       const along = ((i + 0.37) / this.cars.length) * this.roadLength;
       const spot = this.spawnSpot(along, near) ?? this.spawnSpot(along, null);
@@ -629,6 +630,7 @@ export class Traffic {
       w.to = at;
       w.pos = { x: ped.pts[at * 3], y: ped.pts[at * 3 + 1] };
       w.pause = i * 0.7;
+      w.heading = w.greeted = 0;
     });
   }
 

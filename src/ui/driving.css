@@ -259,7 +259,7 @@
 /* ---- while driving */
 .dv-guide {
   position: absolute;
-  top: 104px;
+  top: 116px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;

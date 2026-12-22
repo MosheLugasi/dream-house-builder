@@ -106,6 +106,8 @@ const KMH = 3.6;
 /** m/s that counts as standing */
 const STILL = 0.35;
 const BACK = 14;
+/** meters over the pavement of a corner that are still a cut corner and no drive off the road */
+const CORNER_CUT = 7;
 
 const wrap = (a: number) => {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -127,6 +129,8 @@ export class DriveJudge {
   /** meters driven / since the last mistake */
   driven = 0;
   streak = 0;
+  /** seconds spent standing for a good reason: a light, the car ahead, somebody crossing */
+  held = 0;
 
   private acc = 0;
   private prevSpeed = 0;
@@ -446,6 +450,7 @@ export class DriveJudge {
     if (open && !reason && v > STILL && kmh < limit * 0.45 && this.grace <= 0) this.slowT += dt;
     else this.slowT = Math.max(0, this.slowT - dt);
     const mustWait = a?.kind === 'signal' && this.color !== 'green';
+    if (v < STILL && (this.room < 30 || mustWait || this.t - this.hazard < 1)) this.held += dt;
     if (v < STILL && !reason && !mustWait) this.standT += dt;
     else this.standT = 0;
     if ((this.slowT > 9 || this.standT > 18) && this.slowMute <= 0) {
@@ -467,18 +472,23 @@ export class DriveJudge {
     this.ringMute -= dt;
     const forward = car.speed > 0.7;
 
-    // off the road
+    // off the road; a tight corner cut over the kerb is a smaller thing, and known only when it is over
     const on = p.surface === 'asphalt';
     if (!on && v > 0.7) {
       this.offT += dt;
       this.offD += moved;
       this.backOn = 0;
-      if (this.offT > 0.5 && this.offD > 2 && this.offMute <= 0) {
+      const corner = p.junction !== null || (p.edge !== null && (p.since < 10 || p.left < 10));
+      if (this.offT > 0.5 && this.offD > (corner ? CORNER_CUT : 2) && this.offMute <= 0) {
         this.offMute = 10;
         this.wheelMute = Math.max(this.wheelMute, 5);
         this.fault(car, 'off-road');
       }
     } else if (on) {
+      if (this.offT > 0.5 && this.offD > 2.5 && this.offMute <= 0 && this.wheelMute <= 0) {
+        this.wheelMute = 5;
+        this.fault(car, 'wheels');
+      }
       this.offT = this.offD = 0;
       this.backOn += dt;
       if (this.backOn > 2 && this.offMute > 0) this.offMute = 0;
@@ -576,15 +586,18 @@ export class DriveJudge {
     let top = 0;
     const n = Math.min(BACK, this.nSpeed);
     for (let i = 0; i < n; i++) top = Math.max(top, s[i]);
-    if (top - v > 8.9 && this.brakeMute <= 0 && this.t - this.hazard > 2.5 && this.t - this.lastHit > 2) {
+    // (the keys brake fully or not at all: a hard stop for a sign or a light is only one from a high speed)
+    const a = this.ahead;
+    const stopHere = a && this.toLine < 25 && (a.kind === 'stop' || (a.kind === 'signal' && this.color !== 'green'));
+    if (top - v > (stopHere ? 13.5 : 8.9) && this.brakeMute <= 0 && this.t - this.hazard > 2.5 && this.t - this.lastHit > 2) {
       this.brakeMute = 6;
       this.fault(car, 'brake');
     }
     if (this.lastHeading !== null) {
       const lateral = (Math.abs(wrap(car.heading - this.lastHeading)) / dt) * v;
-      if (lateral > 6.2 && v > 6 && this.t - this.hazard > 1.5 && this.t - this.lastHit > 2) {
+      if (lateral > 7 && v > 6 && this.t - this.hazard > 1.5 && this.t - this.lastHit > 2) {
         this.turnT += dt;
-        if (this.turnT > 0.55 && this.turnMute <= 0) {
+        if (this.turnT > 0.7 && this.turnMute <= 0) {
           this.turnMute = 6;
           this.fault(car, 'swerve');
         }
