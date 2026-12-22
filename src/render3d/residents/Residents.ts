@@ -8,7 +8,8 @@ import { audio } from '../../audio';
 import { sound } from '../../audio/sound';
 import { itemSize } from '../../catalog';
 import { asleepAt, choose, DOINGS, saying, wants, type Doing } from '../../game/residents/day';
-import { familyById, type Family, type Member } from '../../game/residents/families';
+import type { Family, Member } from '../../game/residents/families';
+import { familyById } from '../../game/residents/find';
 import { gather, type GatherPlace } from '../../game/residents/gather';
 import { NavGrid, stairPath, type NavFloorInput, type NavStep } from '../../game/residents/nav';
 import { useFamily } from '../../game/residents/store';
@@ -146,6 +147,7 @@ export class Residents {
   private screens = new Map<string, number>();
   private coasting = new Set<RideRuntime>();
   private failed = '';
+  private visits = 0;
 
   constructor(private host: ResidentsHost) {
     this.group.name = 'residents';
@@ -274,13 +276,15 @@ export class Residents {
     const home: Home = { building: b, family, facts, mood, nav, part, spots: new Map(), doors: world.doors.filter((d) => near(d.center)), world, rooms: rooms[0] };
     yield* this.findSpots(home);
     this.home = home;
-    // on a struggling machine only some of a big family is at home
-    const count = Math.min(family.members.length, budget.sim < 0.5 ? 3 : 5);
+    // on a struggling machine only some of a big family is at home (others at the next visit)
+    const all = family.members.filter((m) => !m.me);
+    const count = Math.min(all.length, budget.sim < 0.5 ? 3 : budget.sim < 0.8 ? 5 : 8);
+    const from = count < all.length ? this.visits++ : 0;
     const welcome = useFamily.getState().welcome === b.id;
     // everybody comes to the door – that is, to the player
     const places = welcome ? this.gathering(home, count) : [];
     for (let i = 0; i < count; i++) {
-      this.enter(home, family.members[i], i, places[i] ?? null);
+      this.enter(home, all[(from + i) % all.length], i, places[i] ?? null);
       // (a body a frame)
       this.pause = true;
       yield;
@@ -591,8 +595,11 @@ export class Residents {
     const home = this.home;
     if (!home) return;
     const { states, dream } = home.mood;
-    const open = states.filter((s) => !s.done);
-    const pool = open.length && Math.random() < 0.7 ? open : states.filter((s) => s.done);
+    // (rather about what they themselves dream of)
+    const mine = states.filter((s) => s.wish.by?.includes(p.m.id));
+    const list = mine.length && Math.random() < 0.6 ? mine : states;
+    const open = list.filter((s) => !s.done);
+    const pool = open.length && Math.random() < 0.7 ? open : list.filter((s) => s.done);
     const pick = pool[Math.floor(Math.random() * pool.length)];
     this.say(p, saying(p.m, p.state === 'do' ? p.doing : null, pick ? { text: pick.wish.text, done: pick.done } : null, dream, Math.random), 5);
     if (p.doing !== 'sleep') {

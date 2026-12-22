@@ -5,7 +5,9 @@
 import { create } from 'zustand';
 import { audio } from '../audio';
 import { report, useProgress } from '../game/progress';
-import { FAMILIES, familyById, type Family } from '../game/residents/families';
+import { FAMILIES, type Family } from '../game/residents/families';
+import { familyById } from '../game/residents/find';
+import { useOwn } from '../game/residents/own';
 import { useFamily } from '../game/residents/store';
 import { happiness, type Happiness, type WishFix } from '../game/residents/wishes';
 import { BALCONY_STYLES } from '../model/balcony';
@@ -38,6 +40,28 @@ export function moveIn(id: string | null): void {
   useFamily.getState().set({ welcome: b.id });
   report('family-moved-in');
   audio.play('fanfare', { volume: 0.8 });
+}
+
+/** Make a family of one's own, or change it: its dialog opens. */
+export function editOwn(id: string | null = useOwn.getState().create()): void {
+  if (id) useFamily.getState().set({ editing: id });
+}
+
+/** The dialog is done (nobody in it: there is no family). */
+export function closeOwn(): void {
+  const id = useFamily.getState().editing;
+  useFamily.getState().set({ editing: null });
+  if (id && !useOwn.getState().families.find((f) => f.id === id)?.members.length) deleteOwn(id);
+}
+
+export function deleteOwn(id: string): void {
+  useOwn.getState().remove(id);
+  const st = useStore.getState();
+  if (st.project.buildings.some((b) => b.family === id)) {
+    st.update((d) => {
+      for (const b of d.buildings) if (b.family === id) delete b.family;
+    });
+  }
 }
 
 /** The name of the house a family lives in now, if any. */
@@ -189,10 +213,15 @@ export function watchHome(): () => void {
     if (!s.session !== !p.session) later(60);
     if (!s.session && p.session) settle();
   });
+  // (somebody joined the family, or loves something new)
+  const c = useOwn.subscribe((s, p) => {
+    if (s.families !== p.families) later(120);
+  });
   return () => {
     if (timer) clearTimeout(timer);
     a();
     b();
+    c();
   };
 }
 

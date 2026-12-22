@@ -14,6 +14,8 @@ export interface Member {
   age: 'child' | 'adult' | 'senior';
   look: CharacterLook;
   hobbies: Hobby[];
+  /** the player (own families): not met at home */
+  me?: boolean;
 }
 
 export interface Family {
@@ -142,5 +144,3 @@ export const FAMILIES: Family[] = [
     wishes: [W.frontDoor, W.beds(3), W.kitchen, W.bathrooms(1), W.table(3), W.ownRooms(3), W.quietSofa, W.homeOffice(2), W.playroom, W.art(2)],
   },
 ];
-
-export const familyById = (id: string | undefined): Family | undefined => (id ? FAMILIES.find((f) => f.id === id) : undefined);

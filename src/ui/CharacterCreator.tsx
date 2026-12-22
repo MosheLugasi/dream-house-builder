@@ -226,8 +226,14 @@ function Section({ title, children }: { title: string; children: React.ReactNode
  * The avatar dialog: a live 3D preview next to all the appearance choices.
  * Every change is reported immediately through `onChange` (the caller stores it).
  */
-export function CharacterCreator(props: { look: CharacterLook; onChange(look: CharacterLook): void; onClose(): void }) {
-  const { look, onChange, onClose } = props;
+export function CharacterCreator(props: {
+  look: CharacterLook;
+  onChange(look: CharacterLook): void;
+  onClose(): void;
+  /** somebody else than the player is being dressed (by default: "הדמות שלי") */
+  title?: string;
+}) {
+  const { look, onChange, onClose, title } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const previewRef = useRef<PreviewApi | null>(null);
   const [walking, setWalking] = useState(false);
@@ -275,15 +281,18 @@ export function CharacterCreator(props: { look: CharacterLook; onChange(look: Ch
   const dress = look.topStyle === 'dress';
   const hasAccent = COLORED_ACCESSORIES.includes(look.accessory);
   const surprise = () => {
-    onChange(randomLook());
+    let next = randomLook();
+    // (a surprise for somebody else: other clothes and hair, still the same person)
+    while (title && next.body !== look.body) next = randomLook();
+    onChange(title ? { ...next, skin: look.skin, ...(look.height ? { height: look.height } : {}) } : next);
     previewRef.current?.cheer();
   };
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal cc-modal" role="dialog" aria-label="הדמות שלי" dir="rtl">
+      <div className="modal cc-modal" role="dialog" aria-label={title ?? 'הדמות שלי'} dir="rtl">
         <header>
-          <h2>הדמות שלי</h2>
+          <h2>{title ?? 'הדמות שלי'}</h2>
           <button className="icon-btn" onClick={onClose} aria-label="סגירה">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M6 6l12 12M18 6L6 18" />
@@ -305,7 +314,7 @@ export function CharacterCreator(props: { look: CharacterLook; onChange(look: Ch
             <span className="cc-hint">גררו כדי לסובב</span>
           </div>
           <div className="cc-controls">
-            <Section title="מי אני?">
+            <Section title={title ? 'מי זה?' : 'מי אני?'}>
               <Pills options={BODY_OPTIONS} value={look.body} onPick={(body) => set({ body })} />
             </Section>
             <Section title="מבנה גוף">

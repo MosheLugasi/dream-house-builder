@@ -474,6 +474,266 @@
   border-radius: 9px;
   background: var(--teal);
 }
+/* ---- a family of one's own ---- */
+.portrait {
+  display: block;
+  width: 100%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 35%, #fff8ea, #f0dfc4);
+}
+.family-card.make {
+  border-style: dashed;
+  border-color: #f3cfb8;
+  background: linear-gradient(110deg, #fdeee6, #fff6dc);
+}
+.family-card.own {
+  padding: 0;
+}
+.family-card.own .f-in {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 11px;
+  text-align: start;
+}
+.family-card.own .icon-btn {
+  flex: none;
+  margin-inline-end: 6px;
+}
+.f-faces {
+  flex: none;
+  display: flex;
+}
+.f-faces .portrait {
+  width: 36px;
+  border: 2px solid var(--panel);
+}
+.f-faces .portrait + .portrait {
+  margin-inline-start: -14px;
+}
+.f-foot {
+  display: flex;
+  gap: 8px;
+}
+.f-foot .btn {
+  flex: 1;
+  justify-content: center;
+}
+.wish-list .w-text small {
+  display: block;
+  font-size: 12px;
+}
+.modal.fe {
+  display: flex;
+  flex-direction: column;
+  width: min(640px, calc(100vw - 24px));
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 14px 0 0;
+  overflow: hidden;
+}
+.fe header {
+  gap: 10px;
+  padding: 0 18px;
+}
+.fe-name {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1.5px solid transparent;
+  background: var(--panel-2);
+  font-size: 19px;
+  font-weight: 700;
+}
+.fe-name:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.fe-body {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 18px 14px;
+  overflow-y: auto;
+}
+.fe-icons {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fe-icons button {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  font-size: 20px;
+}
+.fe-icons button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.fe-people {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+}
+.fe-people button {
+  flex: 0 0 76px;
+  display: grid;
+  gap: 3px;
+  justify-items: center;
+  padding: 6px 5px;
+  border-radius: 13px;
+  border: 2px solid var(--line);
+  font-size: 13px;
+  font-weight: 600;
+}
+.fe-people button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.fe-people span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fe-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
+.fe-add strong {
+  margin-inline-end: 4px;
+  font-size: 14px;
+}
+.fe-add button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 11px;
+  border-radius: 999px;
+  border: 1.5px dashed #e6b697;
+  background: #fff8f2;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.fe-add button:hover {
+  border-style: solid;
+  border-color: var(--accent);
+}
+.fe-add i {
+  font-style: normal;
+  font-size: 17px;
+}
+.fe-one {
+  display: flex;
+  gap: 16px;
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--panel-2);
+}
+.fe-face {
+  flex: 0 0 118px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.fe-face .btn {
+  justify-content: center;
+}
+.fe-fields {
+  flex: 1;
+  min-width: 0;
+}
+.fe-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 13.5px;
+}
+.fe-field > span {
+  flex: none;
+  width: 78px;
+  color: var(--muted);
+}
+.fe-field input {
+  flex: 1;
+  min-width: 0;
+}
+.fe-field input[type='text'] {
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1.5px solid var(--line);
+  background: #fff;
+  font-size: 15px;
+}
+.fe-field em {
+  flex: none;
+  font-style: normal;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.fe-loves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fe-loves > span {
+  flex-basis: 100%;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.fe-loves button {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: #fff;
+  font-size: 13px;
+}
+.fe-loves button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  font-weight: 600;
+}
+.fe-out {
+  margin-top: 12px;
+}
+.fe footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+}
+.fe footer small {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+@media (max-width: 560px) {
+  .fe-one {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .fe-face {
+    flex-basis: auto;
+    grid-template-columns: 74px auto;
+    justify-content: start;
+    align-items: center;
+  }
+}
 /* the floors' buttons make room for the open panel */
 .stage:has(.family-dock.open) .level-bar {
   display: none;

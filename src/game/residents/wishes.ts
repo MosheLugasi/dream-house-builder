@@ -26,6 +26,9 @@ export interface Wish {
   text: string;
   /** a home cannot do without it */
   basic?: boolean;
+  /** whose wish it is, when it is not everybody's (own families): members' ids, and their names in words */
+  by?: string[];
+  who?: string;
   /** how much of it is there and how much they need */
   test(h: HouseFacts): { have: number; need: number };
   fix(h: HouseFacts): WishFix;

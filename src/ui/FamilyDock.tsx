@@ -1,9 +1,15 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
+import { loadPart } from '../assets/loadPart';
 import type { Family } from '../game/residents/families';
+import { asFamily, MAX_FAMILIES, useOwn, type OwnFamily } from '../game/residents/own';
 import { useFamily } from '../game/residents/store';
 import type { Happiness, WishState } from '../game/residents/wishes';
-import { fits, FAMILIES, grant, homeOf, moveIn, useHomeMood, watchHome } from '../store/family';
+import { editOwn, fits, FAMILIES, grant, homeOf, moveIn, useHomeMood, watchHome } from '../store/family';
 import { useStore } from '../store/store';
+import { Optional } from './Optional';
+import { Portrait } from './Portrait';
+
+const FamilyEditor = lazy(() => loadPart(() => import('./FamilyEditor')));
 
 function Hearts({ n }: { n: number }) {
   return (
@@ -27,6 +33,7 @@ function WishRow({ s }: { s: WishState }) {
       <span className="w-icon">{s.done ? '✅' : s.wish.icon}</span>
       <span className="w-text">
         {s.wish.text}
+        {s.wish.who && <small>בשביל {s.wish.who}</small>}
         {!s.done && s.need > 1 && (
           <span className="w-bar" title={`${s.have} מתוך ${s.need}`}>
             <i style={{ width: `${(s.have / s.need) * 100}%` }} />
@@ -57,10 +64,38 @@ function FamilyCard({ f, fit }: { f: Family; fit: Happiness | null }) {
   );
 }
 
+/** A family the player made: moves in like the others, and can be changed. */
+function OwnCard({ f, fit }: { f: OwnFamily; fit: Happiness | null }) {
+  const lives = homeOf(f.id);
+  const { name, icon } = asFamily(f);
+  return (
+    <div className="family-card own">
+      <button className="f-in" onClick={() => moveIn(f.id)}>
+        <span className="f-faces">
+          {f.members.slice(0, 4).map((m) => (
+            <Portrait key={m.id} look={m.look} grey={m.senior} />
+          ))}
+        </span>
+        <span className="f-body">
+          <strong>
+            {icon} {name}
+          </strong>
+          {lives ? <small className="f-lives">גרים עכשיו ב״{lives}״</small> : fit && <Hearts n={fit.hearts} />}
+        </span>
+      </button>
+      <button className="icon-btn" title="לשנות את המשפחה" aria-label={`לשנות את ${name}`} onClick={() => editOwn(f.id)}>
+        ✏️
+      </button>
+    </div>
+  );
+}
+
 /** "Who lives here": the chip on the plan / the 3D view, and the panel with the families or the family's wishes. */
 export default function FamilyDock() {
   const open = useFamily((s) => s.open);
   const { family, facts, mood } = useHomeMood();
+  const editing = useFamily((s) => s.editing);
+  const own = useOwn((s) => s.families);
   useEffect(() => watchHome(), []);
   const set = useFamily.getState().set;
   // (schools and shops have no tenants)
@@ -111,18 +146,42 @@ export default function FamilyDock() {
                   <WishRow key={s.wish.id} s={s} />
                 ))}
               </ul>
-              <button className="btn f-out" onClick={() => moveIn(null)}>
-                להזמין משפחה אחרת
-              </button>
+              <div className="f-foot">
+                {family.id.startsWith('own-') && (
+                  <button className="btn" onClick={() => editOwn(family.id)}>
+                    ✏️ לשנות
+                  </button>
+                )}
+                <button className="btn f-out" onClick={() => moveIn(null)}>
+                  להזמין משפחה אחרת
+                </button>
+              </div>
             </>
           ) : (
             <div className="family-list">
+              {own.length < MAX_FAMILIES && (
+                <button className="family-card make" onClick={() => editOwn()}>
+                  <span className="f-icon">➕</span>
+                  <span className="f-body">
+                    <strong>המשפחה שלי</strong>
+                    <small>מי בה, איך נראים ומה אוהבים – אתם מחליטים</small>
+                  </span>
+                </button>
+              )}
+              {own.map((f) => f.members.length > 0 && <OwnCard key={f.id} f={f} fit={fits(facts, asFamily(f))} />)}
               {FAMILIES.map((f) => (
                 <FamilyCard key={f.id} f={f} fit={fits(facts, f)} />
               ))}
             </div>
           )}
         </section>
+      )}
+      {editing && (
+        <Optional>
+          <Suspense fallback={null}>
+            <FamilyEditor />
+          </Suspense>
+        </Optional>
       )}
     </div>
   );

@@ -6,6 +6,7 @@ import { placedBoxes, placedSeats } from '../src/catalog/placed';
 import { FAMILIES } from '../src/game/residents/families';
 import { gather } from '../src/game/residents/gather';
 import { NavGrid } from '../src/game/residents/nav';
+import { newMember, useOwn, type OwnMember } from '../src/game/residents/own';
 import { useFamily } from '../src/game/residents/store';
 import { furnishRoom, guessKinds } from '../src/model/furnish';
 import { getGraph, roomAt } from '../src/model/graph';
@@ -13,6 +14,7 @@ import { sampleProject } from '../src/model/neighborhood';
 import { buildTemplate } from '../src/model/templates';
 import { levelElevation, SLAB, type Building } from '../src/model/types';
 import { buildArchitecture } from '../src/render3d/buildArchitecture';
+import { DEFAULT_LOOK } from '../src/render3d/characterTypes';
 import { Residents } from '../src/render3d/residents/Residents';
 import { emptyWorld, seatsOf, type WalkController, type WalkWorld } from '../src/render3d/WalkController';
 import { finishes } from '../src/materials/finishes';
@@ -186,6 +188,21 @@ describe('a family at home', () => {
     }
     expect(starts).toBeGreaterThan(40);
     expect(places / starts).toBeGreaterThan(1);
+  });
+
+  it('a big family of one\'s own: everybody but the player is at home', () => {
+    const me = { ...DEFAULT_LOOK };
+    const members = (['mother', 'father', 'girl', 'me', 'boy', 'girl', 'grandmother', 'grandfather'] as const).reduce<OwnMember[]>((all, r) => [...all, newMember(r, all, me)], []);
+    useOwn.setState({ families: [{ id: 'own-big', name: '', icon: '🏡', members, at: 1 }], gone: {} });
+    const { b, res } = live('house-family', 'own-big');
+    useFamily.setState({ welcome: b.id });
+    for (let i = 0; i < 40; i++) res.update(0.05);
+    const d = res.debug();
+    expect(d.people.map((q) => q.id).sort()).toEqual(members.filter((m) => !m.me).map((m) => m.id).sort());
+    for (let i = 0; i < 1500; i++) res.update(0.1);
+    expect(new Set(res.debug().people.map((q) => q.doing)).size).toBeGreaterThan(2);
+    res.dispose();
+    useOwn.setState({ families: [], gone: {} });
   });
 
   it.each(FAMILIES.slice(0, 4).map((f) => f.id))('%s: a whole day in a two-storey house without walking through walls', (family) => {
