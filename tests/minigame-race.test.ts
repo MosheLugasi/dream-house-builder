@@ -23,6 +23,7 @@ import {
 import { GAME } from '../src/game/minigames/race';
 import { sampleProject } from '../src/model/neighborhood';
 import { medalFor } from '../src/game/minigames/store';
+import { costOf } from './helpers/cost';
 
 const CAR = { vmax: 20, accel: 5.2, brake: 9, grip: 9.5 };
 const BIKE = { vmax: 12.5, accel: 3.8, brake: 7, grip: 8 };
@@ -53,9 +54,8 @@ describe('race circuit', () => {
   for (const kind of ['car', 'bicycle'] as const) {
     it(`finds a long closed loop on the roads for a ${kind}`, () => {
       const start = startCellNear(net, p.site.roads, sign.x, sign.y)!;
-      const t0 = performance.now();
       const loop = findLoop(net, start, loopTarget(kind))!;
-      expect(performance.now() - t0).toBeLessThan(1500);
+      expect(costOf(() => findLoop(net, start, loopTarget(kind)))).toBeLessThan(1500);
       expect(loop).toBeTruthy();
       expect(loop[0]).toEqual(start);
       expect(isClosedPath(loop)).toBe(true);

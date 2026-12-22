@@ -4,6 +4,7 @@ import { pictureToPlan, planToPicture, wallsToLevel, type PicturePlace } from '.
 import { getGraph } from '../src/model/graph';
 import { buildTemplate } from '../src/model/templates';
 import type { Level } from '../src/model/types';
+import { costOf } from './helpers/cost';
 
 /** Draw a level the way a printed plan looks: filled walls, thin windows, door arcs, furniture outlines, dimensions. */
 function draw(l: Level, scale = WORK, noise = 0): { img: GrayImage; ox: number; oy: number } {
@@ -138,9 +139,7 @@ describe('reading a floor plan from a picture', () => {
 
   it('is fast enough for a big plan', () => {
     const { img } = draw(buildTemplate('school')!.levels[0]);
-    const t = performance.now();
-    detectWalls(img, WORK);
-    expect(performance.now() - t).toBeLessThan(900);
+    expect(costOf(() => detectWalls(img, WORK))).toBeLessThan(900);
   });
 
   it('places a picture and finds its points again', () => {

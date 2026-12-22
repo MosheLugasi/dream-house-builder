@@ -15,6 +15,7 @@ import { sampleProject } from '../src/model/neighborhood';
 import { buildTemplate } from '../src/model/templates';
 import { modestLook } from '../src/render3d/character/options';
 import type { Building } from '../src/model/types';
+import { costOf } from './helpers/cost';
 
 /** furnish a template house completely */
 function furnished(id: string, seed = 3): Building {
@@ -202,9 +203,7 @@ describe('finding the way', () => {
     const nav = make(withDoor);
     const a = nav.nearest(0, { x: -3.5, y: -3.5 });
     const b = nav.nearest(1, { x: 1, y: 5 });
-    const t = performance.now();
-    for (let i = 0; i < 20; i++) nav.path(a, b);
-    expect((performance.now() - t) / 20).toBeLessThan(30);
+    expect(costOf(() => nav.path(a, b), 10)).toBeLessThan(30);
   });
 
   it('the U stairs lead from the lower to the upper landing', () => {

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { sampleProject } from '../src/model/neighborhood';
 import { roadQuery } from '../src/model/roads/query';
 import { TERRAIN_CHUNK } from '../src/model/terrain/field';
@@ -25,6 +25,7 @@ beforeAll(() => {
   };
 });
 afterAll(() => {
+  vi.restoreAllMocks();
   g.window = had.window;
   g.document = had.document;
 });
@@ -43,6 +44,15 @@ describe('the terrain map picture', () => {
     const { terrainMap } = await import('../src/editor2d/terrainMap');
     const field = roadQuery(sampleProject().site).terrain!;
     const map = terrainMap(field);
+    // a clock of its own, on which every chunk takes 3 ms: how busy this machine is makes no difference
+    let clock = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const inner = map as unknown as { paint(ci: number, cj: number): void };
+    const paint = inner.paint;
+    inner.paint = function (this: typeof inner, ci, cj) {
+      paint.call(this, ci, cj);
+      clock += 3;
+    };
     const left = () => (map as unknown as { todo: Array<[number, number]> }).todo;
     const total = left().length;
     expect(total).toBeGreaterThan(20);
@@ -54,7 +64,13 @@ describe('the terrain map picture', () => {
     const nNear = left().filter(near).length;
     expect(nNear).toBeGreaterThan(0);
     // busy frames: the callback waits at most ~120 ms and paints only chunks on screen
-    for (let k = 0; k < 200 && left().some(near); k++) expect(runIdle(0).timeout).toBe(120);
+    for (let k = 0; k < 200 && left().some(near); k++) {
+      const t = clock;
+      expect(runIdle(0).timeout).toBe(120);
+      // (a few milliseconds of the frame, no more)
+      expect(clock - t).toBeGreaterThan(0);
+      expect(clock - t).toBeLessThanOrEqual(6);
+    }
     expect(left().some(near)).toBe(false);
     expect(total - left().length).toBe(nNear);
     // now nothing on screen is missing: the rest waits for idle time – or a few seconds, then one chunk
@@ -62,8 +78,10 @@ describe('the terrain map picture', () => {
     expect(runIdle(0).timeout).toBe(3000);
     expect(left().length).toBe(before - 1);
     // real idle time: the rest of the country goes on, a chunk only when it fits
+    const t = clock;
     runIdle(50);
     expect(left().length).toBeLessThan(before - 2);
+    expect(clock - t).toBeLessThanOrEqual(12);
     const now = left().length;
     runIdle(0.01);
     expect(left().length).toBe(now);

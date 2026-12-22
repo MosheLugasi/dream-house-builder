@@ -5,6 +5,7 @@ import { installWilds, LAKE_PIER, TRAILHEAD, WILDS_SITE_SIZE, wildTerrain } from
 import { TerrainField, TERRAIN_CHUNK, CHUNK_N, TERRAIN_STEP } from '../src/model/terrain/field';
 import { emptyProject } from '../src/model/defaults';
 import { parseProject } from '../src/io/storage';
+import { costOf } from './helpers/cost';
 
 const project = sampleProject();
 const rq = roadQuery(project.site);
@@ -110,10 +111,11 @@ describe('terrain of the sample city', () => {
   });
 
   it('bakes a chunk quickly', () => {
-    const fresh = new TerrainField(wildTerrain(), { rects: [], lines: [] }, WILDS_SITE_SIZE);
-    const t0 = performance.now();
-    for (let ci = -3; ci < 3; ci++) fresh.chunk(ci, -13);
-    const per = (performance.now() - t0) / 6;
+    const per = costOf(() => {
+      // (a new field each time: it remembers the chunks it has baked)
+      const fresh = new TerrainField(wildTerrain(), { rects: [], lines: [] }, WILDS_SITE_SIZE);
+      for (let ci = -3; ci < 3; ci++) fresh.chunk(ci, -13);
+    }) / 6;
     expect(per).toBeLessThan(60);
   });
 

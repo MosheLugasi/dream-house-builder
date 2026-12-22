@@ -8,6 +8,7 @@ import type { RoadKind, StreetNetwork } from '../src/model/roads/types';
 import { newProject, useStore } from '../src/store/store';
 import { randomStreets } from './helpers/editorFuzz';
 import { town } from './helpers/town';
+import { costOf } from './helpers/cost';
 
 const OPTS = { target: 640, min: 150, max: 1000 };
 const CAR = { vmax: 20, accel: 5.2, brake: 9, grip: 9.5 };
@@ -96,9 +97,8 @@ describe('a race on streets the player has drawn', () => {
       newProject('empty');
       if (seed > 40) randomStreets(seed);
       const q = roadQuery(seed > 40 ? useStore.getState().project.site : { roads: [], streets: town(seed) });
-      const t0 = performance.now();
-      const line = streetLoop(q.geom, { x: 100, y: 120 }, OPTS);
-      expect(performance.now() - t0).toBeLessThan(1500);
+      let line: ReturnType<typeof streetLoop> = null;
+      expect(costOf(() => (line = streetLoop(q.geom, { x: 100, y: 120 }, OPTS)), 1)).toBeLessThan(1500);
       if (!line) continue;
       found++;
       check(buildStreetCircuit(line), q, `seed ${seed}`);
