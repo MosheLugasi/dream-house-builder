@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { roomKindInfo, type RoomKind } from '../model/home/roomKind';
 import { getGraph, roomAt, styleOfRoom } from '../model/graph';
 import { STYLES, type FurnishStyle } from '../model/furnish/styles';
 import { useFurnish } from '../store/furnish';
 import { useStore } from '../store/store';
+import { useDock } from './useDock';
 
 /** What a room can be for, in the order of the buttons. */
 const KINDS: RoomKind[] = ['living', 'kitchen', 'dining', 'bedroom', 'kids', 'bathroom', 'office', 'hall', 'play', 'gym', 'laundry', 'storage'];
@@ -40,18 +41,7 @@ export default function FurnishPanel() {
   });
   const ref = useRef<HTMLElement>(null);
   const open = !!s;
-  // the plan / the 3D view makes room for the panel, so the whole house stays in sight
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const stage = el?.closest<HTMLElement>('.stage');
-    if (!el || !stage) return;
-    const ro = new ResizeObserver(() => stage.style.setProperty('--dock', `${el.offsetHeight + 18}px`));
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      stage.style.removeProperty('--dock');
-    };
-  }, [open]);
+  useDock(ref, open);
   if (!s) return null;
   const toggle = (k: RoomKind) => {
     const has = s.kinds.includes(k);

@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { underlay } from '../editor2d/underlay';
 import { pictureToPlan, planToPicture } from '../model/trace/toLevel';
 import type { Vec2 } from '../model/types';
 import { lineLength, useTrace } from '../store/trace';
+import { useDock } from './useDock';
 
 /** The measuring line over the plan: two points to drag along a wall of known length. */
 function MeasureLine() {
@@ -90,17 +91,7 @@ export default function TracePanel() {
   const ref = useRef<HTMLElement>(null);
   const [text, setText] = useState('');
   const shown = s.open && !!s.place;
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const stage = el?.closest<HTMLElement>('.stage');
-    if (!el || !stage) return;
-    const ro = new ResizeObserver(() => stage.style.setProperty('--dock', `${el.offsetHeight + 18}px`));
-    ro.observe(el);
-    return () => {
-      ro.disconnect();
-      stage.style.removeProperty('--dock');
-    };
-  }, [shown]);
+  useDock(ref, shown);
   useEffect(() => setText(''), [s.step, shown]);
   if (!s.picture || !s.place) return null;
   if (!s.open) {
