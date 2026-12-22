@@ -90,6 +90,8 @@ export class StreetFurniture {
   }
 
   static move(p: Part, to: THREE.Matrix4): void {
+    // (a lamp knocked over before the street was edited: the street it stood in is gone)
+    if (p.batch.userData.gone) return;
     p.batch.setMatrixAt(p.id, to);
     _s.copy(p.geo.boundingSphere!).applyMatrix4(to);
     p.batch.setSphereAt(p.id, _s.center, _s.radius);
@@ -99,6 +101,7 @@ export class StreetFurniture {
     for (const b of this.batches) {
       itemBatches.current?.removeGuest(b);
       this.group.remove(b);
+      b.userData.gone = true;
       b.dispose();
     }
     this.batches = [];

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FrameGovernor, MIN_SIM, MIN_VIEW, QUALITY_STEPS, START_LEVEL, startLevelFor, type FrameInfo } from '../src/render3d/render/AdaptiveQuality';
 import { Prebuilder } from '../src/render3d/prebuild';
+import { isRoadCar } from '../src/catalog/items/roadCarIds';
 import { loadQualityChoice } from '../src/store/quality';
 import { sampleProject } from '../src/model/neighborhood';
 import { FURNITURE } from '../src/catalog';
@@ -332,7 +333,8 @@ describe('prebuilding the 3D view', () => {
     try {
       const p = new Prebuilder();
       p.listVehicles();
-      while (p.buildVehicles(1e9));
+      // (the detailed cars are laid out in idle time only: all of it, before the slot comes)
+      p.runFor(1e9);
       const done = p.done;
       expect(slot).not.toBeNull();
       slot!({ timeRemaining: () => 50 });
@@ -347,13 +349,21 @@ describe('prebuilding the 3D view', () => {
     p.listVehicles();
     p.listVehicles();
     const vehicles = FURNITURE.filter((d) => d.vehicle).length;
+    const detailed = FURNITURE.filter((d) => isRoadCar(d.id)).length;
+    expect(detailed).toBeGreaterThan(3);
     expect(p.runFor(0)).toBe(vehicles);
     // at least one per call, whatever the budget
     expect(p.buildVehicles(0)).toBe(true);
     expect(p.done).toBe(1);
     while (p.buildVehicles(1e9));
-    expect(p.done).toBe(vehicles);
+    // walk mode does not wait for the detailed road cars …
+    expect(p.done).toBe(vehicles - detailed);
     expect(p.buildVehicles(40)).toBe(false);
+    expect(p.runFor(0)).toBe(detailed);
+    // … the editor's idle time lays them out
+    p.runFor(1e9);
+    expect(p.done).toBe(vehicles);
+    expect(p.laidOut.size).toBe(detailed);
     // the project's items queue behind them as before
     p.plan(sampleProject());
     expect(p.runFor(0)).toBeGreaterThan(10);
