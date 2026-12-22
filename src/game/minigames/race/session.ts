@@ -24,7 +24,7 @@ import {
   type DriveSpec,
 } from './circuit';
 import { basic, curtain, disposeFx, textSprite } from './fx';
-import { nearestStart, streetLoop } from './streets';
+import { streetLoop } from './streets';
 import { backToSign, lookWith, makeVehicle, mountPlayer, placeVehicle, Rider, rollWheels, setDriveSpeed, WorldHooks, yawOf, type GameVehicle } from './ride';
 
 export const LAPS = 3;
@@ -181,11 +181,27 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
   const later = (ms: number, fn: () => void) => timers.push(setTimeout(fn, ms));
 
   // ---- choosing a vehicle ----------------------------------------------------------------------
-  ctx.ui.set({
-    lines: ['בחרו כלי למירוץ:', ...[...CHOICES].sort((a, b) => a.key.localeCompare(b.key)).map((c) => `${c.key.slice(5)} – ${c.label}`)],
-    hint: 'מקשים 1 / 2 / 3 / 4 – או לעלות (E) על כלי שחונה בפיטס',
-    timer: null,
-  });
+  /** where the race is: beside its sign */
+  const anchor = (): { x: number; y: number } => ctx.project().site.props.find((f) => f.catalogId === 'game-sign-race') ?? ctx.walk.pos;
+  /** a round trip on the streets the player has drawn (m) */
+  const onStreets = (kind: Choice['kind'], drawn: boolean) => {
+    const goal = loopTarget(kind);
+    const { site } = ctx.project();
+    return streetLoop(roadQuery(site).geom, anchor(), { target: goal.target * 10, min: 150, max: goal.max * 10, prefer: site.props.filter((f) => f.catalogId === 'race-arch'), drawn });
+  };
+  /** race on the player's own streets rather than round the blocks of the city (null: they make no round) */
+  let own: boolean | null = ctx.project().site.streets?.edges.length && onStreets('car', true) ? false : null;
+  const showChoices = () =>
+    ctx.ui.set({
+      lines: ['בחרו כלי למירוץ:'],
+      choices: [
+        ...[...CHOICES].sort((a, b) => a.key.localeCompare(b.key)).map((c) => ({ code: c.key, key: c.key.slice(5), label: c.label })),
+        ...(own === null ? [] : [{ code: 'Digit5', key: '5', icon: '✏️', label: 'על הרחובות שציירתי', on: own }]),
+      ],
+      hint: 'לבחור כלי – או לעלות (E) על כלי שחונה בפיטס',
+      timer: null,
+    });
+  showChoices();
   ctx.ui.banner('🏁 בחרו כלי למירוץ!', 2200);
 
   const choose = (c: Choice) => {
@@ -195,6 +211,7 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
       setup(c);
     } catch (err) {
       console.error('race setup failed', err);
+      ctx.ui.set({ choices: null });
       ctx.ui.banner('אין כאן מספיק כבישים למירוץ 🙁', 2500);
       later(2500, () => ctx.quit());
     }
@@ -208,27 +225,20 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
     if (motor && base) choice = c = { ...c, drive: { ...paceOf(base) } };
     const p = ctx.project();
     const net = roadNet(p.site.roads);
-    const sign = p.site.props.find((f) => f.catalogId === 'game-sign-race');
-    const anchor = sign ? { x: sign.x, y: sign.y } : ctx.walk.pos;
+    const pit = anchor();
     const arches = p.site.props.filter((f) => f.catalogId === 'race-arch');
     const obstacles = p.site.props.filter((f) => !f.catalogId.startsWith('race-arch')).map((f) => ({ x: f.x, y: f.y }));
     const gates = { obstacles, arches: arches.map((a) => ({ id: a.id, x: a.x, y: a.y })) };
-    const goal = loopTarget(c.kind);
-    // round the blocks of the grid as always, or on the streets the player has drawn: whatever is closer
-    const onGrid = (): Circuit | null => {
-      const start = startCellNear(net, p.site.roads, anchor.x, anchor.y);
-      const loop = start && findLoop(net, start, { ...goal, prefer: arches.map((a) => [Math.floor(a.x / 10), Math.floor(a.y / 10)] as [number, number]) });
+    const cityBlocks = (): Circuit | null => {
+      const start = startCellNear(net, p.site.roads, pit.x, pit.y);
+      const loop = start && findLoop(net, start, { ...loopTarget(c.kind), prefer: arches.map((a) => [Math.floor(a.x / 10), Math.floor(a.y / 10)] as [number, number]) });
       return loop && buildCircuit(net, loop, gates);
     };
-    const onStreets = (): Circuit | null => {
-      const loop = streetLoop(streets, anchor, { target: goal.target * 10, min: 150, max: goal.max * 10, prefer: arches });
+    const streets = (drawn: boolean): Circuit | null => {
+      const loop = onStreets(c.kind, drawn);
       return loop && buildStreetCircuit(loop, gates);
     };
-    const streets = roadQuery(p.site).geom;
-    const cell = startCellNear(net, p.site.roads, anchor.x, anchor.y);
-    const far = cell ? Math.hypot((cell[0] + 0.5) * 10 - anchor.x, (cell[1] + 0.5) * 10 - anchor.y) : Infinity;
-    const drawn = !!p.site.streets?.edges.length && nearestStart(streets, anchor) < far - 25;
-    circuit = (drawn && onStreets()) || onGrid() || onStreets();
+    circuit = (own && streets(true)) || cityBlocks() || streets(false);
     if (!circuit) throw new Error('no loop');
     const track = circuit;
     const sp = speedProfile(circuit, c.drive);
@@ -299,6 +309,7 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
     ctx.root.userData.race = { circuit: C, ais, me, state: () => ({ phase, q, raceT, lastPlace, ideal, bestLap }) };
     ctx.ui.set({
       lines: [`הקפה 0/${LAPS}`, c.label],
+      choices: null,
       hint: 'W/S – גז ובלם · A/D – היגוי · R – חזרה למסלול · H – צופר',
       score: '4/4',
       scoreLabel: 'מקום',
@@ -751,6 +762,13 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
         const c = CHOICES.find((x) => x.key === code || x.key.replace('Digit', 'Numpad') === code);
         if (c && down) {
           choose(c);
+          return true;
+        }
+        if (own !== null && (code === 'Digit5' || code === 'Numpad5')) {
+          if (down) {
+            own = !own;
+            showChoices();
+          }
           return true;
         }
         return false;

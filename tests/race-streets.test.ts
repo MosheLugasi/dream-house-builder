@@ -1,7 +1,7 @@
 import '../src/store/store';
 import { describe, expect, it } from 'vitest';
 import { buildStreetCircuit, project, speedProfile, type Circuit } from '../src/game/minigames/race/circuit';
-import { nearestStart, streetLoop } from '../src/game/minigames/race/streets';
+import { streetLoop } from '../src/game/minigames/race/streets';
 import { roadLocator } from '../src/game/minigames/driving/locate';
 import { roadQuery } from '../src/model/roads/query';
 import type { RoadKind, StreetNetwork } from '../src/model/roads/types';
@@ -61,7 +61,6 @@ describe('a race on streets the player has drawn', () => {
   ])('%s', (what, streets) => {
     const q = roadQuery({ roads: [], streets });
     const at = { x: 60, y: -12 };
-    expect(nearestStart(q.geom, at)).toBeLessThan(30);
     const line = streetLoop(q.geom, at, OPTS)!;
     expect(line).toBeTruthy();
     const c = buildStreetCircuit(line);
@@ -82,6 +81,10 @@ describe('a race on streets the player has drawn', () => {
     const line = streetLoop(q.geom, { x: 60, y: 0 }, OPTS)!;
     expect(line).toBeTruthy();
     check(buildStreetCircuit(line), q, 'mixed');
+    // asked for the player's own streets, it begins on one of them
+    const own = streetLoop(q.geom, { x: 60, y: 0 }, { ...OPTS, drawn: true })!;
+    expect(own.ys[0]).toBeGreaterThan(11);
+    check(buildStreetCircuit(own), q, 'mine');
   });
 
   it('says so when there is no way round', () => {

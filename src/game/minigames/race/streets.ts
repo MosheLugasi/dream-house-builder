@@ -14,6 +14,8 @@ export interface StreetLoopOptions {
   max: number;
   /** places the loop should pass if it can (the player's own arches) */
   prefer?: ReadonlyArray<Vec2>;
+  /** begin on a street the player has drawn, not on the grid */
+  drawn?: boolean;
   budget?: number;
 }
 
@@ -96,19 +98,12 @@ function startOn(e: EdgeGeom, at: Vec2): { s: number; d: number } | null {
   return best;
 }
 
-/** How far the nearest street a race could start on is (Infinity: none). */
-export function nearestStart(g: RoadGeometry, at: Vec2): number {
-  let d = Infinity;
-  for (const e of g.edges) if (usable(e)) d = Math.min(d, startOn(e, at)?.d ?? Infinity);
-  return d;
-}
-
 /** The round trip near `at` that suits best, or null when no streets there make one. */
 export function streetLoop(g: RoadGeometry, at: Vec2, opts: StreetLoopOptions): TrackLine | null {
   const ends = new Map<string, EdgeEnd[]>();
   for (const j of g.junctions) ends.set(j.id, j.ends.filter((x) => usable(x.edge)));
   const starts = g.edges
-    .filter(usable)
+    .filter((e) => usable(e) && !(opts.drawn && e.cell))
     .map((e) => ({ e, at: startOn(e, at) }))
     .filter((x) => x.at)
     .sort((a, b) => a.at!.d - b.at!.d || (a.e.id < b.e.id ? -1 : 1));
