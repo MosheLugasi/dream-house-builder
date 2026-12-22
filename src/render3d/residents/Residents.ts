@@ -457,7 +457,10 @@ export class Residents {
 
   private welcome(home: Home): void {
     useFamily.getState().set({ welcome: null });
-    const first = this.people.find((p) => p.state === 'greet') ?? this.people[0];
+    // the one the player looks at speaks (its bubble is not cut off by a door frame)
+    const me = this.host.walk;
+    const aside = (p: Person) => (p.state === 'greet' ? 0 : 9) - Math.cos(Math.atan2(p.x - me.pos.x, p.y - me.pos.y) - me.facing);
+    const first = this.people.slice().sort((p, q) => aside(p) - aside(q))[0];
     if (!first) return;
     this.say(first, home.family.hello, 6);
     this.people.forEach((p, i) => p.state === 'greet' && setTimeout(() => this.people.includes(p) && p.ch.gesture(i % 2 && p.roomy ? 'cheer' : 'wave'), 300 + i * 250));

@@ -1,7 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { loadPart } from '../assets/loadPart';
 import { PlanView } from '../editor2d/PlanView';
 import { useStore } from '../store/store';
 import { Icon } from './icons';
+import { Optional } from './Optional';
+
+const PrintPlan = lazy(() => loadPart(() => import('./PrintPlan')));
 
 export function Plan2D({ active }: { active: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -9,6 +13,7 @@ export function Plan2D({ active }: { active: boolean }) {
   const snap = useStore((s) => s.view.snap);
   const showDimensions = useStore((s) => s.view.showDimensions);
   const setView = useStore((s) => s.setView);
+  const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -45,7 +50,17 @@ export function Plan2D({ active }: { active: boolean }) {
           <input type="checkbox" checked={showDimensions} onChange={(e) => setView({ showDimensions: e.target.checked })} />
           מידות
         </label>
+        <button className="chip" onClick={() => setPrinting(true)} title="להדפיס את התוכנית, או דף לצביעה" aria-label="להדפיס את התוכנית">
+          🖨️
+        </button>
       </div>
+      {printing && (
+        <Optional>
+          <Suspense fallback={null}>
+            <PrintPlan onClose={() => setPrinting(false)} />
+          </Suspense>
+        </Optional>
+      )}
     </div>
   );
 }

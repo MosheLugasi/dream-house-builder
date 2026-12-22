@@ -1,0 +1,101 @@
+/* the plan on paper (PrintPlan.tsx) */
+.modal.pp {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(760px, calc(100vw - 24px));
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 14px 18px;
+  overflow: hidden;
+}
+.pp-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pp-row .segmented button {
+  flex: none;
+  padding: 6px 12px;
+}
+.pp-label {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.pp-row small,
+.pp footer small {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.pp-pages {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #d9d5cb;
+  overflow-y: auto;
+}
+.pp-pages canvas {
+  height: min(46vh, 480px);
+  max-width: 100%;
+  object-fit: contain;
+  background: #fff;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.25);
+}
+.pp-pages canvas.wide {
+  height: auto;
+  width: min(100%, 640px);
+}
+.pp footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pp footer small {
+  flex: 1;
+}
+@media (max-height: 520px) {
+  .modal.pp {
+    gap: 6px;
+    padding: 8px 14px;
+  }
+  .pp-pages canvas,
+  .pp-pages canvas.wide {
+    width: auto;
+    height: 44vh;
+  }
+}
+.print-sheets {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+}
+@media print {
+  html,
+  body {
+    height: auto !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  /* (only while there are sheets to print: Ctrl+P of the browser stays as it was) */
+  body:has(.print-sheets) > :not(.print-sheets) {
+    display: none !important;
+  }
+  .print-sheets {
+    position: static;
+  }
+  .print-sheets img {
+    display: block;
+    break-after: page;
+    break-inside: avoid;
+  }
+  .print-sheets img:last-child {
+    break-after: auto;
+  }
+}
