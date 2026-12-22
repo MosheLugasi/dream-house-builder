@@ -158,7 +158,7 @@ export default function TracePanel() {
             </header>
             {s.confirm && (
               <div className="trace-row trace-ask">
-                <span>בקומה הזאת כבר יש קירות. להחליף את כולם במה שבתמונה?</span>
+                <span>בקומה הזאת כבר יש בית. להחליף את הקירות והרהיטים שלה במה שבתמונה? (אפשר לבטל עם Ctrl+Z)</span>
                 <button className="btn primary" onClick={() => void s.detect(true)}>
                   להחליף
                 </button>

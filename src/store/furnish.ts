@@ -91,7 +91,7 @@ export const useFurnish = create<FurnishState>((set, get) => {
         rs = { id: newId('rs'), point: { ...room.labelPoint } };
         to.roomStyles.push(rs);
       }
-      if (!rs.name) rs.name = E.nameFor(s.kinds);
+      if (!rs.name) rs.name = E.nameFor(s.kinds, E.roomDoors(lvl, room).entrance);
       if (s.finishes) {
         rs.floor = res.floor;
         rs.wall = res.wall;
@@ -219,7 +219,7 @@ export const useFurnish = create<FurnishState>((set, get) => {
             const rs = style ?? { id: newId('rs'), point: { ...room.labelPoint } };
             if (!style) lvl.roomStyles.push(rs);
             const plain = !rs.floor && !rs.wall;
-            if (!rs.name) rs.name = E.nameFor(kinds);
+            if (!rs.name) rs.name = E.nameFor(kinds, E.roomDoors(lvl, room).entrance);
             if (plain) Object.assign(rs, { floor: res.floor, wall: res.wall });
             lvl.furniture.push(...res.items);
             n += res.items.length;

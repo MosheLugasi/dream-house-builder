@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { getFurniture, itemSize } from '../src/catalog';
 import { finishes } from '../src/materials/finishes';
+import { pointInPolygon } from '../src/model/geom';
 import { getGraph } from '../src/model/graph';
 import { emptyBuilding } from '../src/model/defaults';
 import { LevelBuilder, TEMPLATES } from '../src/model/templates';
-import { furnishRoom, guessKinds, itemsInRoom, nameFor, STYLES } from '../src/model/furnish';
+import { furnishRoom, guessKinds, itemsInRoom, nameFor, roomDoors, STYLES } from '../src/model/furnish';
 import { insideRoom, isFixture, overlap, rect, roomSpace, solidRect, WalkGrid } from '../src/model/furnish/space';
 import { BASE, finishesFor } from '../src/model/furnish/styles';
 import { kindsFromItems, kindsFromName, ROOM_KINDS, usesOf } from '../src/model/home/roomKind';
@@ -210,5 +211,33 @@ describe('furnishing a room', () => {
   it('names an open-plan room in good Hebrew', () => {
     expect(nameFor(['kitchen', 'living', 'dining'])).toBe('סלון, מטבח ופינת אוכל');
     expect(nameFor(['kids'])).toBe('חדר ילדים');
+  });
+
+  it('tells the corridor from the bathroom in an empty house', () => {
+    const b = emptyBuilding();
+    const lvl = b.levels[0];
+    const L = new LevelBuilder(lvl);
+    const [, , south] = L.shell(0, 0, 10.4, 8);
+    const spine = L.wall(6.2, 0, 6.2, 8);
+    L.wall(6.2, 3.4, 10.4, 3.4);
+    L.wall(6.2, 5.3, 10.4, 5.3);
+    const wc = L.wall(8.3, 3.4, 8.3, 5.3);
+    L.open(south, 'door-entrance', 5);
+    for (const at of [2.35, 4.35, 6.45]) L.open(spine, 'door-interior', at);
+    L.open(wc, 'door-interior', 0.9, { width: 0.8 });
+    const g = getGraph(lvl.walls);
+    const kind = (x: number, y: number) => {
+      const room = g.rooms.find((r) => pointInPolygon({ x, y }, r.polygon))!;
+      const kinds = guessKinds(lvl, room);
+      const { entrance } = roomDoors(lvl, room);
+      lvl.roomStyles.push({ id: `${x}`, point: { x, y }, name: nameFor(kinds, entrance) });
+      return [kinds[0], nameFor(kinds, entrance)];
+    };
+    expect(kind(3, 4)).toEqual(['living', 'סלון, מטבח ופינת אוכל']);
+    // (two doors of the corridor: from the living room and to the bathroom)
+    expect(kind(7.2, 4.3)).toEqual(['hall', 'מסדרון']);
+    expect(kind(9.4, 4.3)[0]).toBe('bathroom');
+    expect(kind(8, 1)[0]).toBe('bedroom');
+    expect(kind(8, 7)[0]).toBe('kids');
   });
 });

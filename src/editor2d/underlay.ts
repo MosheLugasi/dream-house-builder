@@ -3,8 +3,8 @@
  * itself (store/trace.ts) is loaded when somebody first uses it.
  */
 export const underlay: {
-  /** draw the picture of a level, in plan coordinates (set by store/trace.ts) */
-  draw: ((ctx: CanvasRenderingContext2D, levelId: string) => void) | null;
+  /** draw the picture of a level, in plan coordinates: under the plan, or (while it is being measured) over it (set by store/trace.ts) */
+  draw: ((ctx: CanvasRenderingContext2D, levelId: string, over: boolean) => void) | null;
   /** the plan was drawn: whatever lies over it (the measuring line) follows */
   drawn: (() => void) | null;
   /** (set by the plan view) draw again soon */

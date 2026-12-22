@@ -852,7 +852,7 @@ export class PlanView {
     ctx.scale(this.scale, this.scale);
 
     // the picture of a real plan that is being traced
-    underlay.draw?.(ctx, lvl.id);
+    underlay.draw?.(ctx, lvl.id, false);
 
     // the level below, as a faint guide
     const below = st.levelIndex > 0 ? building.levels[st.levelIndex - 1] : null;
@@ -960,7 +960,14 @@ export class PlanView {
     this.drawSelectionOverlay(lvl);
     this.drawToolPreview(lvl);
     this.drawScaleBar();
-    underlay.drawn?.();
+    if (underlay.draw) {
+      ctx.save();
+      ctx.translate(this.origin.x, this.origin.y);
+      ctx.scale(this.scale, this.scale);
+      underlay.draw(ctx, lvl.id, true);
+      ctx.restore();
+      underlay.drawn?.();
+    }
   }
 
   private tracePolygon(pts: Vec2[]): void {

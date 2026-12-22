@@ -5,6 +5,7 @@
  * a list of ordinary furniture items out, which the player can then move, recolour or delete.
  */
 import { getFurniture } from '../../catalog';
+import { pointInPolygon } from '../geom';
 import { getGraph, type Room } from '../graph';
 import { kindsFromItems, kindsFromName, roomKindInfo, usesOf, type RoomKind } from '../home/roomKind';
 import { styleOfRoom } from '../graph';
@@ -40,6 +41,28 @@ export interface FurnishResult {
   score: number;
 }
 
+/** How many doors lead into a room, and does one of them come from outdoors. */
+export function roomDoors(level: Level, room: Room): { count: number; entrance: boolean } {
+  const rooms = getGraph(level.walls).rooms;
+  let count = 0;
+  let entrance = false;
+  for (const o of level.openings) {
+    const w = level.walls.find((q) => q.id === o.wallId);
+    if (o.type !== 'door' || !w) continue;
+    const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+    const u = { x: (w.b.x - w.a.x) / len, y: (w.b.y - w.a.y) / len };
+    const off = w.thickness / 2 + 0.1;
+    const at = (side: number): Vec2 => ({ x: w.a.x + u.x * o.offset - u.y * off * side, y: w.a.y + u.y * o.offset + u.x * off * side });
+    const mine = pointInPolygon(at(1), room.polygon);
+    if (!mine && !pointInPolygon(at(-1), room.polygon)) continue;
+    count++;
+    const beyond = at(mine ? -1 : 1);
+    if (!rooms.some((r) => pointInPolygon(beyond, r.polygon))) entrance = true;
+  }
+  return { count, entrance };
+}
+const doorsOf = (level: Level, room: Room): number => roomDoors(level, room).count;
+
 /** Guess what a room is for: its name, then its contents, then its size and place in the house. */
 export function guessKinds(level: Level, room: Room): RoomKind[] {
   const g = getGraph(level.walls);
@@ -51,8 +74,16 @@ export function guessKinds(level: Level, room: Room): RoomKind[] {
     if (known.includes('living') && area > 26) for (const k of ['kitchen', 'dining'] as const) if (!known.includes(k) && !taken.has(k)) known.push(k);
     return known;
   }
-  if (area < 3.2) return ['storage'];
-  if (area < 8) return [taken.has('bathroom') ? 'office' : 'bathroom'];
+  const doors = doorsOf(level, room);
+  if (doors >= 3 && area < 12) return ['hall'];
+  if (area < 8) {
+    // of the small rooms, the one with a single door is the bathroom; the one you pass through is a corridor
+    const nook = (r: Room): boolean => r !== room && r.area >= 1.8 && r.area < 8 && doorsOf(level, r) <= 1 && !styleOfRoom(g, r, level.roomStyles)?.name;
+    if (taken.has('bathroom')) return [doors >= 2 ? 'hall' : area < 4.5 ? 'storage' : 'office'];
+    if (doors >= 2 && g.rooms.some(nook)) return ['hall'];
+    if (area < 1.8 || (area < 3.2 && g.rooms.some((r) => nook(r) && r.area >= 3.2))) return ['storage'];
+    return ['bathroom'];
+  }
   const biggest = g.rooms.every((r) => r.area <= area + 0.01);
   if (!taken.has('living') && (biggest || area > 20)) return area > 26 && !taken.has('kitchen') ? ['living', 'kitchen', 'dining'] : ['living'];
   if (!taken.has('kitchen') && area < 18) return ['kitchen'];
@@ -115,7 +146,8 @@ function finishRoom(L: Layout, kinds: RoomKind[], area: number, has: (u: string)
 }
 
 /** The name a nameless room gets when it is furnished. */
-export function nameFor(kinds: RoomKind[]): string {
+export function nameFor(kinds: RoomKind[], entrance = true): string {
+  if (kinds.length === 1 && kinds[0] === 'hall' && !entrance) return 'מסדרון';
   const names = ORDER_NAME.filter((k) => kinds.includes(k)).map((k) => roomKindInfo(k).name);
   if (names.length <= 1) return names[0] ?? '';
   return `${names.slice(0, -1).join(', ')} ו${names[names.length - 1]}`;

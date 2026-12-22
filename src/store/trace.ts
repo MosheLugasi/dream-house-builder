@@ -193,12 +193,18 @@ export const useTrace = create<TraceState>((set, get) => {
       replace(next);
       audio.play('success', { volume: 0.7 });
     },
-    measure: () => set({ step: 'scale', moving: false, message: '', confirm: false }),
+    measure: () => {
+      set({ step: 'scale', moving: false, message: '', confirm: false });
+      underlay.redraw();
+    },
     move: (dx, dy) => {
       const p = get().place;
       if (p) replace({ x: p.x + dx, y: p.y + dy });
     },
-    setMoving: (moving) => set({ moving, message: '' }),
+    setMoving: (moving) => {
+      set({ moving, message: '' });
+      underlay.redraw();
+    },
     setOpacity: (opacity) => replace({ opacity }),
     detect: async (over = false) => {
       const { picture, place, busy } = get();
@@ -257,12 +263,15 @@ export const useTrace = create<TraceState>((set, get) => {
   };
 });
 
-underlay.draw = (ctx, levelId) => {
+underlay.draw = (ctx, levelId, over) => {
   const s = useTrace.getState();
   if (!s.picture || !s.place || !s.key.endsWith(`/${levelId}`)) return;
+  // while it is measured or moved, the picture lies over what is already drawn
+  const measuring = s.open && (s.step === 'scale' || s.moving);
+  if (measuring !== over) return;
   const p = s.place;
   ctx.save();
-  ctx.globalAlpha = s.step === 'scale' && s.open ? 1 : p.opacity;
+  ctx.globalAlpha = !measuring ? p.opacity : s.step === 'scale' ? 1 : 0.7;
   ctx.translate(p.x, p.y);
   ctx.rotate(p.rotation);
   ctx.scale(p.scale, p.scale);
