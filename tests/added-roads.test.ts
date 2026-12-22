@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { FURNITURE } from '../src/catalog';
 import { useProgress } from '../src/game/progress';
 import { randomStreets } from './helpers/editorFuzz';
 import { buildRoadWorld, drawLine, raiseNodes, roadDriver, roadFaults, routesOf } from './helpers/roadDrive';
 import { lineAt } from '../src/model/roads/geometry';
 import { roadQuery, siteReach } from '../src/model/roads/query';
 import type { RoadKind } from '../src/model/roads/types';
+import { physicsProfile } from '../src/physics/profile';
 import { addProp, setRoad } from '../src/store/actions';
 import { newProject, useStore } from '../src/store/store';
 import { makeWay, roadObstacles, roundaboutAt } from '../src/store/streetActions';
@@ -203,6 +205,46 @@ describe('a vehicle that is stuck', () => {
     const from = d.holder.position.clone();
     d.hold(1, 0, 3);
     expect(d.holder.position.distanceTo(from)).toBeGreaterThan(5);
+    d.dispose();
+  });
+
+  it('nothing hangs on a kerb: every road vehicle has room for one under its body, a go-kart crawls over it', { timeout: 60000 }, async () => {
+    for (const def of FURNITURE.filter((f) => f.vehicle && !f.vehicle.boat && !f.vehicle.aircraft)) {
+      const p = physicsProfile(def, def.size);
+      if (p.planar) expect([def.id, p.cy - p.hy >= 0.15 - 1e-9]).toEqual([def.id, true]);
+    }
+    newProject('empty');
+    grid();
+    const d = await roadDriver(buildRoadWorld(), 'go-kart');
+    // slowly and at an angle down from the sidewalk (y 8–10) to the grass, and back up
+    for (const heading of [0.3, 1, -1.2, Math.PI - 0.5, Math.PI + 1.1]) {
+      d.holder.position.set(5, 0.12, 9.4);
+      d.holder.rotation.set(0, heading, 0);
+      d.walk.setVehicleSpeed(0);
+      for (let k = 0; k < 3; k++) {
+        const from = d.holder.position.clone();
+        d.hold(1, 0, 1.2);
+        d.hold(-1, 0, 1.6);
+        d.hold(0, 0, 0.5);
+        d.hold(k % 2 ? -1 : 1, 1, 2);
+        expect([heading, k, d.holder.position.distanceTo(from) > 0.5]).toEqual([heading, k, true]);
+      }
+    }
+    d.dispose();
+  });
+
+  it('a second R takes a vehicle away from where the first one left it', { timeout: 60000 }, async () => {
+    newProject('empty');
+    grid();
+    const d = await roadDriver(buildRoadWorld());
+    d.holder.position.set(16, 0, 6.5);
+    d.holder.rotation.set(0, Math.PI / 2, 0);
+    d.hold(0, 0, 0.3);
+    d.walk.unstick();
+    expect(d.holder.position.x).toBeCloseTo(16, 0);
+    d.hold(0, 0, 0.3);
+    d.walk.unstick();
+    expect(Math.hypot(d.holder.position.x - 16, d.holder.position.z - 6.5)).toBeGreaterThan(2.5);
     d.dispose();
   });
 });

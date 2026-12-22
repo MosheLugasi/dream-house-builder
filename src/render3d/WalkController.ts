@@ -481,6 +481,8 @@ export class WalkController {
   private stepped = false;
   /** how long the vehicle has been standing with the accelerator down, s */
   private stuckT = 0;
+  /** where R straightened the vehicle up without moving it */
+  private rescuedAt: Vec2 | null = null;
   /** camera shake after a crash, 0..1 */
   private shake = 0;
   /** 0..1 how fast the vehicle goes (eased): the camera pulls back and the view widens */
@@ -1628,14 +1630,19 @@ export class WalkController {
 
   /**
    * R while driving: stop dead and straighten up. A vehicle that stands with something in front of it (or
-   * around it, or at the edge of the world) is also taken to the nearest free place, on a road if there is one.
+   * around it, or at the edge of the world) is also taken to the nearest free place, on a road if there is one –
+   * so is one that could not move although nothing is in its way (hung up on something), or a second R in one place.
    */
   unstick(): void {
     const v = this.vehicle;
     if (!v) return;
+    const at = v.holder.position;
+    const again = !!this.rescuedAt && Math.hypot(at.x - this.rescuedAt.x, at.z - this.rescuedAt.y) < 2;
+    const hung = this.stuckT > STUCK_AFTER || again;
     this.stuckT = 0;
     if (Math.abs(this.vSpeed) < 1.5 && !this.vAir) {
-      const spot = this.rescueSpot(v);
+      const spot = this.rescueSpot(v, hung);
+      this.rescuedAt = spot ? null : { x: at.x, y: at.z };
       if (spot) {
         v.holder.position.set(spot.x, spot.y, spot.z);
         v.holder.rotation.y = spot.heading;
@@ -1657,8 +1664,8 @@ export class WalkController {
     this.vWritten.speed = 0;
   }
 
-  /** The nearest place where the vehicle has room for itself and to drive off (null: where it is will do). */
-  private rescueSpot(v: WalkVehicle): Spot | null {
+  /** The nearest place where the vehicle has room for itself and to drive off (null: where it is will do; `away`: it will not). */
+  private rescueSpot(v: WalkVehicle, away = false): Spot | null {
     const at = v.holder.position;
     const phi = v.holder.rotation.y;
     const { w, d } = v.def.size;
@@ -1682,10 +1689,11 @@ export class WalkController {
       // the vehicle itself and a car's length ahead of the bonnet
       return driveRoom(world, x, z, heading, w + 0.1, d / 2 + 0.1, d / 2 + 3.5, y, ignore) ? y : null;
     };
-    if (free(at.x, at.z, phi) !== null) return null;
+    if (!away && free(at.x, at.z, phi) !== null) return null;
     const road = (x: number, z: number, y: number) => surfaceTop(world.surfaces, x, z, y + 0.1)?.s.tag === 'road' || this.groundKind?.(x, z) === 'asphalt';
     let fallback: Spot | null = null;
     for (const r of [0, 1.5, 3, 4.5, 6, 8, 10, 13, 16]) {
+      if (away && r < 3) continue;
       const n = r ? 12 : 1;
       for (let k = 0; k < n; k++) {
         const x = at.x + Math.sin(phi + (k * Math.PI * 2) / n) * r;
