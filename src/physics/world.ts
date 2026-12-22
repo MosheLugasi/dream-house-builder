@@ -391,10 +391,12 @@ export class PhysicsWorld implements WalkPhysics {
         .setRestitution(0.15);
       addFixed(desc, GROUP.STATIC, solid);
     }
-    // Ground also supports a driven car when it bottoms out or lands on its roof.
+    // Ground also supports a driven car when it bottoms out or lands on its roof. The raised pavements only the
+    // latter: a car on its wheels is carried over the kerb by them (`road.groundAt`), and its body, leaning in a
+    // bend, must not be stopped dead by the kerb's side.
     for (const [x0, y0, x1, y1, top] of w.raised ?? []) {
       const desc = RAPIER.ColliderDesc.cuboid((x1 - x0) / 2, top / 2, (y1 - y0) / 2).setTranslation((x0 + x1) / 2, top / 2, (y0 + y1) / 2).setFriction(0.8);
-      addFixed(desc, GROUP.GROUND, solid);
+      addFixed(desc, GROUP.GROUND, GROUP.LIGHT | GROUP.HEAVY | GROUP.ROLLED);
     }
     for (const s of w.surfaces ?? []) {
       for (const cd of rampCells(s)) addFixed(cd, GROUP.GROUND, GROUP.VEHICLE, s.id);

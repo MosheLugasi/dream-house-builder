@@ -87,6 +87,7 @@ export class Chassis {
   private readonly damping: number;
   private readonly angularDamping: number;
   private readonly originalGroups: number;
+  private rolled = false;
 
   constructor(
     private body: RigidBody,
@@ -138,6 +139,11 @@ export class Chassis {
       av = b.angvel();
     this.q.copy(b.rotation());
     const up = this.up.set(0, 1, 0).applyQuaternion(this.q);
+    const rolled = up.y < 0.6;
+    if (rolled !== this.rolled) {
+      this.rolled = rolled;
+      this.collider.setCollisionGroups(this.originalGroups | GROUP.GROUND | (rolled ? GROUP.ROLLED << 16 : 0));
+    }
     const forward = this.ahead.set(Math.sin(yaw), 0, Math.cos(yaw));
     const left = this.side.set(forward.z, 0, -forward.x);
     const easy = sim.env.easy;

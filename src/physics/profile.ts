@@ -311,6 +311,8 @@ export const GROUP = {
   VEHICLE: 0x0008,
   WALKER: 0x0010,
   GROUND: 0x0020,
+  /** a car on its side or roof: only then does its body lie on the pavements too */
+  ROLLED: 0x0040,
 } as const;
 
 export const groups = (member: number, filter: number): number => ((member & 0xffff) << 16) | (filter & 0xffff);

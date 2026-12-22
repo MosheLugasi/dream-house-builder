@@ -238,6 +238,45 @@ describe('a vehicle that is stuck', () => {
     d.dispose();
   });
 
+  it('a car that leans in a tight bend and runs over the corner of the pavement is not stopped dead by the kerb', { timeout: 60000 }, async () => {
+    newProject('empty');
+    grid();
+    for (let j = 1; j <= 5; j++) setRoad(0, j, true);
+    const w = buildRoadWorld();
+    for (const id of ['car-pickup', 'car-compact']) {
+      const d = await roadDriver(w, id);
+      let worst = 0;
+      // turning right out of the side street, full lock, from several places and angles
+      for (const v of [7, 10])
+        for (const back of [16, 20])
+          for (const slant of [0.15, 0.3, 0.5]) {
+            d.holder.position.set(3, 0, back);
+            d.holder.rotation.set(0, Math.PI - slant, 0);
+            d.walk.unstick();
+            d.walk.setVehicleSpeed(v);
+            for (let t = 0; t < 2; t += 1 / 60) {
+              const before = d.walk.vehicleSpeed;
+              d.walk.setVirtualKey('KeyW', before < v);
+              d.walk.setVirtualKey('KeyD', t > 0.2);
+              d.walk.update(1 / 60);
+              if (t > 0.05) worst = Math.max(worst, Math.abs(before) - Math.abs(d.walk.vehicleSpeed));
+            }
+          }
+      expect(worst, id).toBeLessThan(0.75);
+      // on its roof a car lies on the pavement, not in it
+      const body = (d.physics as unknown as { recs: Map<string, { body: import('@dimforge/rapier3d-compat').RigidBody }> }).recs.get('test-car')!.body;
+      d.walk.setVehicleSpeed(0);
+      body.setTranslation({ x: 40, y: 3, z: 1 }, true);
+      body.setRotation({ x: 0.7071, y: 0, z: 0.7071, w: 0 }, true); // (upside down, along the street)
+      expect(w.world.groundAt(40, 1)).toBeCloseTo(0.12);
+      d.hold(0, 0, 3);
+      const q = body.rotation();
+      expect(1 - 2 * (q.x * q.x + q.z * q.z), id).toBeLessThan(-0.8);
+      expect(body.translation().y - FURNITURE.find((f) => f.id === id)!.size.h, id).toBeGreaterThan(0.06);
+      d.dispose();
+    }
+  });
+
   it('a second R takes a vehicle away from where the first one left it', { timeout: 60000 }, async () => {
     newProject('empty');
     grid();
