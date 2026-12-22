@@ -1,3 +1,4 @@
+import { FirstTouch } from './firstTouch';
 import { getFurniture, itemSize, resolveColors } from '../catalog';
 import { getOpeningDef } from '../catalog/openings';
 import { finishes } from '../materials/finishes';
@@ -22,6 +23,7 @@ import {
 import { currentBuilding, currentLevel, useStore, type Selection } from '../store/store';
 import { balconyAt, balconyAtCursor, balconyProblem, balconyShape, levelBalconyShapes } from '../model/balcony';
 import { addBalcony, updateBalcony } from '../store/balconyActions';
+import { underlay } from './underlay';
 import { liftProblems, liftRect, liftsArriving, type PlanRect } from '../model/liftPlan';
 import {
   balconyDimensions,
@@ -78,6 +80,7 @@ export class PlanView {
   private height = 0;
   private drag: Drag | null = null;
   private pointers = new Map<number, { x: number; y: number }>();
+  private readonly firstTouch = new FirstTouch();
   private pinch: { d: number; cx: number; cy: number } | null = null;
   private cursor: Vec2 = { x: 0, y: 0 };
   private cursorOnCanvas = false;
@@ -102,6 +105,8 @@ export class PlanView {
     canvas.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    underlay.redraw = this.requestDraw;
+    underlay.view = () => ({ scale: this.scale, x: this.origin.x, y: this.origin.y, width: this.width, height: this.height });
     this.unsub = useStore.subscribe((s, prev) => {
       if (s.tool !== prev.tool) {
         this.chainStart = null;
@@ -132,6 +137,13 @@ export class PlanView {
   resize(width: number, height: number): void {
     if (width < 2 || height < 2) return;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (this.fitted && this.height > 2 && height !== this.height) {
+      // (a panel opened below the plan: what was in view stays in view, a little smaller)
+      const k = Math.max(10, Math.min(260, (this.scale * height) / this.height)) / this.scale;
+      this.scale *= k;
+      this.origin.x = width / 2 + (this.origin.x - this.width / 2) * k;
+      this.origin.y = height / 2 + (this.origin.y - this.height / 2) * k;
+    }
     this.width = width;
     this.height = height;
     this.canvas.width = Math.round(width * this.dpr);
@@ -402,7 +414,8 @@ export class PlanView {
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.state().mode !== 'plan') return;
     const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    // (Ctrl+R reloads the page: it does not turn the furniture first)
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey) return;
     if (e.code === 'Space') {
       this.spaceDown = true;
       e.preventDefault();
@@ -462,11 +475,14 @@ export class PlanView {
     this.canvas.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, pos);
     if (this.pointers.size === 2) {
+      this.firstTouch.second(e);
       const [p1, p2] = [...this.pointers.values()];
       this.pinch = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), cx: (p1.x + p2.x) / 2, cy: (p1.y + p2.y) / 2 };
       this.drag = null;
       return;
     }
+    const { chainStart, chainFirst } = this;
+    this.firstTouch.down(e, () => Object.assign(this, { chainStart, chainFirst }));
     const world = this.toWorld(pos.x, pos.y);
     this.cursor = world;
     this.cursorOnCanvas = true;
@@ -841,6 +857,9 @@ export class PlanView {
     ctx.translate(this.origin.x, this.origin.y);
     ctx.scale(this.scale, this.scale);
 
+    // the picture of a real plan that is being traced
+    underlay.draw?.(ctx, lvl.id, false);
+
     // the level below, as a faint guide
     const below = st.levelIndex > 0 ? building.levels[st.levelIndex - 1] : null;
     if (below) {
@@ -947,6 +966,14 @@ export class PlanView {
     this.drawSelectionOverlay(lvl);
     this.drawToolPreview(lvl);
     this.drawScaleBar();
+    if (underlay.draw) {
+      ctx.save();
+      ctx.translate(this.origin.x, this.origin.y);
+      ctx.scale(this.scale, this.scale);
+      underlay.draw(ctx, lvl.id, true);
+      ctx.restore();
+      underlay.drawn?.();
+    }
   }
 
   private tracePolygon(pts: Vec2[]): void {

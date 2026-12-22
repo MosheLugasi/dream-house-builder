@@ -23,7 +23,7 @@ describe('new competitions: registry and venues', () => {
   it('every game in the menu has a definition, the new ones are marked as contests', () => {
     for (const m of MINI_GAME_META) expect(miniGame(m.id), m.id).toBeTruthy();
     const contests = MINI_GAME_META.filter((m) => m.contest).map((m) => m.id);
-    expect(contests.sort()).toEqual(['cooking', 'decor', 'hideseek', 'parking', 'rally']);
+    expect(contests.sort()).toEqual(['cooking', 'decor', 'driving', 'hideseek', 'parking', 'rally']);
     for (const id of contests) {
       const d = miniGame(id);
       expect(d.howTo.length).toBeGreaterThanOrEqual(3);

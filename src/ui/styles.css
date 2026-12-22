@@ -759,9 +759,58 @@ kbd {
   font-size: 14px;
 }
 
+/* narrow windows and tablets: what is selected is edited in a drawer over the map */
+.inspector-tab,
+.inspector-close {
+  display: none;
+}
 @media (max-width: 1100px) {
+  .workspace {
+    position: relative;
+  }
   .inspector {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 30;
+    max-width: 80vw;
+    box-shadow: var(--shadow);
+  }
+  .inspector:not(.open) {
     display: none;
+  }
+  .inspector-tab:not([hidden]) {
+    display: block;
+    position: absolute;
+    top: 60px;
+    inset-inline-end: 12px;
+    z-index: 20;
+    max-width: 190px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding: 9px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    font-weight: 600;
+  }
+  .inspector-close {
+    display: grid;
+    place-items: center;
+    float: inline-end;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: var(--panel-2);
+  }
+}
+/* where the chips of walk mode take two rows, the clock sits at the other side of the second one */
+@media (max-width: 1240px) {
+  .mode-walk .time-control {
+    right: auto;
+    left: 12px;
   }
 }
 /* the top bar is ~1430 px wide with its text labels: below that the file buttons keep only their icons (the
@@ -1273,6 +1322,8 @@ kbd {
   display: flex;
   width: 100%;
   margin: 10px 0;
+  /* (long texts: "להרחיב לעיר: …" ran out of the panel on both sides) */
+  white-space: normal;
 }
 
 /* ---- time of day ---- */
@@ -1359,6 +1410,52 @@ kbd {
   gap: 2px;
   pointer-events: none;
   filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.35));
+}
+/* the permitted speed, beside the speedometer (SpeedLimit.tsx) */
+.speed-limit {
+  position: absolute;
+  bottom: 8px;
+  inset-inline-end: -58px;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 7px solid #d1261b;
+  background: #fff;
+  color: #17191d;
+  font: 800 21px/1 system-ui, sans-serif;
+}
+.speed-limit.over {
+  background: #d1261b;
+  color: #fff;
+  box-shadow: 0 0 0 5px rgba(255, 90, 60, 0.45);
+}
+.exam-chip {
+  position: absolute;
+  bottom: 76px;
+  inset-inline-start: 100%;
+  margin-inline-start: 6px;
+  padding: 6px 12px;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(22, 24, 30, 0.8);
+  color: #fff;
+  font: 700 14px/1.2 system-ui, sans-serif;
+  pointer-events: auto;
+}
+.exam-chip b {
+  font-size: 20px;
+}
+.exam-chip.good {
+  background: #1c7f47;
+}
+.exam-chip.fair {
+  background: #a96a05;
+}
+.exam-chip.poor {
+  background: #b7351b;
 }
 .gauge svg {
   display: block;
@@ -2180,3 +2277,8 @@ kbd {
 .perf-copy:hover {
   background: #4b88ee;
 }
+
+/* shown instead of a white page when drawing the screen failed (ui/CrashGuard.tsx) */
+.crash-guard { display: grid; place-content: center; justify-items: center; gap: 14px; min-height: 100vh; padding: 24px; text-align: center; }
+.crash-guard p { max-width: 46ch; line-height: 1.6; }
+.crash-guard .row { flex-wrap: wrap; justify-content: center; }

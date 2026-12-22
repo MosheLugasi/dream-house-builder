@@ -4,6 +4,9 @@ import type { FurnitureItem, Project, Vec2 } from '../../model/types';
 import type { WalkController, WalkWorld } from '../../render3d/WalkController';
 import type { MiniGameId } from './meta';
 import type { VenueBuilder, Plot } from './plots';
+import type { RoadQuery } from '../../model/roads/query';
+import type { StreetLife } from '../../model/roads/users';
+import type { WalkVehicle } from '../../render3d/WalkController';
 
 /**
  * Contract between the mini-game runtime (render3d/MiniGames.ts) and the games
@@ -108,6 +111,18 @@ export interface MiniGameResult {
   completed?: boolean;
 }
 
+/** The streets and who is on them, for games on the public roads. */
+export interface StreetAccess {
+  query(): RoadQuery;
+  /** the traffic and the neighbours right now (reused objects; `dt` = seconds since the last call) */
+  life(dt: number): StreetLife;
+  /** the same traffic again for every player (see Traffic.restart) */
+  restart(seed: number, near: Vec2): void;
+  /** a fresh vehicle on the street with the player at the wheel (`Engine.summonVehicle`) */
+  summon(catalogId: string, at: Vec2, heading: number): WalkVehicle | null;
+  dismiss(): void;
+}
+
 export interface MiniGameContext {
   readonly id: MiniGameId;
   readonly scene: THREE.Scene;
@@ -142,4 +157,6 @@ export interface MiniGameContext {
   elapsed(): number;
   /** deterministic random in [0, 1) for this round */
   random(): number;
+  /** the streets and their traffic (absent in tests without an engine) */
+  readonly streets?: StreetAccess;
 }

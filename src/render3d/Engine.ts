@@ -20,6 +20,7 @@ import { shadowEvery, sunShadowBias, viewWide } from './render/viewRange';
 import { QUALITY_STEPS } from './render/AdaptiveQuality';
 import { loadAutoLevel, saveAutoLevel, useQualityInfo, type Quality } from '../store/quality';
 import { applySoon, holdDownloadsFor, onAssetApplied, onAssetTierRefresh, pumpAssets, refreshAssetTier, setAssetDevice, setTextureUploader } from '../assets/loader';
+import { loadPart } from '../assets/loadPart';
 import { getFurniture, itemSize, type ItemAnchors } from '../catalog';
 import { placedBoxes, placedLight, placedSeats } from '../catalog/placed';
 import { setWindowGlow } from '../catalog/openings';
@@ -49,8 +50,9 @@ import {
 import { currentBuilding, currentLevel, useStore, type Mode, type ViewOptions } from '../store/store';
 import { Atmosphere } from './Atmosphere';
 import { BuildingView } from './BuildingView';
-import { buildSite, DEPTH_LAYER, roadPieces, roadSet, setDepthLayer, SIDEWALK_HEIGHT } from './buildSite';
-import { roadQuery, type RoadQuery } from '../model/roads/query';
+import { buildSite, DEPTH_LAYER, roadSet, setDepthLayer, SIDEWALK_HEIGHT } from './buildSite';
+import { cellPieces } from '../model/roads/cells';
+import { roadQuery, siteReach, type RoadQuery } from '../model/roads/query';
 import type { TerrainField } from '../model/terrain/field';
 import { RoadView } from './roads/RoadView';
 import { addSurfaces } from './walkSurfaces';
@@ -63,7 +65,7 @@ import { StreetDamage } from './StreetDamage';
 import { listenerPosition } from './streetAudio';
 import { Particles, Stars } from './Life';
 import { Traffic } from './Traffic';
-import { loadPhysics, preloadPhysics, type ImpactEvent, type PhysicsWorld } from '../physics';
+import { loadPhysics, physicsFailure, preloadPhysics, type ImpactEvent, type PhysicsWorld } from '../physics';
 import { playCrash } from '../physics/feedback';
 import { MiniGames } from './MiniGames';
 import { useMiniGame } from '../game/minigames/store';
@@ -429,7 +431,7 @@ export class Engine {
       shake: (a) => this.walk.shakeCamera(a),
       particles: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
       toast: (text) => useWalk.getState().toast(text),
-      bounds: () => Math.max(900, (useStore.getState().project.site.size ?? 150) + 650),
+      bounds: () => Math.max(900, siteReach(useStore.getState().project.site) + 650),
       exit: () => this.walk.getOut(),
     });
     this.walk.flight = this.flight;
@@ -456,6 +458,13 @@ export class Engine {
       night: () => this.atmosphere.night,
       hour: () => this.time,
       emit: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
+      streets: {
+        query: () => this.rq,
+        life: (dt) => this.traffic.life(dt),
+        restart: (seed, near) => this.traffic.restart(seed, near),
+        summon: (id, at, heading) => this.summonVehicle(id, { at, heading }),
+        dismiss: () => this.dismissVehicle(),
+      },
     });
     this.walk.onGameKey = (code, down) => this.games.key(code, down);
     this.interactions.onMiniGame = (id) => this.games.offer(id as MiniGameId);
@@ -463,7 +472,7 @@ export class Engine {
     this.interactions.extraChoices = (busy) => {
       const lift = this.lifts.choices(busy);
       if (busy) return lift;
-      const pad = liftChoices(this.walk.pos, this.walk.feetY, (to, yaw, y) => this.walk.teleport(to, yaw, y));
+      const pad = [...(this.residents?.choices(busy) ?? []), ...liftChoices(this.walk.pos, this.walk.feetY, (to, yaw, y) => this.walk.teleport(to, yaw, y))];
       return pad.length ? [...(lift ?? []), ...pad] : lift;
     };
     this.interactions.onSleep = () => {
@@ -540,6 +549,8 @@ export class Engine {
     this.warm.clear();
     this.unsubFinishes();
     this.games.dispose();
+    this.residentsLoading = false;
+    this.residents?.dispose();
     this.drive.dispose();
     this.stop();
     this.unsub();
@@ -766,7 +777,11 @@ export class Engine {
       const now = performance.now();
       const still = this.stillFor(now);
       if (still > 2000 && now < this.nextFrameAt) return;
-      this.frame();
+      try {
+        this.frame();
+      } catch (e) {
+        this.recoverPhysics(e);
+      }
       // (per-system main-thread times: render/frameStats.ts)
       endFrame();
       if (still > 2000) {
@@ -860,6 +875,9 @@ export class Engine {
         for (const r of this.drive.takeAdded()) this.warm.scan(r);
       }
       this.updateHeadlight();
+      ts = stamp();
+      this.updateResidents(ticks.n * ticks.h);
+      ts = lap('residents', ts);
     } else this.controls.update();
     ts = lap('controls', ts);
     const vehicle = this.mode === 'walk' ? this.walk.currentVehicle : null;
@@ -1049,6 +1067,11 @@ export class Engine {
     this.interactions.callPets();
   }
 
+  /** the streets of the site: lanes, limits, junctions (the driving HUD reads them) */
+  get streets(): RoadQuery {
+    return this.rq;
+  }
+
   /**
    * Play a neighborhood mini-game: build its venue if this project has none yet, walk there, and
    * start the round once the world around it is ready.
@@ -1129,7 +1152,7 @@ export class Engine {
     const kind = def.vehicle.kind;
     const street = !def.vehicle.aircraft && kind !== 'bicycle' && kind !== 'scooter';
     const road = street ? { on: (x: number, z: number) => this.rq.onRoad(x, z), heading: (x: number, z: number) => this.rq.headingAt(x, z) } : undefined;
-    const spot = findSpawnSpot(walk.world, { x: from.x, z: from.y, y, heading, w: def.size.w, d: def.size.d, exact, road });
+    const spot = findSpawnSpot(walk.world, { x: from.x, z: from.y, y, heading, w: def.size.w, d: def.size.d, h: def.size.h, exact, road });
     if (!spot) {
       useWalk.getState().toast('אין כאן מקום פנוי לכלי רכב 🙁');
       return null;
@@ -1517,6 +1540,31 @@ export class Engine {
   private sunShadowKey = '';
   private sunShadowAge = 0;
 
+  /** The families at home (render3d/residents/): loaded when a project first has one. */
+  private residents: import('./residents/Residents').Residents | null = null;
+  private residentsLoading = false;
+
+  private updateResidents(dt: number): void {
+    if (this.residents) {
+      this.residents.update(dt);
+      return;
+    }
+    if (this.residentsLoading || !useStore.getState().project.buildings.some((b) => b.family)) return;
+    this.residentsLoading = true;
+    void loadPart(() => import('./residents/Residents')).then(({ Residents }) => {
+      if (!this.residentsLoading) return;
+      this.residents = new Residents({
+        scene: this.scene,
+        walk: this.walk,
+        hour: () => this.time,
+        holder: (id) => this.interactions.holderOf(id),
+        screen: (id, kind, on) => this.interactions.screenByResident(id, kind, on),
+        closed: (x, y) => this.rq.onRoad(x, y) || !!this.waterOf(x, y),
+        emit: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
+      });
+    }, () => setTimeout(() => (this.residentsLoading = false), 30_000)); // (no connection: ask again later)
+  }
+
   /** Interiors are only furnished for buildings close to the walker. */
   private updateNearBuildings(): void {
     const p = this.walk.pos;
@@ -1598,7 +1646,7 @@ export class Engine {
     const active = st.scope === 'building' && !walking ? currentBuilding(project) : null;
 
     // (a bigger neighborhood gets a bigger ground)
-    const groundSize = Math.max(900, Math.ceil(((project.site.size ?? 150) * 2 + 260) / 100) * 100);
+    const groundSize = Math.max(900, Math.ceil((siteReach(project.site) * 2 + 260) / 100) * 100);
     if (groundSize !== this.groundSize) {
       this.groundSize = groundSize;
       this.ground.geometry.dispose();
@@ -1854,12 +1902,12 @@ export class Engine {
     const rq = this.rq;
     world.groundAt = (x, y) => rq.groundAt(x, y);
     world.terrain = rq.terrain;
-    world.half = project.site.size;
+    world.half = siteReach(project.site);
     world.items = [];
     // sidewalks are raised: props standing on them rest on these (physics)
     world.raised = [];
     for (const [i, j] of project.site.roads) {
-      for (const [x0, y0, x1, y1] of roadPieces(roads, i, j).sidewalk) world.raised.push([x0, y0, x1, y1, SIDEWALK_HEIGHT]);
+      for (const [x0, y0, x1, y1] of cellPieces(roads, rq.geom.portalArms, i, j).sidewalk) world.raised.push([x0, y0, x1, y1, SIDEWALK_HEIGHT]);
     }
     // the street network: bridge decks and ramps to stand / drive on, their barriers, the piers under
     // them and the street furniture
@@ -2003,25 +2051,41 @@ export class Engine {
           p.dispose();
           return;
         }
-        this.physics = p;
         p.impacts.add(this.onImpact);
         p.setWorld(this.walk.world);
+        this.physics = p;
         this.walk.physics = p;
         this.traffic.setPhysics(p);
       })
       .catch((err) => console.warn('physics unavailable, walking without it', err));
   }
 
+  private physicsFailedAt = -Infinity;
+  /**
+   * A failure inside the physics engine (WebAssembly) leaves it unusable: every later call fails too, and with it
+   * every frame – the picture and the car would stand still for good. It is started anew instead (a second failure
+   * soon after: walking and driving go on without it). Any other error goes on to the console as it is.
+   */
+  private recoverPhysics(e: unknown): void {
+    if (!this.physics || !physicsFailure(e)) throw e;
+    console.error('the physics failed and is started again', e);
+    this.stopPhysics(true);
+    const now = performance.now();
+    if (now - this.physicsFailedAt > 10000 && this.mode === 'walk') this.startPhysics();
+    this.physicsFailedAt = now;
+  }
+
   /** Leave walk mode: everything that was knocked about goes back to its place. */
-  private stopPhysics(): void {
+  private stopPhysics(failed = false): void {
     this.streetDamage.clear();
     this.physicsLoad++;
     const p = this.physics;
     if (!p) return;
     this.physics = null;
     this.walk.physics = null;
+    if (failed) p.dispose(true); // (nothing may call it any more)
     this.traffic.setPhysics(null);
-    p.dispose();
+    if (!failed) p.dispose();
     if (this.brokenLamps.size) {
       this.brokenLamps.clear();
       this.lights.setSources(this.collectLamps());
@@ -2201,6 +2265,7 @@ export class Engine {
       this.interactions.particles.setViewport(this.height * this.renderer.getPixelRatio(), this.camera.fov);
     } else {
       this.games.stop();
+      this.residents?.stop();
       this.drive.reset();
       this.interactions.exitWalk();
       this.lifts.exitWalk();

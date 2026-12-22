@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './ui/App';
+import { CrashGuard } from './ui/CrashGuard';
 import { useStore } from './store/store';
 import { useProgress } from './game/progress';
 import { useWalk } from './store/walk';
@@ -61,7 +62,9 @@ if (new URLSearchParams(location.search).has('driveLab')) {
 
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <App />
+      <CrashGuard>
+        <App />
+      </CrashGuard>
     </StrictMode>,
   );
 }

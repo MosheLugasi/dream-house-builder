@@ -132,7 +132,8 @@ export function sampleProject(): Project {
   // ---- street furniture ----
   for (const x of [-45, -25, -5, 15, 35, 55]) {
     prop('street-lamp', x, 1.0, FACE.S);
-    prop('street-lamp', x + 10, 9.0, FACE.N);
+    // (where the side streets come in: on the corner, not in the middle of their lanes)
+    prop('street-lamp', x === -5 || x === 55 ? x + 14 : x + 10, 9.0, FACE.N);
     prop('street-lamp', x, -51.0, FACE.N);
   }
   for (const y of [-42, -24, -8]) {
@@ -146,8 +147,6 @@ export function sampleProject(): Project {
   prop('fire-hydrant', -9, -1.0);
   prop('trash-bin', 23, 0.9);
   prop('trash-bin', -41.5, 9.1);
-  prop('stop-sign', 1.0, 11.2, FACE.S);
-  prop('stop-sign', -1.2, -1.0, FACE.W);
   prop('crosswalk-sign', 11.2, 1.0, FACE.E);
   prop('crosswalk-sign', -1.2, 9.0, FACE.W);
   prop('street-name-sign', 11.2, 9.2);
@@ -165,7 +164,7 @@ export function sampleProject(): Project {
   prop('pet-dog', -30.5, -3.6, FACE.S);
 
   // ---- vehicles ----
-  prop('car-compact', -30, 6.6, FACE.E);
+  prop('car-compact', 23, 17.5, FACE.S);
   prop('car-family', 19, 17.5, FACE.S, { body: '#3f6d8f' });
   prop('minibus', 27, 18.6, FACE.S);
   prop('tractor', 35.5, 19, FACE.S);

@@ -130,6 +130,8 @@ export interface Building {
   name: string;
   /** free label such as 'house' | 'school' | 'shop' – only used for display */
   kind?: string;
+  /** the family that lives here (optional): an id of `game/residents/families.ts`; their wishes are derived */
+  family?: string;
   /** position of the building's local origin on the site, and rotation (plan angle, radians) */
   x: number;
   y: number;

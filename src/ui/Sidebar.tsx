@@ -10,6 +10,8 @@ import { Icon } from './icons';
 import { requestThumbnail } from './thumbnails';
 import { BalconyPicker } from './BalconyPanel';
 import { StreetKinds } from './StreetPanel';
+import { useFurnish } from '../store/furnish';
+import { pickPicture } from './tracePicture';
 
 type Tab = 'build' | 'openings' | 'furniture' | 'finishes' | 'site' | 'buildings' | 'props';
 
@@ -144,6 +146,13 @@ function BuildTab() {
           </button>
         ))}
       </div>
+      <button className="magic-card trace-card" onClick={pickPicture}>
+        <i>🖼️</i>
+        <span>
+          <strong>יש לי תוכנית אמיתית</strong>
+          <small>מעלים צילום או סריקה – ומציירים מעליה, או שהקירות נמצאים לבד</small>
+        </span>
+      </button>
       <BalconyPicker />
       <h4>מדרגות ומעליות</h4>
       <div className="grid">
@@ -281,6 +290,15 @@ function FurnitureTab({ allowed }: { allowed: FurnitureCategory[] }) {
   const ordered = [...groups.entries()].sort((a, b) => (a[0] === '' ? -1 : b[0] === '' ? 1 : 0));
   return (
     <div className="tab-body">
+      {allowed.includes('living') && (
+        <button className="magic-card" onClick={() => void useFurnish.getState().open()}>
+          <i>✨</i>
+          <span>
+            <strong>לרהט לי חדר שלם</strong>
+            <small>בוחרים סגנון – והכול מסתדר לבד</small>
+          </span>
+        </button>
+      )}
       <input className="search" placeholder="חיפוש: ספה, קטיפה, כלב, מנורה…" value={query} onChange={(e) => setQuery(e.target.value)} />
       {!q && (
         <div className="pills">

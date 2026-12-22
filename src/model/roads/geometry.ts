@@ -5,6 +5,7 @@ import {
   RING_WIDTH,
   ROUNDABOUT_RADIUS,
   type AnyRoadKind,
+  type LaneSpec,
   type RoadSpec,
   type StreetEdge,
   type StreetNetwork,
@@ -59,7 +60,16 @@ export interface EdgeGeom {
   /** some part of it is off the ground (bridge / ramp) */
   elevated: boolean;
   zMax: number;
+  /**
+   * How long the road takes at each end to widen from the narrow grid street it continues (a portal): its
+   * lanes swing out of the grid street's and the median starts only after it. 0 = at its width at once.
+   */
+  mouthA: number;
+  mouthB: number;
 }
+
+/** the lanes of a grid street are this far from its middle */
+const GRID_LANE = 1.5;
 
 /** An edge as seen from one of its nodes. */
 export interface EdgeEnd {
@@ -440,16 +450,47 @@ function endOf(edge: EdgeGeom, end: 'a' | 'b'): EdgeEnd {
 
 /** right normal of an end's outgoing direction */
 const rightOf = (e: EdgeEnd): Vec2 => ({ x: -e.dy, y: e.dx });
-const at = (j: { x: number; y: number }, e: EdgeEnd, t: number, off: number): Vec2 => {
-  const r = rightOf(e);
-  return { x: j.x + e.dx * t + r.x * off, y: j.y + e.dy * t + r.y * off };
-};
+
+/** The arm `t` meters out from its junction, along the road as it really runs (it may curve): place + outgoing direction. */
+export function armAt(e: EdgeEnd, t: number): { x: number; y: number; dx: number; dy: number } {
+  const p = lineAt(e.edge.line, e.end === 'a' ? t : e.edge.len - t);
+  return e.end === 'a' ? { x: p.x, y: p.y, dx: p.tx, dy: p.ty } : { x: p.x, y: p.y, dx: -p.tx, dy: -p.ty };
+}
+/** a point beside an arm: `off` to the right of the way out */
+export function besideArm(e: EdgeEnd, t: number, off: number): Vec2 {
+  const p = armAt(e, t);
+  return { x: p.x - p.dy * off, y: p.y + p.dx * off };
+}
+/** where the edge of an arm crosses the circle of a roundabout */
+function onCircle(node: Vec2, e: EdgeEnd, R: number, off: number): Vec2 {
+  let lo = 0;
+  let hi = e.trim;
+  for (let k = 0; k < 14; k++) {
+    const m = (lo + hi) / 2;
+    const p = besideArm(e, m, off);
+    if (Math.hypot(p.x - node.x, p.y - node.y) < R) lo = m;
+    else hi = m;
+  }
+  return besideArm(e, (lo + hi) / 2, off);
+}
+
+/** two arms that are one road going (almost) straight on */
+const straightOn = (gap: number) => Math.abs(gap - Math.PI) < 0.5;
+/** Length over which a road narrows (or widens) into the next one. */
+const taperOf = (e1: EdgeEnd, e2: EdgeEnd) => Math.max(5, Math.min(14, 3 * Math.max(Math.abs(e1.aR - e2.aL), Math.abs(e1.aL - e2.aR))));
 
 /** Trim of each end of a plain junction: its kerb corners need room for the rounded fillets. */
 function junctionTrims(node: Vec2, ends: EdgeEnd[]): void {
   const n = ends.length;
   for (const e of ends) e.trim = 0;
   if (n < 2) return;
+  if (n === 2 && straightOn(wrap2pi(ends[1].angle - ends[0].angle))) {
+    // one road that changes its width: the wide one stops at the node, the narrow one starts after the taper
+    const wide = ends[0].aL + ends[0].aR >= ends[1].aL + ends[1].aR ? 0 : 1;
+    ends[wide].trim = 2;
+    ends[1 - wide].trim = taperOf(ends[0], ends[1]);
+    return;
+  }
   for (let i = 0; i < n; i++) {
     const e1 = ends[i];
     const e2 = ends[(i + 1) % n];
@@ -467,8 +508,10 @@ function junctionTrims(node: Vec2, ends: EdgeEnd[]): void {
         { x: e2.dx, y: e2.dy },
       );
       if (hit) {
-        e1.trim = Math.max(e1.trim, hit[0] + R);
-        e2.trim = Math.max(e2.trim, hit[1] + R);
+        // (kerbs of two widths that run almost in line meet far down the road: no reason to cut it off there)
+        const most = straightOn(gap) ? taperOf(e1, e2) + R : Infinity;
+        e1.trim = Math.max(e1.trim, Math.min(most, hit[0] + R));
+        e2.trim = Math.max(e2.trim, Math.min(most, hit[1] + R));
       }
     } else {
       // a straight / outer side still keeps the corners of the neighbours clear
@@ -480,21 +523,23 @@ function junctionTrims(node: Vec2, ends: EdgeEnd[]): void {
 }
 
 /** Boundary from the right corner of `e1` to the left corner of `e2` (exclusive), `outer` = sidewalk edge. */
-function gapBoundary(node: { x: number; y: number }, e1: EdgeEnd, e2: EdgeEnd, gap: number, outer: boolean, ring: JunctionGeom['ring']): Vec2[] {
+function gapBoundary(node: { x: number; y: number }, e1: EdgeEnd, e2: EdgeEnd, gap: number, outer: boolean, ring: JunctionGeom['ring'], taper = false): Vec2[] {
   const w1 = outer ? e1.oR : e1.aR;
   const w2 = outer ? e2.oL : e2.aL;
-  const P = at(node, e1, e1.trim, w1);
-  const Q = at(node, e2, e2.trim, -w2);
+  const P = besideArm(e1, e1.trim, w1);
+  const Q = besideArm(e2, e2.trim, -w2);
   const r1 = rightOf(e1);
   const r2 = rightOf(e2);
-  if (ring) {
+  // (no room for a piece of the circle between two wide roads: a plain corner)
+  const R = ring ? (outer ? ring.outer : ring.r) : 0;
+  const c1 = ring && onCircle(node, e1, R, w1);
+  const c2 = ring && onCircle(node, e2, R, -w2);
+  const between = c1 && c2 ? wrap2pi(Math.atan2(c2.y - node.y, c2.x - node.x) - Math.atan2(c1.y - node.y, c1.x - node.x)) : 0;
+  if (c1 && c2 && between <= gap + 1e-6 && between > 0.05) {
     // fillet onto the circle, around it, fillet off again
-    const R = outer ? ring.outer : ring.r;
-    const c1 = at(node, e1, Math.sqrt(Math.max(0, R * R - w1 * w1)), w1);
-    const c2 = at(node, e2, Math.sqrt(Math.max(0, R * R - w2 * w2)), -w2);
+    const delta = Math.min(ROUND_FLARE / R, between * 0.45);
     const phi1 = Math.atan2(c1.y - node.y, c1.x - node.x);
     let phi2 = Math.atan2(c2.y - node.y, c2.x - node.x);
-    const delta = ROUND_FLARE / R;
     const a1 = phi1 + delta;
     let a2 = phi2 - delta;
     while (a2 < a1) a2 += TAU;
@@ -512,13 +557,17 @@ function gapBoundary(node: { x: number; y: number }, e1: EdgeEnd, e2: EdgeEnd, g
     return out;
   }
   if (gap < Math.PI - 0.05) {
-    const hit = intersectLines({ x: node.x + r1.x * w1, y: node.y + r1.y * w1 }, { x: e1.dx, y: e1.dy }, { x: node.x - r2.x * w2, y: node.y - r2.y * w2 }, { x: e2.dx, y: e2.dy });
-    if (hit && hit[0] < e1.trim + 1e-3 && hit[1] < e2.trim + 1e-3) {
-      const c = { x: node.x + r1.x * w1 + e1.dx * hit[0], y: node.y + r1.y * w1 + e1.dy * hit[0] };
-      return quadBezier(P, c, Q, 10);
+    // (the kerbs' own directions where the arms end: a curved road does not come straight at the node)
+    const d1 = armAt(e1, e1.trim);
+    const d2 = armAt(e2, e2.trim);
+    const hit = intersectLines(P, { x: -d1.dx, y: -d1.dy }, Q, { x: -d2.dx, y: -d2.dy });
+    if (hit && hit[0] > -1e-3 && hit[1] > -1e-3 && hit[0] < e1.trim * 1.5 + 1 && hit[1] < e2.trim * 1.5 + 1) {
+      return quadBezier(P, { x: P.x - d1.dx * hit[0], y: P.y - d1.dy * hit[0] }, Q, 10);
     }
     return [];
   }
+  // a road that goes straight on with another width: its edges run straight from one width to the other
+  if (!ring && taper) return [];
   // straight or reflex: back to the node's side, round it on an arc, out again
   const A1 = { x: node.x + r1.x * w1, y: node.y + r1.y * w1 };
   const A2 = { x: node.x - r2.x * w2, y: node.y - r2.y * w2 };
@@ -559,22 +608,23 @@ function outline(j: JunctionGeom): void {
     j.outer = outer;
     return;
   }
+  const taper = n === 2 && !j.ring && straightOn(wrap2pi(j.ends[1].angle - j.ends[0].angle));
   for (let i = 0; i < n; i++) {
     const e1 = j.ends[i];
     const e2 = j.ends[(i + 1) % n];
     let gap = wrap2pi(e2.angle - e1.angle);
     if (gap < 1e-6) gap = TAU;
-    asphalt.push(at(j, e1, e1.trim, -e1.aL), at(j, e1, e1.trim, e1.aR));
-    outer.push(at(j, e1, e1.trim, -e1.oL), at(j, e1, e1.trim, e1.oR));
-    const ka = gapBoundary(j, e1, e2, gap, false, j.ring);
-    let ko = gapBoundary(j, e1, e2, gap, true, j.ring);
-    if (ko.length !== ka.length) ko = resamplePolyline([at(j, e1, e1.trim, e1.oR), ...ko, at(j, e2, e2.trim, -e2.oL)], ka.length + 2).slice(1, -1);
+    asphalt.push(besideArm(e1, e1.trim, -e1.aL), besideArm(e1, e1.trim, e1.aR));
+    outer.push(besideArm(e1, e1.trim, -e1.oL), besideArm(e1, e1.trim, e1.oR));
+    const ka = gapBoundary(j, e1, e2, gap, false, j.ring, taper);
+    let ko = gapBoundary(j, e1, e2, gap, true, j.ring, taper);
+    if (ko.length !== ka.length) ko = resamplePolyline([besideArm(e1, e1.trim, e1.oR), ...ko, besideArm(e2, e2.trim, -e2.oL)], ka.length + 2).slice(1, -1);
     asphalt.push(...ka);
     outer.push(...ko);
     const walk = e1.edge.spec.sidewalk > 0 || e2.edge.spec.sidewalk > 0;
     j.corners.push({
-      kerb: [at(j, e1, e1.trim, e1.aR), ...ka, at(j, e2, e2.trim, -e2.aL)],
-      outer: [at(j, e1, e1.trim, e1.oR), ...ko, at(j, e2, e2.trim, -e2.oL)],
+      kerb: [besideArm(e1, e1.trim, e1.aR), ...ka, besideArm(e2, e2.trim, -e2.aL)],
+      outer: [besideArm(e1, e1.trim, e1.oR), ...ko, besideArm(e2, e2.trim, -e2.oL)],
       walk,
     });
   }
@@ -634,6 +684,216 @@ export function projectOnLine(line: Sample[], x: number, y: number, k0 = 0, k1 =
   return best;
 }
 
+/** Does a line come within `r` of (x, y)? (strides along it by the distance that is still missing) */
+function comesNear(line: Sample[], x: number, y: number, r: number): boolean {
+  const n = line.length;
+  for (let k = 0; k < n - 1; ) {
+    const p = line[k];
+    const gap = Math.hypot(p.x - x, p.y - y) - r;
+    if (gap <= 0) return true;
+    const to = p.s + gap;
+    let next = k + 1;
+    while (next < n - 1 && line[next + 1].s <= to) next++;
+    if (line[next].s > to) {
+      // (a long straight piece: the nearest point may lie inside it)
+      if (projectOnLine(line, x, y, k, next).d < r) return true;
+    }
+    k = next;
+  }
+  const l = line[n - 1];
+  return Math.hypot(l.x - x, l.y - y) <= r;
+}
+
+/** Steepest average climb of a raised road (its middle is half as steep again): what every vehicle can drive. */
+export const MAX_GRADE = 0.18;
+/** What a road can climb within `run` meters: on a short piece the way up and the way out again need room too (or it is a kerb). */
+const climbWithin = (run: number) => (run <= 0 ? 0 : Math.min(MAX_GRADE * run, 0.015 * run * run));
+
+/**
+ * The heights of the raised roads. A node asks for its height (`z`); it gets as much of it as the roads
+ * around it can climb to within `MAX_GRADE` (a 5 m high bridge needs some 28 m of road on both sides), so
+ * a height never makes a wall across the road. Between two junctions a road climbs along its body and
+ * meets both junctions at exactly their height; what it crosses on the way at about its own height it
+ * crosses level (`crossingsOf`).
+ */
+function settleHeights(edges: EdgeGeom[], junctions: Map<string, JunctionGeom>, cells: ReadonlySet<string>): void {
+  const net = edges.filter((e) => !e.cell);
+  const isUp = (e: EdgeGeom) => junctions.get(e.a)!.z > 0 || junctions.get(e.b)!.z > 0;
+  if (!net.some(isUp)) return;
+  const boxes = new Map(net.map((e) => [e, boxOf(e)]));
+  const near = new Map<EdgeGeom, EdgeGeom[]>();
+  const around = (e: EdgeGeom) => {
+    let l = near.get(e);
+    const a = boxes.get(e)!;
+    if (!l) near.set(e, (l = net.filter((f) => f !== e && boxesMeet(a, boxes.get(f)!))));
+    return l;
+  };
+  // (every round can only lower a node: a few are enough, the last one keeps what it has)
+  for (let round = 0; round < 8; round++) {
+    limitGrades(net, junctions);
+    for (const e of net) {
+      const za = junctions.get(e.a)!.z;
+      const zb = junctions.get(e.b)!.z;
+      const run = e.len - e.trimA - e.trimB || 1;
+      e.zMax = Math.max(za, zb);
+      e.elevated = e.zMax > 0.15;
+      for (const p of e.line) p.z = za + (zb - za) * smooth((p.s - e.trimA) / run);
+    }
+    let lowered = false;
+    const lower = (id: string, z: number) => {
+      const j = junctions.get(id)!;
+      if (j.z <= z + 0.02) return;
+      j.z = z < 0.05 ? 0 : z;
+      lowered = true;
+    };
+    for (const e of net) {
+      if (!e.elevated) continue;
+      const cross = crossingsOf(e, around(e), boxes, cells);
+      if (!cross.length) continue;
+      const s0 = e.trimA;
+      const s1 = e.len - e.trimB;
+      const first = cross[0];
+      const last = cross[cross.length - 1];
+      lower(e.a, first.z + climbWithin(first.s - s0));
+      lower(e.b, last.z + climbWithin(s1 - last.s));
+      const za = junctions.get(e.a)!.z;
+      const zb = junctions.get(e.b)!.z;
+      const stops = [...(first.s > s0 + 0.5 ? [{ s: s0, z: za }] : []), ...cross, ...(last.s < s1 - 0.5 ? [{ s: s1, z: zb }] : [])];
+      for (const p of e.line) {
+        let k = 0;
+        while (k < stops.length - 1 && stops[k + 1].s < p.s) k++;
+        const a = stops[k];
+        const b = stops[Math.min(stops.length - 1, k + 1)];
+        p.z = p.s <= a.s ? a.z : p.s >= b.s ? b.z : a.z + (b.z - a.z) * smooth((p.s - a.s) / (b.s - a.s || 1));
+      }
+      e.zMax = e.line.reduce((m, p) => Math.max(m, p.z), 0);
+      e.elevated = e.zMax > 0.15;
+    }
+    // a raised junction or bridge end that stands on a road it does not belong to
+    for (const j of junctions.values()) {
+      if (j.z <= 0 || j.cell || !j.ends.length) continue;
+      const r = Math.max(...j.ends.map((x) => Math.max(x.trim, x.aL, x.aR)));
+      let z = onCells(cells, j.x, j.y, r) ? 0 : Infinity;
+      for (const f of net) {
+        if (f.a === j.id || f.b === j.id) continue;
+        const b = boxes.get(f)!;
+        if (j.x < b[0] - r || j.y < b[1] - r || j.x > b[2] + r || j.y > b[3] + r) continue;
+        const pr = projectOnLine(f.line, j.x, j.y);
+        if (pr.d > r + Math.max(f.spec.left, f.spec.right)) continue;
+        const h = lineAt(f.line, pr.s).z;
+        if (j.z - h < LEVEL_WITHIN && h < z) z = h;
+      }
+      if (j.z - z < LEVEL_WITHIN) lower(j.id, z);
+    }
+    if (!lowered) break;
+  }
+}
+
+/** Lower the nodes until every road can climb between its two ends. */
+function limitGrades(net: EdgeGeom[], junctions: Map<string, JunctionGeom>): void {
+  for (let again = true, guard = 0; again && guard < 200; guard++) {
+    again = false;
+    for (const e of net) {
+      const a = junctions.get(e.a)!;
+      const b = junctions.get(e.b)!;
+      const dz = climbWithin(e.len - e.trimA - e.trimB);
+      if (a.z > b.z + dz + 1e-3) a.z = b.z + dz;
+      else if (b.z > a.z + dz + 1e-3) b.z = a.z + dz;
+      else continue;
+      again = true;
+    }
+  }
+}
+
+type Box = [number, number, number, number];
+const boxOf = (e: EdgeGeom): Box => {
+  const w = Math.max(e.spec.left, e.spec.right) + 1;
+  const b: Box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const p of e.line) {
+    b[0] = Math.min(b[0], p.x - w);
+    b[1] = Math.min(b[1], p.y - w);
+    b[2] = Math.max(b[2], p.x + w);
+    b[3] = Math.max(b[3], p.y + w);
+  }
+  return b;
+};
+const boxesMeet = (a: Box, b: Box) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/** Does a grid street pass within r of a point? */
+function onCells(cells: ReadonlySet<string>, x: number, y: number, r: number): boolean {
+  if (!cells.size) return false;
+  for (let i = Math.floor((x - r) / ROAD_CELL); i <= Math.floor((x + r) / ROAD_CELL); i++) {
+    for (let j = Math.floor((y - r) / ROAD_CELL); j <= Math.floor((y + r) / ROAD_CELL); j++) if (cells.has(cellKey(i, j))) return true;
+  }
+  return false;
+}
+
+/** less than this above a road it crosses, a road comes down to it: too low for a car to pass under */
+const LEVEL_WITHIN = 3;
+
+/** Two roads of one junction lie on each other where they part: that is no crossing. */
+function partsHere(e: EdgeGeom, s: number, f: EdgeGeom, t: number): boolean {
+  const reach = 6 + Math.max(e.spec.left, e.spec.right) + Math.max(f.spec.left, f.spec.right);
+  for (const [node, d, trim] of [[e.a, s, e.trimA], [e.b, e.len - s, e.trimB]] as const) {
+    if (d < trim + reach && ((f.a === node && t < f.trimA + reach) || (f.b === node && f.len - t < f.trimB + reach))) return true;
+  }
+  return false;
+}
+
+/**
+ * Where a raised road crosses others it does not pass well above (or below): the heights it has to take
+ * there, along its length. A ramp that starts before a street it crosses would be a wall across that
+ * street: it begins to climb after it.
+ */
+function crossingsOf(e: EdgeGeom, others: EdgeGeom[], boxes: ReadonlyMap<EdgeGeom, Box>, cells: ReadonlySet<string>): Array<{ s: number; z: number }> {
+  const out: Array<{ s: number; z: number }> = [];
+  const s0 = e.trimA;
+  const s1 = e.len - e.trimB;
+  const n = Math.max(1, Math.ceil((s1 - s0) / 1.5));
+  const PAD = 1.5;
+  const offs = [-e.spec.left, 0, e.spec.right];
+  const half = Math.max(e.spec.left, e.spec.right);
+  let open: { s: number; z: number } | null = null;
+  for (let i = 0; i <= n; i++) {
+    const s = s0 + ((s1 - s0) * i) / n;
+    const p = lineAt(e.line, s);
+    let z: number | null = null;
+    // (nearly always there is no other road anywhere near)
+    const close = others.filter((f) => {
+      const b = boxes.get(f)!;
+      if (p.x < b[0] - half || p.y < b[1] - half || p.x > b[2] + half || p.y > b[3] + half) return false;
+      return comesNear(f.line, p.x, p.y, Math.max(f.spec.left, f.spec.right) + half + 0.5);
+    });
+    if (!close.length && !onCells(cells, p.x, p.y, half)) {
+      if (open) out.push({ s: Math.min(s1, open.s + PAD), z: open.z });
+      open = null;
+      continue;
+    }
+    for (const off of offs) {
+      const x = p.x - p.ty * off;
+      const y = p.y + p.tx * off;
+      const take = (h: number) => {
+        if (Math.abs(p.z - h) < LEVEL_WITHIN && (z === null || Math.abs(p.z - h) > Math.abs(p.z - z))) z = h;
+      };
+      if (onCells(cells, x, y, 0)) take(0);
+      for (const f of close) {
+        const pr = projectOnLine(f.line, x, y);
+        const w = pr.off > 0 ? f.spec.right : f.spec.left;
+        if (pr.d >= w + 0.4 || partsHere(e, s, f, pr.s)) continue;
+        take(lineAt(f.line, pr.s).z);
+      }
+    }
+    if (z !== null) {
+      if (!open) out.push({ s: Math.max(s0, s - PAD), z });
+      out.push((open = { s, z }));
+    } else if (open) {
+      out.push({ s: Math.min(s1, open.s + PAD), z: open.z });
+      open = null;
+    }
+  }
+  return out.filter((q, i) => i === 0 || q.s > out[i - 1].s + 1e-3);
+}
+
 /** Build the geometry of a site's roads (grid cells + street network). */
 export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: StreetNetwork }): RoadGeometry {
   const net = site.streets;
@@ -661,7 +921,7 @@ export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: Street
     if (len < 0.3) return;
     let zMax = 0;
     for (const p of line) zMax = Math.max(zMax, p.z);
-    edges.push({ id: e.id, kind, spec: ROAD_SPECS[kind], name: e.name, a: e.a, b: e.b, line, len, trimA: 0, trimB: 0, body: [], cell, elevated: zMax > 0.15, zMax });
+    edges.push({ id: e.id, kind, spec: ROAD_SPECS[kind], name: e.name, a: e.a, b: e.b, line, len, trimA: 0, trimB: 0, body: [], cell, elevated: zMax > 0.15, zMax, mouthA: 0, mouthB: 0 });
   };
   for (const e of rawEdges) make(e, e.kind, false);
   for (const e of grid.edges) make(e, 'grid', true);
@@ -704,6 +964,10 @@ export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: Street
       for (const e of ends) {
         if (e.edge.cell) continue;
         setTangent(e, d[0], d[1]);
+        const swing = Math.max(...e.edge.spec.lanes.map((l) => Math.abs(l.off - l.dir * GRID_LANE)));
+        const mouth = swing > 0.6 ? Math.min(8 + 2.2 * swing, e.edge.len * 0.45) : 0;
+        if (e.end === 'a') e.edge.mouthA = mouth;
+        else e.edge.mouthB = mouth;
       }
     } else if (raw.roundabout && raw.roundabout > 4) {
       j.kind = 'roundabout';
@@ -732,6 +996,22 @@ export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: Street
     setTangent(q, -mx / l, -my / l);
   }
 
+  // trims (short edges between close junctions share their length)
+  const jById = new Map(junctions.map((j) => [j.id, j]));
+  for (const j of junctions) for (const e of j.ends) (e.end === 'a' ? (e.edge.trimA = e.trim) : (e.edge.trimB = e.trim));
+  for (const e of edges) {
+    const room = e.len - 0.2;
+    if (e.trimA + e.trimB <= room) continue;
+    const f = Math.max(0, room) / (e.trimA + e.trimB);
+    e.trimA *= f;
+    e.trimB *= f;
+    for (const end of ['a', 'b'] as const) {
+      const en = jById.get(end === 'a' ? e.a : e.b)?.ends.find((x) => x.edge === e && x.end === end);
+      if (en) en.trim = end === 'a' ? e.trimA : e.trimB;
+    }
+  }
+  settleHeights(edges, jById, new Set(roads.map(([i, j]) => cellKey(i, j))));
+
   // tapers: a ramp / one-way end lying on another road's asphalt merges into it (no kerb, no cap)
   const tapers: { j: JunctionGeom; host: EdgeGeom }[] = [];
   for (const j of junctions) {
@@ -750,22 +1030,12 @@ export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: Street
     }
   }
 
-  // trims → bodies (short edges between close junctions share their length)
-  const jById = new Map(junctions.map((j) => [j.id, j]));
-  for (const j of junctions) for (const e of j.ends) (e.end === 'a' ? (e.edge.trimA = e.trim) : (e.edge.trimB = e.trim));
+  // bodies: what is left of the centre lines between the junctions
   for (const e of edges) {
-    const room = e.len - 0.2;
-    if (e.trimA + e.trimB > room) {
-      const f = Math.max(0, room) / (e.trimA + e.trimB);
-      e.trimA *= f;
-      e.trimB *= f;
-      for (const end of ['a', 'b'] as const) {
-        const jj = jById.get(end === 'a' ? e.a : e.b);
-        const en = jj?.ends.find((x) => x.edge === e && x.end === end);
-        if (en) en.trim = end === 'a' ? e.trimA : e.trimB;
-      }
-    }
     e.body = cutLine(e.line, e.trimA, e.len - e.trimB);
+    if (!e.elevated) continue;
+    e.body[0].z = jById.get(e.a)!.z;
+    e.body[e.body.length - 1].z = jById.get(e.b)!.z;
   }
 
   // outlines and signals
@@ -798,10 +1068,23 @@ export function buildRoadGeometry(site: Pick<Site, 'roads'> & { streets?: Street
 
 // ---- lanes ----------------------------------------------------------------------------------------
 
-function laneFromSamples(pts: Sample[], off: number, reverse: boolean): number[] {
+/** a lane of an edge: its line at the lane's offset, in the driving direction */
+function lanePoints(e: EdgeGeom, ls: LaneSpec): number[] {
   const out: number[] = [];
-  const list = reverse ? [...pts].reverse() : pts;
-  for (const p of list) out.push(p.x - p.ty * off, p.y + p.tx * off, p.z);
+  let pts = e.body;
+  if (e.mouthA || e.mouthB) {
+    // (fine steps where the lane swings out)
+    const s0 = pts[0].s;
+    const s1 = pts[pts.length - 1].s;
+    const n = Math.max(1, Math.ceil((s1 - s0) / 2));
+    pts = Array.from({ length: n + 1 }, (_, i) => lineAt(e.body, s0 + ((s1 - s0) * i) / n));
+  }
+  if (ls.dir === -1) pts = [...pts].reverse();
+  for (const p of pts) {
+    const t = Math.min(e.mouthA ? smooth(p.s / e.mouthA) : 1, e.mouthB ? smooth((e.len - p.s) / e.mouthB) : 1);
+    const off = ls.off * t + ls.dir * GRID_LANE * (1 - t);
+    out.push(p.x - p.ty * off, p.y + p.tx * off, p.z);
+  }
   return out;
 }
 
@@ -864,7 +1147,7 @@ function buildLanes(edges: EdgeGeom[], junctions: JunctionGeom[], tapers: { j: J
     // right-most first: forward lanes by decreasing offset (right of a→b), backward by increasing
     const specs = [...e.spec.lanes].sort((p, q) => (p.dir === 1 ? q.off - p.off : p.off - q.off));
     for (const ls of specs) {
-      const lane = add({ pts: laneFromSamples(e.body, ls.off, ls.dir === -1), speed: e.spec.speed, kind: 'road', edge: e.id });
+      const lane = add({ pts: lanePoints(e, ls), speed: e.spec.speed, kind: 'road', edge: e.id });
       (ls.dir === 1 ? forward : backward).push(lane);
     }
     outgoing.set(keyOf(e, 'a'), forward);

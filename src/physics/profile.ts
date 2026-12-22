@@ -221,8 +221,9 @@ export function physicsProfile(def: FurnitureDef, size: ItemSize, opts: ProfileO
     const k = def.vehicle.kind;
     const planar = k === 'car' || k === 'bus' || k === 'other' || k === 'quad' || k === 'truck';
     const mass = spec.mass ?? inferMass(def, size);
-    // the body floats a little above the ground (wheels): kerbs and low debris pass under it
-    const clear = planar ? Math.min(0.17, size.h * 0.12) : 0.05;
+    // the body floats a little above the ground (wheels): kerbs (0.12) and low debris pass under it, also under
+    // a low go-kart (or it hangs on the kerb with its wheels in the air)
+    const clear = planar ? Math.max(0.15, Math.min(0.17, size.h * 0.12)) : 0.05;
     return {
       ...base,
       kind: 'vehicle',

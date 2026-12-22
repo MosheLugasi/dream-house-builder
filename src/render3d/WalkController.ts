@@ -16,7 +16,7 @@ import { decorateWalkWorld, surfaceBlocks, surfaceSlopeAlong, surfaceTop, type W
 import type { VehicleState, WalkItem, WalkPhysics } from '../physics/types';
 import { PLAYER_TYRES, type DriveIntent } from '../physics/drive';
 import type { BeaconRuntime } from '../catalog/types';
-import { findExitSpot, hornOf, leans, pedalled, riderRig, specialLoop, vehicleIcon, wallBetween } from './vehicleSpots';
+import { driveRoom, findExitSpot, floorAt, hornOf, leans, pedalled, riderRig, specialLoop, vehicleIcon, wallBetween, type Spot, type SpotWorld } from './vehicleSpots';
 import type { FlightHooks } from './flight/FlightSystem';
 import { MotorDriver, type DriveAssist } from './drive/MotorDriver';
 import type { Mover } from './drive/dodge';
@@ -71,6 +71,8 @@ export interface WalkDoor {
   anims: OpeningAnim[];
   open: number;
   sliding?: boolean;
+  /** somebody who lives here is walking through (render3d/residents/) */
+  held?: boolean;
 }
 
 export interface WalkStair {
@@ -135,7 +137,7 @@ export interface WalkWorld {
   items?: WalkItem[];
   /** raised ground as rectangles [x0, y0, x1, y1, top] (sidewalks: props stand on them) */
   raised?: Array<[number, number, number, number, number]>;
-  /** half-size of the site (vehicles are gently kept inside it) */
+  /** half-size of the site, its roads included (vehicles are gently kept inside it) */
   half?: number;
   /** the hills, lakes and streams of the open country (its heights are already in `groundAt`) */
   terrain?: import('../model/terrain/field').TerrainField | null;
@@ -172,6 +174,8 @@ const DROP = 0.3;
 /** how high a vehicle rolls onto a surface / may be below an edge it lands on */
 const VEHICLE_STEP = 0.3;
 const VEHICLE_AIR_GRACE = 0.25;
+/** a vehicle that stands this long with the accelerator down is stuck, s */
+const STUCK_AFTER = 1.5;
 /** launching from a slope steeper than this (rad) goes straight up (quarter pipes) */
 const VERT_LAUNCH = 0.95;
 /** air spin rate of two-wheelers and boards, rad/s */
@@ -410,6 +414,8 @@ export class WalkController {
   /** take-offs and landings of the walker and of the vehicle being driven (mini-games listen) */
   readonly airListeners = new Set<(e: AirEvent) => void>();
   firstPerson = false;
+  /** where the player stood before sitting down / an activity (`stepOff`) */
+  private cameFrom: { x: number; y: number; h: number } | null = null;
   private passage?: { rig: RoadRig; elapsed: number; exit: boolean };
   private leaveCar(): void {
     if (this.boat && this.vehicle && !this.boatExit(this.vehicle)) {
@@ -477,6 +483,10 @@ export class WalkController {
   /** where the vehicle update left the holder and the speed (a change = a game moved it) */
   private vWritten = { x: NaN, z: NaN, yaw: NaN, speed: NaN };
   private stepped = false;
+  /** how long the vehicle has been standing with the accelerator down, s */
+  private stuckT = 0;
+  /** where R straightened the vehicle up without moving it */
+  private rescuedAt: Vec2 | null = null;
   /** camera shake after a crash, 0..1 */
   private shake = 0;
   /** 0..1 how fast the vehicle goes (eased): the camera pulls back and the view widens */
@@ -748,6 +758,22 @@ export class WalkController {
     return { label: 'תיקון', icon: '🔧', run: () => this.onRepair?.() };
   }
 
+  /** "🛟 חילוץ" while the vehicle cannot get anywhere (also R) */
+  rescueAction(): { label: string; icon: string; run: () => void } | null {
+    return this.vehicle && this.stuckT > STUCK_AFTER ? { label: 'חילוץ הרכב', icon: '🛟', run: () => this.unstick() } : null;
+  }
+
+  /** The accelerator is down but the vehicle does not move: after a moment the player is told how to get out. */
+  private watchStuck(dt: number, trying: boolean): void {
+    if (!trying || Math.abs(this.vSpeed) > 0.35) {
+      this.stuckT = 0;
+      return;
+    }
+    const before = this.stuckT;
+    this.stuckT += dt;
+    if (before <= STUCK_AFTER && this.stuckT > STUCK_AFTER) this.onToast('🛟 הרכב נתקע? לחצו R לחילוץ');
+  }
+
   /** the vehicle being driven as the people and animals around see it (they step out of its way) */
   get vehicleMover(): Mover | null {
     const v = this.vehicle;
@@ -787,6 +813,7 @@ export class WalkController {
     if (v && (!seat || this.distTo(v.holder.position.x, v.holder.position.z) < Math.hypot(seat.pos.x - this.pos.x, seat.pos.y - this.pos.y))) {
       this.getIn(v);
     } else if (seat) {
+      this.rememberSpot();
       this.seat = seat;
       report('sat');
       audio.play('sit', { volume: 0.7 });
@@ -847,6 +874,7 @@ export class WalkController {
   sitOn(s: SeatInstance): void {
     this.release();
     this.dismount();
+    this.rememberSpot();
     this.seat = s;
     report('sat');
     audio.play('sit', { volume: 0.7 });
@@ -860,6 +888,7 @@ export class WalkController {
     this.release();
     this.dismount();
     this.standUp();
+    this.rememberSpot();
     this.timed = null;
     this.occupation = o;
     this.character.setActivity(o.activity);
@@ -875,8 +904,37 @@ export class WalkController {
     this.character.setPose('stand');
     this.character.setActivity('none');
     this.character.setProp('none');
-    if (o.exit) this.pos = { ...o.exit };
+    const from = this.pos;
+    const to = (this.pos = { ...(o.exit ?? from) });
     o.onEnd?.();
+    // (an exit far away – the end of a slide, the gate of a ride – is where the item or the game wants it)
+    if (this.pos !== to || Math.hypot(to.x - from.x, to.y - from.y) > 3) this.resolveCollisions(this.pos, RADIUS);
+    else this.stepOff(from, [to]);
+  }
+
+  /** Before sitting down / starting an activity: where to go back to if there is no room beside it. */
+  private rememberSpot(): void {
+    if (!this.seat && !this.occupation) this.cameFrom = { x: this.pos.x, y: this.pos.y, h: this.y };
+  }
+
+  /**
+   * Leave a seat, a bed or an activity at `from` for the first of `spots` with room for the player and no
+   * wall on the way (a bed along the wall had the player get up in the next room, or outside the house) –
+   * otherwise back to where they came from.
+   */
+  private stepOff(from: Vec2, spots: Vec2[]): void {
+    for (const s of spots) {
+      const p = { ...s };
+      this.resolveCollisions(p, RADIUS);
+      if (Math.hypot(p.x - s.x, p.y - s.y) > 0.7 || wallBetween(this.world, from, p, this.y)) continue;
+      const q = { ...p };
+      this.resolveCollisions(q, RADIUS);
+      if (Math.hypot(p.x - q.x, p.y - q.y) > 0.05) continue;
+      this.pos = p;
+      return;
+    }
+    const b = this.cameFrom;
+    this.pos = b && Math.abs(b.h - this.y) < 0.6 && Math.hypot(b.x - from.x, b.y - from.y) < 3 ? { x: b.x, y: b.y } : { ...spots[0] };
     this.resolveCollisions(this.pos, RADIUS);
   }
 
@@ -955,10 +1013,10 @@ export class WalkController {
     this.seat = null;
     this.character.setPose('stand');
     if (this.character.getActivity() === 'read' || this.character.getActivity() === 'sleep') this.character.setActivity('none');
-    const side = s.kind === 'lie' ? { x: s.dir.y, y: -s.dir.x } : s.dir;
-    const d = s.kind === 'lie' ? 0.9 : 0.5;
-    this.pos = { x: s.pos.x + side.x * d, y: s.pos.y + side.y * d };
-    this.resolveCollisions(this.pos, RADIUS);
+    const at = (x: number, y: number, d: number): Vec2 => ({ x: s.pos.x + x * d, y: s.pos.y + y * d });
+    const { x, y } = s.dir;
+    // out of bed on either side; off a chair forwards, else sideways
+    this.stepOff(s.pos, s.kind === 'lie' ? [at(y, -x, 0.9), at(-y, x, 0.9)] : [at(x, y, 0.5), at(y, -x, 0.5), at(-y, x, 0.5)]);
   }
 
   nearestSeat(): SeatInstance | null {
@@ -1192,6 +1250,7 @@ export class WalkController {
     // bicycles, scooters and boards: their real top speed and pace (physics/vehicleParams#simplePerf)
     const { max, accel: pace } = simplePerf(v.def);
     const speedBefore = this.vSpeed;
+    this.watchStuck(dt, gas !== 0 && !this.vAir);
     const holder = v.holder;
     const surfs = this.world.surfaces?.length ? this.world.surfaces : undefined;
     const body = holder.userData.body as THREE.Object3D | undefined;
@@ -1605,10 +1664,26 @@ export class WalkController {
     this.shake = Math.min(1, Math.max(this.shake, amount));
   }
 
-  /** R while driving: stop dead and straighten up (the physics pushes the vehicle free of whatever it is stuck in). */
+  /**
+   * R while driving: stop dead and straighten up. A vehicle that stands with something in front of it (or
+   * around it, or at the edge of the world) is also taken to the nearest free place, on a road if there is one –
+   * so is one that could not move although nothing is in its way (hung up on something), or a second R in one place.
+   */
   unstick(): void {
     const v = this.vehicle;
     if (!v) return;
+    const at = v.holder.position;
+    const again = !!this.rescuedAt && Math.hypot(at.x - this.rescuedAt.x, at.z - this.rescuedAt.y) < 2;
+    const hung = this.stuckT > STUCK_AFTER || again;
+    this.stuckT = 0;
+    if (Math.abs(this.vSpeed) < 1.5 && !this.vAir) {
+      const spot = this.rescueSpot(v, hung);
+      this.rescuedAt = spot ? null : { x: at.x, y: at.z };
+      if (spot) {
+        v.holder.position.set(spot.x, spot.y, spot.z);
+        v.holder.rotation.y = spot.heading;
+      }
+    }
     this.vSpeed = 0;
     this.steer = 0;
     this.spinRate = 0;
@@ -1623,6 +1698,52 @@ export class WalkController {
     this.physics?.place(v.id, v.holder.position.x, v.holder.position.y, v.holder.position.z, v.holder.rotation.y, 0);
     this.motor?.reset(0, v.holder.rotation.y);
     this.vWritten.speed = 0;
+  }
+
+  /** The nearest place where the vehicle has room for itself and to drive off (null: where it is will do; `away`: it will not). */
+  private rescueSpot(v: WalkVehicle, away = false): Spot | null {
+    const at = v.holder.position;
+    const phi = v.holder.rotation.y;
+    const { w, d } = v.def.size;
+    const R = 34;
+    const w0 = this.world;
+    const world: SpotWorld = {
+      groundAt: w0.groundAt,
+      floors: w0.floors,
+      surfaceAt: w0.surfaceAt,
+      surfaceOwners: w0.surfaceOwners,
+      // (only what is around; plants give way to a car)
+      walls: w0.walls.filter((o) => Math.min(o.a.x, o.b.x) < at.x + R && Math.max(o.a.x, o.b.x) > at.x - R && Math.min(o.a.y, o.b.y) < at.z + R && Math.max(o.a.y, o.b.y) > at.z - R),
+      boxes: w0.boxes.filter((b) => !b.foliage && Math.abs(b.x - at.x) < R + b.hw + b.hd && Math.abs(b.y - at.z) < R + b.hw + b.hd),
+      surfaces: w0.surfaces?.filter((o) => Math.abs(o.x - at.x) < R + o.hw + o.hd && Math.abs(o.y - at.z) < R + o.hw + o.hd),
+    };
+    const ignore = new Set([v.id]);
+    const free = (x: number, z: number, heading: number): number | null => {
+      if (this.fence(x, z, heading) > 0) return null;
+      const y = floorAt(world, x, z, at.y, 0.6);
+      if (Math.abs(y - at.y) > 1.5) return null;
+      // the vehicle itself and a car's length ahead of the bonnet
+      return driveRoom(world, x, z, heading, w + 0.1, d / 2 + 0.1, d / 2 + 3.5, y, ignore, undefined, v.def.size.h) ? y : null;
+    };
+    if (!away && free(at.x, at.z, phi) !== null) return null;
+    const road = (x: number, z: number, y: number) => surfaceTop(world.surfaces, x, z, y + 0.1)?.s.tag === 'road' || this.groundKind?.(x, z) === 'asphalt';
+    let fallback: Spot | null = null;
+    for (const r of [0, 1.5, 3, 4.5, 6, 8, 10, 13, 16]) {
+      if (away && r < 3) continue;
+      const n = r ? 12 : 1;
+      for (let k = 0; k < n; k++) {
+        const x = at.x + Math.sin(phi + (k * Math.PI * 2) / n) * r;
+        const z = at.z + Math.cos(phi + (k * Math.PI * 2) / n) * r;
+        for (const turn of [0, 0.5, -0.5, 1, -1, 1.57, -1.57, Math.PI]) {
+          const y = free(x, z, phi + turn);
+          if (y === null) continue;
+          if (road(x, z, y)) return { x, z, y, heading: phi + turn };
+          fallback ??= { x, z, y, heading: phi + turn };
+          break;
+        }
+      }
+    }
+    return fallback;
   }
 
   /**
@@ -2104,7 +2225,7 @@ export class WalkController {
 
     // doors
     for (const d of this.world.doors) {
-      const near = Math.abs(d.y - this.y) < 1.5 && this.distTo(d.center.x, d.center.y) < (this.vehicle ? 3 : 1.5);
+      const near = d.held || (Math.abs(d.y - this.y) < 1.5 && this.distTo(d.center.x, d.center.y) < (this.vehicle ? 3 : 1.5));
       const next = d.open + ((near ? 1 : 0) - d.open) * Math.min(1, dt * 5);
       if (Math.abs(next - d.open) > 1e-4) {
         const vol = Math.max(0, 1 - this.distTo(d.center.x, d.center.y) / 9);

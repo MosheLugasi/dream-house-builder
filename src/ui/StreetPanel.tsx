@@ -1,7 +1,8 @@
+import { useEffect, useState } from 'react';
 import { ROAD_KINDS, ROAD_SPECS, type StreetEdge } from '../model/roads/types';
 import { hasCity } from '../model/city/install';
 import { hasAirfields } from '../model/airfields';
-import { buildCity, deleteStreet, flipStreet, renameStreet, setNodeHeight, setStreetKind } from '../store/streetActions';
+import { buildCity, deleteStreet, flipStreet, makeWay, renameStreet, roadObstacles, setNodeHeight, setStreetKind } from '../store/streetActions';
 import { useStore } from '../store/store';
 import { Icon } from './icons';
 
@@ -71,11 +72,33 @@ export function StreetKinds() {
           </div>
         </>
       )}
+      <BlockedRoads />
       {!city && (
         <button className="btn block" onClick={() => buildCity()}>
           🏙️ להרחיב לעיר: כביש טבעת, שדרות, כיכרות, מחלף, שכונות ושדות תעופה
         </button>
       )}
     </>
+  );
+}
+
+/** Site tab: something stands on a road (roads of an older project, or put there since): offer to clear it. */
+function BlockedRoads() {
+  const site = useStore((s) => s.project.site);
+  const buildings = useStore((s) => s.project.buildings);
+  const [n, setN] = useState(0);
+  // (a look at the whole map: once things have been still for a moment, not at every step of a drag)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const c = roadObstacles();
+      setN(c.plants.length + c.aside.length);
+    }, 500);
+    return () => clearTimeout(t);
+  }, [site.props, site.roads, site.streets, buildings]);
+  if (!n) return null;
+  return (
+    <button className="btn block" onClick={() => makeWay(undefined, true)}>
+      🧹 {n === 1 ? 'משהו עומד על כביש – לפנות אותו' : `${n} דברים עומדים על הכבישים – לפנות אותם`}
+    </button>
   );
 }

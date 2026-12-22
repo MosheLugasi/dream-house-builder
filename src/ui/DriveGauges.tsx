@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { topSpeedOf } from '../physics/vehicleParams';
 import type { Engine } from '../render3d/Engine';
 import { Gauge, gaugeScale } from './Gauge';
+import { SpeedLimit } from './SpeedLimit';
+import { useDrivingGame } from '../game/minigames/driving/store';
+import { useMiniGame } from '../game/minigames/store';
 
 /** What the dashboard shows (polled from the walk controller, never stored). */
 interface Dash {
@@ -41,6 +44,25 @@ export function useDriving(engine: Engine | null): boolean {
   return on;
 }
 
+/** "🎓": a live driving score while driving around freely (the contest has its own) */
+function ExamButton({ engine }: { engine: Engine | null }) {
+  const free = useDrivingGame((s) => s.free);
+  const playing = useMiniGame((s) => s.active !== null);
+  if (playing) return null;
+  return (
+    <button
+      className={`exam-chip ${free === null ? '' : free >= 90 ? 'good' : free >= 70 ? 'fair' : 'poor'}`}
+      onClick={(e) => {
+        e.currentTarget.blur();
+        engine?.games.toggleExam();
+      }}
+      title={free === null ? 'לקבל ציון על הנהיגה בזמן נסיעה חופשית' : 'לכבות את ציון הנהיגה'}
+    >
+      🎓 {free === null ? 'ציון נהיגה' : <b>{free}</b>}
+    </button>
+  );
+}
+
 /**
  * The driving dashboard: a speedometer in km/h scaled to the vehicle (0–40 for a bicycle … 0–320 for a
  * formula car) and, in motor vehicles, a tachometer with the gear. Bottom corner, where the emote bar
@@ -77,6 +99,8 @@ export function DriveGauges({ engine }: { engine: Engine | null }) {
         />
       )}
       <Gauge className="speedo" value={dash.kmh} max={dash.scale} unit="קמ״ש" size={motor ? 150 : 124} title="מהירות" />
+      <SpeedLimit engine={engine} />
+      {motor && <ExamButton engine={engine} />}
     </div>
   );
 }

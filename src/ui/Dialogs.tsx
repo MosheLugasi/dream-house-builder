@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useProgress } from '../game/progress';
 import { deleteProject, listProjects, loadProject, type ProjectMeta } from '../io/storage';
 import { emptyProject } from '../model/defaults';
 import { sampleProject } from '../model/neighborhood';
@@ -52,6 +53,7 @@ export function ProjectsDialog({ onClose }: { onClose: () => void }) {
                   flushSave();
                   const p = loadProject(m.id);
                   if (p) useStore.getState().loadProject(p);
+                  else useProgress.getState().setFlash('⚠️ לא הצלחנו לפתוח את הפרויקט הזה');
                 }
                 onClose();
               }}

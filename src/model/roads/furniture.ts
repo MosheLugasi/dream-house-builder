@@ -1,5 +1,6 @@
-import { groupOf, lineAt, type EdgeEnd, type EdgeGeom, type JunctionGeom } from './geometry';
+import { besideArm, lineAt, type EdgeEnd, type EdgeGeom, type JunctionGeom } from './geometry';
 import type { RoadQuery } from './query';
+import { approachOf, CELL_LINE, drivesIn as incoming, drivesOut as outgoing, limitsInto, SPEED_LIMIT } from './rules';
 
 /**
  * What stands along the streets of the network – derived from the roads (never stored, so it follows
@@ -31,7 +32,9 @@ export interface SignalPlace {
   arm: number;
 }
 
-export type SignKind = 'stop' | 'yield' | 'roundabout' | 'no-entry' | 'one-way' | 'speed-50' | 'speed-90' | 'crossing' | 'gantry';
+export type SignKind = 'stop' | 'yield' | 'roundabout' | 'no-entry' | 'one-way' | 'speed-20' | 'speed-30' | 'speed-50' | 'speed-90' | 'crossing' | 'gantry';
+/** the sign of a permitted speed (km/h) */
+const speedSign = (kmh: number): SignKind => `speed-${kmh}` as SignKind;
 
 export interface SignPlace {
   kind: SignKind;
@@ -54,11 +57,24 @@ export interface TreePlace {
   rotation: number;
 }
 
+/** The painted stop line of a grid street (the network's own lines are part of its road meshes). */
+export interface StopLine {
+  /** middle of the line */
+  x: number;
+  y: number;
+  z: number;
+  /** unit direction across the lane, and half the length that way */
+  ux: number;
+  uy: number;
+  half: number;
+}
+
 export interface RoadFurniture {
   lamps: LampPlace[];
   signals: SignalPlace[];
   signs: SignPlace[];
   trees: TreePlace[];
+  stopLines: StopLine[];
 }
 
 /** deterministic 0…1 from a string */
@@ -74,17 +90,19 @@ export function hashStr(s: string, salt = 0): number {
   return (h >>> 0) / 4294967296;
 }
 
-const at = (j: { x: number; y: number }, e: EdgeEnd, t: number, off: number) => ({ x: j.x + e.dx * t - e.dy * off, y: j.y + e.dy * t + e.dx * off });
+/** (along the road as it runs: on a curve, straight out from the junction may be the middle of its lanes) */
+const at = (_j: unknown, e: EdgeEnd, t: number, off: number) => besideArm(e, t, off);
 
 export function roadFurniture(q: RoadQuery): RoadFurniture {
   const g = q.geom;
-  const out: RoadFurniture = { lamps: [], signals: [], signs: [], trees: [] };
+  const out: RoadFurniture = { lamps: [], signals: [], signs: [], trees: [], stopLines: [] };
   // keep things apart (a lamp and a tree on one spot)
   const taken: Array<[number, number, number]> = [];
   const free = (x: number, y: number, r: number) => taken.every(([tx, ty, tr]) => Math.hypot(tx - x, ty - y) > r + tr);
   const take = (x: number, y: number, r: number) => taken.push([x, y, r]);
-  /** a spot on a sidewalk / median of this edge, not on another road's asphalt */
-  const clear = (e: EdgeGeom, x: number, y: number, z: number) => !q.onOtherAsphalt(e, x, y, z) && !onJunction(g.junctions, x, y);
+  /** a spot on a sidewalk / median of this edge, not on another road's asphalt (grid streets too) */
+  // (nor up through a bridge that passes over)
+  const clear = (e: EdgeGeom, x: number, y: number, z: number) => !q.onOtherAsphalt(e, x, y, z) && !onJunction(g.junctions, x, y) && !q.hits(x, y).some((h) => h.z > z + 1);
 
   // ---- traffic lights and signs at junctions (first: they own the corners)
   for (const j of g.junctions) {
@@ -93,12 +111,15 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
         const sp = e.edge.spec;
         // entries: give way + roundabout sign on the right of the incoming traffic
         if (!incoming(e)) continue;
+        const here = (kind: SignKind, p: { x: number; y: number }) => {
+          if (q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) return;
+          out.signs.push({ kind, x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy });
+          take(p.x, p.y, 0.8);
+        };
         const p = at(j, e, e.trim + 3, -(e.aL + Math.min(1.2, sp.sidewalk * 0.6 || 0.6)));
-        out.signs.push({ kind: 'yield', x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy });
+        here('yield', p);
         const p2 = at(j, e, e.trim + 9, -(e.aL + Math.min(1.2, sp.sidewalk * 0.6 || 0.6)));
-        out.signs.push({ kind: 'roundabout', x: p2.x, y: p2.y, z: j.z, fx: e.dx, fy: e.dy });
-        take(p.x, p.y, 0.8);
-        take(p2.x, p2.y, 0.8);
+        here('roundabout', p2);
       }
       // an olive tree on the island and bushes around it
       if (j.ring && j.ring.island > 3.5) {
@@ -112,17 +133,32 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
       }
       continue;
     }
+    if (j.kind === 'cell') {
+      // grid streets: stop signs (and lines) where the smaller arms meet the through street
+      for (const e of j.ends) {
+        const a = approachOf(j, e);
+        if (a?.kind !== 'stop') continue;
+        const p = at(j, e, e.trim + 1.9, -(e.aL + 0.5));
+        out.signs.push({ kind: 'stop', x: p.x, y: p.y, z: 0.12, fx: e.dx, fy: e.dy });
+        take(p.x, p.y, 0.8);
+        const l = at(j, e, e.trim + CELL_LINE - 0.225, -e.aL / 2);
+        out.stopLines.push({ x: l.x, y: l.y, z: j.z, ux: -e.dy, uy: e.dx, half: e.aL / 2 - 0.12 });
+      }
+      continue;
+    }
     if (j.kind !== 'junction' || j.ends.length < 3) continue;
     for (const e of j.ends) {
-      if (!incoming(e)) continue;
+      const a = approachOf(j, e);
+      if (!a) continue;
       const sp = e.edge.spec;
       const side = -(e.aL + (sp.sidewalk > 0 ? Math.min(0.9, sp.sidewalk * 0.4) : 0.7));
       const p = at(j, e, e.trim + 4.6, side);
-      if (j.signals) {
+      if (q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) continue;
+      if (a.kind === 'signal') {
         const lanesW = e.aL - (sp.median?.half ?? 0);
-        out.signals.push({ x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy, group: groupOf(j, e), arm: sp.lanes.length >= 4 || lanesW > 5 ? Math.max(2.5, lanesW * 0.75) : 0 });
+        out.signals.push({ x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy, group: a.group, arm: sp.lanes.length >= 4 || lanesW > 5 ? Math.max(2.5, lanesW * 0.75) : 0 });
         take(p.x, p.y, 1);
-      } else if (!isMajor(j, e)) {
+      } else if (a.kind === 'stop') {
         out.signs.push({ kind: 'stop', x: p.x, y: p.y, z: j.z, fx: e.dx, fy: e.dy });
         take(p.x, p.y, 0.8);
       }
@@ -131,6 +167,7 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
     for (const e of j.ends) {
       if (!e.edge.spec.oneWay || outgoing(e)) continue;
       const p = at(j, e, e.trim + 1.5, e.aR + Math.min(0.9, e.edge.spec.sidewalk * 0.45 || 0.6));
+      if (q.onOtherAsphalt(e.edge, p.x, p.y, j.z)) continue;
       out.signs.push({ kind: 'no-entry', x: p.x, y: p.y, z: j.z, fx: -e.dx, fy: -e.dy });
       take(p.x, p.y, 0.8);
     }
@@ -152,7 +189,8 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
         const rx = -p.ty;
         const ry = p.tx;
         if (sp.median) {
-          // double-headed lamps in the median
+          // double-headed lamps in the median (which starts where the road has widened out of a grid street)
+          if (s < e.mouthA + 1.5 || s > e.len - e.mouthB - 1.5) continue;
           if (!clear(e, p.x, p.y, p.z) || !free(p.x, p.y, 1)) continue;
           out.lamps.push({ x: p.x, y: p.y, z: p.z + (sp.median.kind === 'grass' ? 0.16 : 0.82), ax: rx, ay: ry, double: true });
           take(p.x, p.y, 1);
@@ -174,7 +212,8 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
       const n = Math.floor(L / 13);
       for (let k = 0; k < n; k++) {
         const s = s0 + 6.5 + k * 13;
-        if (s > s1 - 6) break;
+        if (s > s1 - 6 || s > e.len - e.mouthB - 2) break;
+        if (s < e.mouthA + 2) continue;
         const p = lineAt(e.body, s);
         if (!free(p.x, p.y, 2.2) || !clear(e, p.x, p.y, p.z) || p.z > 0.3) continue;
         out.trees.push({ catalogId: 'palm-tree', x: p.x, y: p.y, z: p.z + 0.16, rotation: hashStr(e.id, k) * 6.28 });
@@ -212,10 +251,7 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
       take(pl.x, pl.y, 0.8);
     };
     if (L > 40) {
-      if (e.kind === 'avenue') {
-        put('speed-50', right(s0 + 18));
-        put('speed-50', left(s1 - 18));
-      } else if (e.kind === 'highway' && L > 200) {
+      if (e.kind === 'highway' && L > 200) {
         for (let s = s0 + 60; s < s1 - 40; s += 420) {
           put('speed-90', right(s, 0.4));
           put('speed-90', left(s1 - (s - s0)));
@@ -224,14 +260,52 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
     }
   }
 
+  // ---- the permitted speed (rules.ts): where a street with another limit begins, and now and then along the way
+  const speed = (e: EdgeGeom, dir: 1 | -1, from: number) => {
+    const s0 = e.body[0].s;
+    const L = e.body[e.body.length - 1].s - s0;
+    const side = dir > 0 ? e.spec.right : e.spec.left;
+    const off = dir * (side + (e.spec.sidewalk > 0 ? Math.min(1, e.spec.sidewalk * 0.45) : 1.5));
+    for (const shift of [0, 4, -4, 8, -7, 12]) {
+      const d = from + shift;
+      if (d < 3 || d > L - 7) continue;
+      const p = lineAt(e.body, dir > 0 ? s0 + d : s0 + L - d);
+      const x = p.x - p.ty * off;
+      const y = p.y + p.tx * off;
+      if (!free(x, y, 0.8) || !clear(e, x, y, p.z)) continue;
+      out.signs.push({ kind: speedSign(SPEED_LIMIT[e.kind]), x, y, z: p.z + (e.spec.sidewalk > 0 ? 0.12 : 0.04), fx: -p.tx * dir, fy: -p.ty * dir });
+      take(x, y, 0.8);
+      return;
+    }
+  };
+  for (const j of g.junctions) {
+    for (const e of j.ends) {
+      const edge = e.edge;
+      if (!outgoing(e) || edge.kind === 'highway' || edge.body.length < 2) continue;
+      const L = edge.body[edge.body.length - 1].s - edge.body[0].s;
+      if (L < 18) continue;
+      const other = j.kind === 'taper' || limitsInto(j, e).some((v) => v !== SPEED_LIMIT[edge.kind]);
+      const dir = e.end === 'a' ? 1 : -1;
+      // (avenues: every block; the quiet streets: where their limit begins and on one block in four)
+      if (other || (L > 40 && (edge.kind === 'avenue' || (j.kind !== 'join' && hashStr(edge.id, dir + 11) < 0.25)))) speed(edge, dir, j.kind === 'taper' ? 34 : edge.cell ? 12 : 18);
+    }
+  }
+
   // ---- gantries with direction boards before every exit of a highway
   for (const j of g.junctions) {
     if (j.kind !== 'taper') continue;
     const e = j.ends[0];
-    if (!outgoing(e)) continue;
     const host = hostOf(q, e.edge, j);
     if (!host || host.kind !== 'highway') continue;
     const pr = projectS(host, j.x, j.y);
+    if (!outgoing(e)) {
+      // a ramp joins the highway: its limit is posted again after the merge
+      const dir = pr.off > 0 ? 1 : -1;
+      const L = host.body[host.body.length - 1].s - host.body[0].s;
+      const at = dir > 0 ? pr.s - host.body[0].s : L - (pr.s - host.body[0].s);
+      if (at + 75 < L) speed(host, dir, at + 60);
+      continue;
+    }
     // which carriageway: the ramp leaves on the right of the host's direction a→b when off > 0
     const fwd = pr.off > 0;
     const s = fwd ? pr.s - 170 : pr.s + 170;
@@ -244,29 +318,6 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
     out.signs.push({ kind: 'gantry', x: p.x - p.ty * mid, y: p.y + p.tx * mid, z: p.z, fx: -p.tx * sign, fy: -p.ty * sign, span, text });
   }
   return out;
-}
-
-const incoming = (e: EdgeEnd) => e.edge.spec.lanes.some((l) => (e.end === 'a' ? l.dir === -1 : l.dir === 1));
-const outgoing = (e: EdgeEnd) => e.edge.spec.lanes.some((l) => (e.end === 'a' ? l.dir === 1 : l.dir === -1));
-
-
-
-function isMajor(j: JunctionGeom, e: EdgeEnd): boolean {
-  const top = Math.max(...j.ends.map((x) => x.edge.spec.rank));
-  const best = j.ends.filter((x) => x.edge.spec.rank === top);
-  if (!best.includes(e)) return false;
-  if (best.length <= 2) return true;
-  let pair: EdgeEnd[] = [];
-  let score = Infinity;
-  for (let a = 0; a < best.length; a++)
-    for (let b = a + 1; b < best.length; b++) {
-      const c = best[a].dx * best[b].dx + best[a].dy * best[b].dy;
-      if (c < score) {
-        score = c;
-        pair = [best[a], best[b]];
-      }
-    }
-  return pair.includes(e);
 }
 
 function onJunction(list: JunctionGeom[], x: number, y: number): boolean {

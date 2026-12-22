@@ -150,6 +150,45 @@ describe('saving with several tabs open', () => {
   });
 });
 
+describe('opening a backup file', () => {
+  beforeEach(() => vi.stubGlobal('localStorage', new MemoryStorage()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('never replaces the newer work in the browser: the backup opens as a copy', async () => {
+    const io = await openTab();
+    const { openBackup, flushSave, useStore } = await import('../src/store/store');
+    const S = () => useStore.getState();
+    S().update((d) => void (d.name = 'הבית'));
+    flushSave();
+    const backup = JSON.stringify(S().project);
+    const { id } = S().project;
+    // the same version: it is simply opened
+    openBackup(io.parseProject(backup));
+    expect(S().project.id).toBe(id);
+    // worked on since (not even saved yet)
+    await new Promise((r) => setTimeout(r, 5));
+    S().update((d) => void (d.site.ground = 'sand'));
+    expect(openBackup(io.parseProject(backup))).toBe('הבית (מגיבוי)');
+    expect(S().project.id).not.toBe(id);
+    flushSave();
+    expect(io.loadProject(id)!.site.ground).toBe('sand');
+    expect(io.listProjects().map((m) => m.name).sort()).toEqual(['הבית', 'הבית (מגיבוי)']);
+  });
+
+  it('says on every screen when the browser has no room left', async () => {
+    await openTab();
+    const { flushSave, useStore } = await import('../src/store/store');
+    const { useProgress } = await import('../src/game/progress');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(localStorage as unknown as MemoryStorage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    useStore.getState().update((d) => void (d.name = 'גדול מדי'));
+    flushSave();
+    expect(useProgress.getState().flash).toContain('לא הצלחנו לשמור');
+  });
+});
+
 describe('player progress from two tabs', () => {
   it('unites stars and challenges and keeps the larger counters', async () => {
     const { mergeSaved } = await import('../src/game/progress');

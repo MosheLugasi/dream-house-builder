@@ -74,6 +74,15 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
   `plots.ts#installVenue`, runtime `render3d/MiniGames.ts`). Game modules are imported by `sampleProject()`: never import
   `store/store.ts` from them at module level (circular import) – use the `MiniGameContext`. Vehicle games list their
   vehicles by catalog id in `MiniGameDef.vehicles`; shared helpers (round-owned objects, vehicle choice) are in `gkit.ts`.
+- Magic furnishing ("לרהט לי את החדר"): pure engine `src/model/furnish/` (`furnishRoom`; recipes per room kind, 6 styles, placement
+  scored in `layout.ts`), session store `store/furnish.ts` (one undo step per session), panel `ui/FurnishPanel.tsx`. What a room is
+  for is guessed in `model/home/roomKind.ts`; new catalog items join by adding their id to a recipe.
+- Residents: `Building.family` (optional id, `game/residents/families.ts`) is the only thing saved; wishes and hearts are derived from
+  `model/home/facts.ts#houseFacts` + `game/residents/wishes.ts` (rules, nothing stored). In walk mode `render3d/residents/Residents.ts`
+  (lazy, only the nearest inhabited house within 24 m, ≤ 5 people) runs a daily schedule (`day.ts`) on a grid path finder (`nav.ts`).
+- Tracing a real plan: picture in IndexedDB (`io/pictures.ts`, never in the project or the backup), `store/trace.ts` hooks into the plan
+  view through `editor2d/underlay.ts`; walls are read out of the picture by the pure `model/trace/detect.ts`.
+- Panels at the bottom of the stage set the CSS variable `--dock` (their height) on `.stage`; the viewport ends above it (`ui/home.css`).
 - Neighbour missions: `src/game/missions/` (story in `list.ts`, pure rules in `machine.ts`, places resolved at runtime by
   kind with fallbacks in `places.ts`), runtime `render3d/Missions.ts`, journal `ui/MissionsHud.tsx`. Progress is the
   `missions` field of player progress (merged per mission across tabs), never the project.

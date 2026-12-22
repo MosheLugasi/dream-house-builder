@@ -604,7 +604,9 @@ export class Interactions {
     const at = inst.act.get(kind)?.at;
     if (!at || !this.walk || Math.max(inst.size.w, inst.size.d) < 1.4 || inst.pet || inst.ball) return footprint;
     const p = this.world3(inst, at.x, 0, at.z, new THREE.Vector3());
-    return Math.max(footprint, Math.hypot(p.x - this.walk.pos.x, p.z - this.walk.pos.y) - 0.45);
+    // (deep inside a wide item nobody gets closer than its edge: a fire ringed with seats, a climbing dome)
+    const deep = Math.min(inst.size.w / 2 - Math.abs(at.x), inst.size.d / 2 - Math.abs(at.z));
+    return Math.max(footprint, Math.hypot(p.x - this.walk.pos.x, p.z - this.walk.pos.y) - Math.max(0.45, deep));
   }
 
   private floorOf(inst: Inst): number {
@@ -688,6 +690,8 @@ export class Interactions {
       if (special) list.push({ id: 'special', label: special.label, icon: special.icon, run: special.run });
       const fix = walk.repairAction();
       if (fix) list.push({ id: 'repair', label: fix.label, icon: fix.icon, run: fix.run });
+      const rescue = walk.rescueAction();
+      if (rescue) list.push({ id: 'rescue', label: rescue.label, icon: rescue.icon, run: rescue.run });
       return list;
     }
     const extra = this.extraChoices?.(!!walk.occupation || !!walk.seat) ?? null;
@@ -950,6 +954,24 @@ export class Interactions {
       useWalk.getState().toast(`📺 ${TV_CHANNELS[inst.st.channel % TV_CHANNELS.length].name}`);
     }
     if (!inst.screens.length && on) useWalk.getState().toast('📺 (לפריט הזה אין מסך מונפש)');
+  }
+
+  /** the placed 3D object of an item, where it stands now */
+  holderOf(id: string): THREE.Object3D | undefined {
+    return this.insts.get(id)?.holder;
+  }
+
+  /** Somebody who lives here switches a screen (render3d/residents/): no message, no sticker, no sound loop. */
+  screenByResident(id: string, kind: 'tv' | 'computer', on: boolean): void {
+    const inst = this.insts.get(id);
+    if (!inst?.act.has(kind) || !!inst.st.on[kind] === on) return;
+    inst.st.on[kind] = on;
+    this.wake(inst);
+    if (!on) {
+      inst.voices[kind]?.stop();
+      delete inst.voices[kind];
+    }
+    this.setScreen(inst, on);
   }
 
   private tvChannel(inst: Inst): void {
