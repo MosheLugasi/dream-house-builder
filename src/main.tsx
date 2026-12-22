@@ -16,6 +16,7 @@ import { gaugeValues, systemTimes } from './render3d/render/frameStats';
 import { budget, setBudget } from './render3d/render/budget';
 import { assetQueueStats, assetTier } from './assets/loader';
 import './ui/styles.css';
+import './ui/small-screens.css';
 
 // handy for debugging and automated checks
 (window as unknown as { __store?: typeof useStore }).__store = useStore;

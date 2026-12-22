@@ -1,0 +1,356 @@
+/* What moves aside on phones, tablets and narrow windows (loaded after styles.css).
+   The driving contest has its own arrangement: driving.css, .mg-hud[data-game='driving']. */
+
+/* ---- top bar: what does not fit is a menu under ☰ ---- */
+.topbar-menu {
+  display: none;
+  font-size: 20px;
+}
+@media (max-width: 1020px) {
+  .topbar-menu {
+    display: grid;
+  }
+  .app .topbar {
+    position: relative;
+    z-index: 50;
+    gap: 8px;
+    padding-inline: 10px;
+  }
+  /* (hidden and not gone: the install dialog and the "new version" banner live inside) */
+  .topbar-more {
+    position: absolute;
+    top: 100%;
+    inset-inline-end: 6px;
+    flex-direction: column;
+    align-items: stretch;
+    max-height: calc(100dvh - 64px);
+    padding: 6px;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: 0 0 14px 14px;
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    visibility: hidden;
+  }
+  .topbar-more.open,
+  .topbar-more > :is(.modal-backdrop, .update-banner) {
+    visibility: visible;
+  }
+  .topbar-more > :is(.sep, button > .btn-label) {
+    display: none;
+  }
+  .topbar-more > button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: auto;
+    min-height: 42px;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  .topbar-more > button::after {
+    content: attr(title);
+  }
+  .topbar .flash {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    box-shadow: var(--shadow);
+  }
+}
+@media (max-width: 760px) {
+  .brand-name {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .app .topbar {
+    gap: 4px;
+    padding-inline: 5px;
+  }
+  .brand {
+    display: none;
+  }
+  .topbar .mode-tabs {
+    flex: 1;
+    gap: 2px;
+    padding: 3px;
+  }
+  .topbar .mode-tabs button {
+    flex: 1 1 auto;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    min-width: 0;
+    padding: 4px 3px;
+    font-size: 11.5px;
+  }
+  .topbar-actions {
+    gap: 0;
+  }
+  .topbar .icon-btn {
+    width: 33px;
+  }
+}
+
+/* ---- editors on a phone: the catalogue is a drawer over the map ---- */
+@media (max-width: 700px) {
+  .sidebar {
+    width: 64px;
+    border: 0;
+  }
+  .side-tabs {
+    width: 64px;
+    padding: 8px 3px;
+  }
+  .side-tabs button {
+    font-size: 11px;
+  }
+  .sidebar .tab-body {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 64px;
+    z-index: 31;
+    width: min(290px, calc(100vw - 64px));
+    background: var(--panel);
+    box-shadow: var(--shadow);
+  }
+  .sidebar:not(.open) .tab-body {
+    display: none;
+  }
+  .mode-view3d .time-control {
+    display: none;
+  }
+  .mode-view3d .view-controls {
+    inset-inline-end: 12px;
+  }
+  .mode-view3d .view-controls .chip-label {
+    display: none;
+  }
+  .statusbar {
+    left: auto;
+    right: 8px;
+    max-width: calc(100% - 126px);
+    transform: none;
+    border-radius: 12px;
+    font-size: 12px;
+    white-space: normal;
+  }
+}
+
+/* (3D view: the drawers' buttons go under the clock, on a phone held upright under the rows of chips) */
+@media (max-width: 1100px) {
+  .mode-view3d .family-dock {
+    top: 104px;
+    max-height: calc(100% - 116px);
+  }
+}
+@media (max-width: 700px) and (min-height: 531px) {
+  .mode-view3d .inspector-tab {
+    top: 200px;
+  }
+  .mode-view3d .family-dock {
+    top: 244px;
+    max-height: calc(100% - 256px);
+  }
+}
+
+/* ---- walk mode: the chips stop where the clock begins ---- */
+@media (max-width: 1240px) {
+  .mode-walk .time-control {
+    top: 12px;
+  }
+  .mode-walk .view-controls {
+    inset-inline-end: 292px;
+  }
+  .mode-walk .score {
+    top: 56px;
+  }
+}
+/* (touch screens up to here have no clock: touch-stick.css) */
+@media (max-width: 1000px) {
+  .mode-walk :has(> .touch-stick) > .view-controls {
+    inset-inline-end: 12px;
+  }
+}
+
+/* a choice in a game and the hint that belongs to it: one over the other */
+.mg-choices ~ .mg-hint {
+  bottom: 80px;
+}
+
+/* ---- touch: the left corner has the stick, the right one the gauges; the corner over the gauges the map ---- */
+.touch-stick ~ .action-panel {
+  min-width: 0;
+}
+.touch-stick ~ :is(.drive-gauges, .flight-hud) ~ .action-panel {
+  inset-inline-start: auto;
+  left: 148px;
+  bottom: 88px;
+}
+.app:has(.touch-stick) > .mg-choices {
+  bottom: 150px;
+}
+.app:has(.touch-stick) > .mg-choices ~ .mg-hint {
+  bottom: 106px;
+}
+.app:has(.touch-stick) .mg-choice kbd {
+  display: none;
+}
+/* a game: its panel is in the left corner; the buttons of the walk wait until it is over */
+.app:has(.touch-stick):has(> .mg-hud) :is(.view-controls, .emote-bar) {
+  display: none;
+}
+.app:has(.touch-stick):has(> .mg-hud:not([data-game='driving'])) .miniAtlas {
+  top: 10px;
+  left: auto;
+  right: 10px;
+}
+.app:has(.touch-stick) > .mg-hud:not([data-game='driving']) {
+  top: 64px;
+  inset-inline-end: 8px;
+}
+@media (max-width: 1000px), (max-height: 530px) {
+  .app:has(.touch-stick) > .mg-hud:not([data-game='driving']) {
+    min-width: 0;
+    max-width: min(230px, 56vw);
+    padding: 6px 10px 8px;
+  }
+  .app:has(.touch-stick) > .mg-hud .mg-quit {
+    width: 34px;
+    height: 34px;
+    margin-block: -2px;
+    margin-inline-end: -4px;
+  }
+  .app:has(.touch-stick) .mg-hint {
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    white-space: normal;
+    text-align: center;
+    animation: hint-away 0.6s 9s forwards;
+  }
+  .app:has(.touch-stick) .mg-choices ~ .mg-hint {
+    animation: none;
+  }
+}
+@keyframes hint-away {
+  to {
+    opacity: 0;
+  }
+}
+
+/* phones held upright: the round buttons over the stick, everything else over that */
+@media (max-width: 640px) and (min-height: 531px) {
+  .touch-stick {
+    flex-direction: column-reverse;
+    align-items: flex-start;
+  }
+  .touch-stick .ts-keys {
+    width: 144px;
+  }
+  .touch-stick:has(~ :is(.drive-gauges, .flight-hud)),
+  .app:has(> .mg-hud) .touch-stick {
+    bottom: 14px;
+  }
+  .touch-stick ~ .action-panel {
+    max-width: calc(100vw - 168px);
+  }
+  .touch-stick:not(:has(.ts-pad)) ~ .action-panel {
+    bottom: 104px;
+  }
+  .touch-stick ~ :is(.drive-gauges, .flight-hud) ~ .action-panel {
+    left: auto;
+    inset-inline-start: 12px;
+    bottom: 292px;
+  }
+  .touch-stick ~ .drive-gauges .speed-limit {
+    inset-inline: 0 auto;
+    bottom: calc(100% + 8px);
+  }
+  .touch-stick ~ .drive-gauges .exam-chip {
+    inset-inline-start: 60px;
+    bottom: calc(100% + 18px);
+    margin: 0;
+  }
+  .app:has(.touch-stick) > .mg-nav {
+    top: 246px;
+  }
+  .app:has(.touch-stick) > .mg-combo {
+    top: 286px;
+  }
+  .app:has(.touch-stick) > .mg-info-card {
+    top: 200px;
+    bottom: auto;
+    inset-inline: 10px;
+    max-width: none;
+  }
+  .app:has(.touch-stick):has(> .mg-info-card) > .mg-nav {
+    top: 312px;
+  }
+  .app:has(.touch-stick) > .mg-hint {
+    bottom: 290px;
+  }
+  .app:has(.touch-stick) > .mg-choices {
+    bottom: 336px;
+    z-index: 29;
+  }
+  .app:has(.touch-stick) > .mg-choices ~ .mg-hint {
+    bottom: 290px;
+  }
+  .app:has(.touch-stick) > :is(.ms-prompt, .ms-dialog) {
+    bottom: 220px;
+  }
+  .app:has(.touch-stick) > .ms-tracker {
+    top: 200px;
+  }
+}
+
+/* phones held sideways: nothing over anything in 320 px */
+@media (max-height: 530px) {
+  .touch-stick ~ .view-controls {
+    gap: 5px;
+  }
+  .miniAtlas:has(~ .touch-stick) {
+    top: auto;
+    bottom: 144px;
+  }
+  .app:has(.touch-stick):has(> .mg-hud) .miniAtlas {
+    bottom: auto;
+  }
+  .app:has(.touch-stick) > .mg-nav {
+    top: 64px;
+  }
+  .app:has(.touch-stick) > .mg-combo {
+    top: 108px;
+  }
+  .app:has(.touch-stick) > .mg-hint {
+    top: 108px;
+    bottom: auto;
+    max-width: calc(100vw - 460px);
+    font-size: 13px;
+  }
+  .app:has(.touch-stick) > .mg-choices {
+    top: 64px;
+    bottom: auto;
+    left: auto;
+    right: 94px;
+    transform: none;
+    justify-content: flex-start;
+    max-width: calc(100vw - 340px);
+  }
+  .app:has(.touch-stick) > .mg-choices ~ .mg-hint {
+    display: none;
+  }
+  .app:has(.touch-stick) > .mg-info-card {
+    top: auto;
+    bottom: 10px;
+    inset-inline-start: 10px;
+    max-width: 42vw;
+  }
+  .app:has(.touch-stick) > .ms-tracker {
+    top: 154px;
+    inset-inline-end: 92px;
+    max-width: 38vw;
+  }
+}

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { exportProjectFile } from '../io/storage';
 import { openFile } from '../store/gift';
 import { useStore, type Mode } from '../store/store';
@@ -38,6 +38,16 @@ export function TopBar({
   const fileRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState('');
 
+  // small screens: everything after undo / redo is a menu under this button (small-screens.css)
+  const [menu, setMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const outside = (e: PointerEvent) => !menuRef.current?.contains(e.target as Node) && setMenu(false);
+    window.addEventListener('pointerdown', outside);
+    return () => window.removeEventListener('pointerdown', outside);
+  }, [menu]);
+
   const flash = (text: string) => {
     setMessage(text);
     setTimeout(() => setMessage(''), 3500);
@@ -73,6 +83,11 @@ export function TopBar({
         <button className="icon-btn" onClick={redo} disabled={!canRedo} title="ביצוע מחדש (Ctrl+Y)">
           <Icon name="undo" />
         </button>
+        <button className="icon-btn topbar-menu" title="עוד" aria-expanded={menu} onPointerDown={(e) => menu && e.stopPropagation()} onClick={() => setMenu(!menu)}>
+          ☰
+        </button>
+      </div>
+      <div ref={menuRef} className={`topbar-actions topbar-more ${menu ? 'open' : ''}`} onClick={() => setMenu(false)}>
         <span className="sep" />
         <MiniGamesButton className="text-btn" compact />
         <button className="text-btn stickers-btn" onClick={onChallenges} title="אתגרים ומדבקות">

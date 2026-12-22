@@ -466,11 +466,22 @@ export function Sidebar() {
   const tabs = scope === 'site' ? SITE_TABS : BUILDING_TABS;
   const [picked, setPicked] = useState<Tab>('build');
   const tab = tabs.some((t) => t.id === picked) ? picked : tabs[0].id;
+  // phones: the tab's content is a drawer over the map (small-screens.css), away once something was chosen
+  const [open, setOpen] = useState(false);
+  const aside = useRef<HTMLElement>(null);
+  const tool = useStore((s) => s.tool);
+  useEffect(() => setOpen(false), [tool]);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => !aside.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener('pointerdown', outside);
+    return () => window.removeEventListener('pointerdown', outside);
+  }, [open]);
   return (
-    <aside className="sidebar">
+    <aside ref={aside} className={`sidebar ${open ? 'open' : ''}`}>
       <div className="side-tabs">
         {tabs.map((t) => (
-          <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => setPicked(t.id)}>
+          <button key={t.id} className={tab === t.id ? 'active' : ''} onClick={() => (setPicked(t.id), setOpen(!open || t.id !== tab))}>
             <Icon name={t.icon} size={22} />
             <span>{t.label}</span>
           </button>
