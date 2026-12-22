@@ -330,7 +330,9 @@ export function cornice(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: 
   const a = (o: number) => u0 + inA * (o - half);
   const b = (o: number) => u1 - inB * (o - half);
   const L = u1 - u0;
-  // the fascia (its 12 mm underside is left out: seen edge-on it was a dotted line of lit pixels)
+  // the fascia, and its 12 mm underside: seen edge-on, thinner than a pixel, that is a dotted line unless it
+  // is shaded like the face (a rounded-over edge)
+  mb.quad(key, at(f, a(half), y0 - 0.004, half), at(f, b(half), y0 - 0.004, half), at(f, b(half + lip), y0, half + lip), at(f, a(half + lip), y0, half + lip), [f.n.x * 0.92, -0.4, f.n.y * 0.92], [[0, 0], [L, 0], [L, lip], [0, lip]]);
   mb.quad(key, at(f, a(half + lip), y0, half + lip), at(f, b(half + lip), y0, half + lip), at(f, b(half + lip), y1, half + lip), at(f, a(half + lip), y1, half + lip), n, [[0, 0], [L, 0], [L, y1 - y0], [0, y1 - y0]]);
   // the cove, facing down into the room
   const cove = new THREE.Vector3(f.n.x * 0.07, -(depth - lip), f.n.y * 0.07).normalize();
@@ -340,12 +342,24 @@ export function cornice(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: 
 /** Flat architraves around a door on a wall face: two jambs and a head, 7 cm wide. */
 export function architrave(mb: MeshBuilder, key: string, f: Frame, u0: number, u1: number, top: number, half: number, wallH: number): void {
   const w = 0.07;
-  const o0 = half - 0.005;
-  const o1 = half + 0.016;
+  const o = half + 0.016;
   const head = Math.min(wallH - 0.01, top + w);
-  frameBox(mb, key, f, u0 - w, u0, 0, head, o0, o1);
-  frameBox(mb, key, f, u1, u1 + w, 0, head, o0, o1);
-  if (head > top + 0.01) frameBox(mb, key, f, u0, u1, top, head, o0, o1, true);
+  const n: V3 = [f.n.x, 0, f.n.y];
+  // a board with rounded-over edges: its 16 mm sides are shaded nearly like its face. Seen across a room
+  // they are thinner than a pixel, and square ones drew a dashed dark line beside every door
+  const board = (a: number, b: number, y0: number, y1: number, sides: { a?: boolean; b?: boolean; top?: boolean; bottom?: boolean }): void => {
+    const edge = (du: number, dy: number): V3 => [f.n.x * 0.92 + f.d.x * du, dy, f.n.y * 0.92 + f.d.y * du];
+    const back = half - 0.001;
+    mb.quad(key, at(f, a, y0, o), at(f, b, y0, o), at(f, b, y1, o), at(f, a, y1, o), n, [[a, y0], [b, y0], [b, y1], [a, y1]]);
+    if (sides.a) mb.quad(key, at(f, a, y0, back), at(f, a, y0, o), at(f, a, y1, o), at(f, a, y1, back), edge(-0.4, 0), [[0, y0], [0.02, y0], [0.02, y1], [0, y1]]);
+    if (sides.b) mb.quad(key, at(f, b, y0, back), at(f, b, y0, o), at(f, b, y1, o), at(f, b, y1, back), edge(0.4, 0), [[0, y0], [0.02, y0], [0.02, y1], [0, y1]]);
+    if (sides.top) mb.quad(key, at(f, a, y1, back), at(f, b, y1, back), at(f, b, y1, o), at(f, a, y1, o), edge(0, 0.4), [[a, 0], [b, 0], [b, 0.02], [a, 0.02]]);
+    if (sides.bottom) mb.quad(key, at(f, a, y0, back), at(f, b, y0, back), at(f, b, y0, o), at(f, a, y0, o), edge(0, -0.4), [[a, 0], [b, 0], [b, 0.02], [a, 0.02]]);
+  };
+  const lintel = head > top + 0.01;
+  board(u0 - w, u0, 0, head, { a: true, b: true, top: true });
+  board(u1, u1 + w, 0, head, { a: true, b: true, top: true });
+  if (lintel) board(u0, u1, top, head, { top: true, bottom: true });
 }
 
 /**
