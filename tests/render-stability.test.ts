@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { subtractRect, visibleAreas } from '../src/render3d/buildSite';
 import { StaticBatches } from '../src/render3d/StaticBatches';
+import type { CulledBatch } from '../src/render3d/render/CulledBatch';
 import type { Site } from '../src/model/types';
 
 const area = (x0: number, y0: number, x1: number, y1: number, finish = 'grass') => ({ id: `a${x0}${y0}`, x0, y0, x1, y1, finish });
@@ -188,7 +189,7 @@ describe('static batches', () => {
     scene.updateMatrixWorld();
     b.add('big', holder);
     b.cullShadows([lamp(-9000)]);
-    const bigBatch = (b.group.children as THREE.BatchedMesh[]).find((m) => m.material === big.material)!;
+    const bigBatch = (b.group.children as CulledBatch[]).find((m) => m.source === big.material)!;
     expect(bigBatch.castShadow).toBe(true);
     expect(bm.castShadow).toBe(false);
   });
@@ -204,7 +205,7 @@ describe('static batches', () => {
     a.mesh.material = new THREE.MeshStandardMaterial({ emissive: '#fff' });
     b.sync(cam);
     expect(b.group.children).toHaveLength(1);
-    expect((b.group.children[0] as THREE.Mesh).material).toBe(a.mesh.material);
+    expect((b.group.children[0] as CulledBatch).source).toBe(a.mesh.material);
     a.mesh.visible = true;
     b.sync(cam);
     expect(b.group.children).toHaveLength(0);

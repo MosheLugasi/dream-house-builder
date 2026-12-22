@@ -282,6 +282,7 @@ export class ShaderWarmup {
 
   /** `first`: ahead of everything queued so far (the pass in progress resumes afterwards) */
   private addGroup(objects: THREE.Object3D[], wait: boolean, first = false): Group {
+    for (const o of objects) onePass(o);
     const g: Group = { objects, jobs: 1, wait, compiled: [] };
     this.groups.push(g);
     const job: Job = { group: g, next: 0 };
@@ -298,6 +299,7 @@ export class ShaderWarmup {
    */
   prepare(objects: THREE.Object3D[]): void {
     const list = objects.filter(renderable);
+    for (const o of list) onePass(o);
     if (!list.length) return;
     this.idle.push({ objects: list, next: 0, variant: null });
     for (const v of this.variants) this.idle.push({ objects: list, next: 0, variant: v });
@@ -595,6 +597,21 @@ export class ShaderWarmup {
     this.lights = [];
     this.lightSet.clear();
     this.release();
+  }
+}
+
+/**
+ * Two-sided glass is drawn in two passes by three (the far faces, then the near ones), each with a check of
+ * all the parameters of its shader: twice the draw calls, a fifth of all in town. Where nothing is written to
+ * the depth buffer both faces are blended in one pass just as well; which of two panes of one tint comes
+ * first does not show.
+ */
+export function onePass(o: THREE.Object3D): void {
+  const mats = (o as THREE.Mesh).material;
+  for (const m of Array.isArray(mats) ? mats : [mats]) {
+    if (!m?.transparent || m.side !== THREE.DoubleSide || m.depthWrite || m.forceSinglePass) continue;
+    m.forceSinglePass = true;
+    m.needsUpdate = true;
   }
 }
 

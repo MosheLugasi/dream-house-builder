@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GpuGeometry, type Piece } from './GpuGeometry';
+import { forBatches } from './drawnAs';
 import { indoorView } from './indoorView';
 
 /**
@@ -100,6 +101,16 @@ export class CulledBatch extends THREE.BatchedMesh {
   private shadowIds: THREE.DataTexture | null = null;
   private mainIds: THREE.DataTexture | null = null;
   private store: GpuGeometry | null = null;
+
+  /** @param source its material (the renderer is given a stand-in of it, `drawnAs.ts`) */
+  constructor(instances: number, vertices: number, indices: number, readonly source: THREE.Material) {
+    super(instances, vertices, indices, forBatches(source, false));
+  }
+
+  override setColorAt(id: number, color: THREE.Color): void {
+    if (!(this as unknown as { _colorsTexture: unknown })._colorsTexture) this.material = forBatches(this.source, true);
+    super.setColorAt(id, color);
+  }
 
   /** Keep the geometry on the graphics card only (before the first one is added). `flush` before every render. */
   useGpu(gl: WebGL2RenderingContext): void {

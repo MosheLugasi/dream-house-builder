@@ -735,7 +735,7 @@ export class StaticBatches {
     // batches drawn with a member's material: follow a change of that material's colour
     for (const b of this.batches.values()) {
       if (!b.merged) continue;
-      const c = (b.mesh.material as THREE.MeshStandardMaterial).color;
+      const c = (b.mesh.source as THREE.MeshStandardMaterial).color;
       if (c.r !== b.rep.r || c.g !== b.rep.g || c.b !== b.rep.b) {
         if (c.r > 1e-4 && c.g > 1e-4 && c.b > 1e-4) {
           b.rep.copy(c);
@@ -933,7 +933,7 @@ export class StaticBatches {
   private diverged(inst: Inst): boolean {
     const m = inst.material;
     const b = inst.batch;
-    const rep = b.mesh.material as THREE.Material;
+    const rep = b.mesh.source;
     if (m.version === inst.version) {
       if (m === rep) return false;
       let look = b.looks.get(m);

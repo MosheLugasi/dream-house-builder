@@ -99,7 +99,7 @@ export function squiggle(c: C2D, x0: number, y: number, x1: number, amp: number,
 
 /** A net / wire grid: opaque lines on a transparent background. `diamond` rotates the mesh by 45°. */
 export function netMat(color: string, lines = 0.09, diamond = false, repeat: [number, number] = [1, 1]): THREE.MeshStandardMaterial {
-  return canvasMat(
+  const net = canvasMat(
     `net|${color}|${lines}|${diamond}|${repeat.join('x')}`,
     64,
     64,
@@ -128,6 +128,9 @@ export function netMat(color: string, lines = 0.09, diamond = false, repeat: [nu
     },
     { fallback: color, transparent: true, doubleSide: true, rough: 0.7, repeat },
   );
+  // (its holes must not hide the glass or the water behind it; and the graphics engine then draws it once, not twice)
+  net.depthWrite = false;
+  return net;
 }
 
 /** Speckled surface (EPDM rubber, cork, terrazzo): base color with random flecks. Tiles every `1/rep` meters. */
