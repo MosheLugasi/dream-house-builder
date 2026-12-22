@@ -234,6 +234,8 @@ export class Engine {
   /** placed vehicles, rides, pets and stars far away are not drawn (render/farCull.ts) */
   private farCull = new FarCuller();
   private farDirty = true;
+  /** the buildings' window panes (null: the buildings changed) */
+  private farPanes: CullEntry[] | null = null;
   /** the summoned vehicle the far culler knows (a new one refreshes its list) */
   private farSummoned: THREE.Object3D | null = null;
   /** the device is plugged in (no energy-saving 30 fps cap), null = unknown */
@@ -706,16 +708,21 @@ export class Engine {
     }
     // window glass of the buildings: transparent, drawn pane by pane (hundreds of draw calls seen from the
     // streets around); from afar a pane is a few pixels of faint reflection
-    this.buildingsGroup.updateMatrixWorld(true);
-    this.buildingsGroup.traverse((o) => {
-      const m = o as THREE.Mesh;
-      const mat = m.material as THREE.MeshPhysicalMaterial | undefined;
-      if (!m.isMesh || !mat || Array.isArray(mat) || !mat.transparent || !mat.isMeshPhysicalMaterial) return;
-      const g = m.geometry;
-      if (!g.boundingSphere) g.computeBoundingSphere();
-      const sphere = g.boundingSphere!.clone().applyMatrix4(m.matrixWorld);
-      list.push({ obj: m, r: Math.max(0.4, sphere.radius), minDist: 50, center: sphere.center });
-    });
+    // (looked for again only when the buildings changed, not for every vehicle summoned)
+    if (!this.farPanes) {
+      const panes: CullEntry[] = (this.farPanes = []);
+      this.buildingsGroup.updateMatrixWorld(true);
+      this.buildingsGroup.traverse((o) => {
+        const m = o as THREE.Mesh;
+        const mat = m.material as THREE.MeshPhysicalMaterial | undefined;
+        if (!m.isMesh || !mat || Array.isArray(mat) || !mat.transparent || !mat.isMeshPhysicalMaterial) return;
+        const g = m.geometry;
+        if (!g.boundingSphere) g.computeBoundingSphere();
+        const sphere = g.boundingSphere!.clone().applyMatrix4(m.matrixWorld);
+        panes.push({ obj: m, r: Math.max(0.4, sphere.radius), minDist: 50, center: sphere.center });
+      });
+    }
+    for (const p of this.farPanes) list.push(p);
     if (this.mode === 'walk') {
       // (stars are small but should be seen from a distance: never hidden nearer than 110 m)
       for (const o of this.stars.group.children) list.push({ obj: o, r: 0.35, minDist: 110 });
@@ -796,7 +803,11 @@ export class Engine {
       const res = this.sync();
       big = res.big;
       changed = res.changed;
-      if (changed || big) this.farDirty = true;
+      if (changed || big) {
+        this.farDirty = true;
+        this.farPanes = null;
+        this.batches.wake();
+      }
       this.realism.invalidate();
       this.sunShadowKey = '';
     }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CulledBatch } from './render/CulledBatch';
+import { Nap, napClock, setNap } from './render/napping';
 
 /**
  * Draws the meshes of placed items through a few `BatchedMesh`es instead of one draw call per mesh. A
@@ -101,8 +102,17 @@ interface Item {
   /** instances shown / far levels of detail when it was last followed (diagnostics) */
   shown: number;
   farLods: number;
-  /** followed every n-th frame (by its distance) */
-  every: number;
+  /** followed (and its matrices worked out) every n-th frame, by its distance and whether anything in it moves */
+  nap: Nap;
+  /** something in it moved: followed every frame until this one */
+  lively: number;
+  /** what it draws by itself (glass, sprites): where those were, to notice them moving */
+  loose: Loose[];
+}
+
+interface Loose {
+  obj: THREE.Object3D;
+  at: Float64Array;
 }
 
 /**
@@ -137,8 +147,11 @@ const countMeshes = (root: THREE.Object3D): number => {
   return n;
 };
 
+/** once something in an item moved, it is followed every frame for this many frames */
+const LIVELY = 60;
+
 /** Did an (affine) matrix change? Its place first, then enough of its axes that no turn or stretch goes unseen. */
-const movedMatrix = (a: readonly number[], b: readonly number[]): boolean =>
+const movedMatrix = (a: ArrayLike<number>, b: ArrayLike<number>): boolean =>
   a[12] !== b[12] || a[14] !== b[14] || a[13] !== b[13] || a[0] !== b[0] || a[2] !== b[2] || a[1] !== b[1] || a[5] !== b[5] || a[6] !== b[6] || a[8] !== b[8] || a[10] !== b[10];
 
 const DEFAULT_ON_BEFORE_RENDER = THREE.Object3D.prototype.onBeforeRender;
@@ -291,6 +304,8 @@ export class StaticBatches {
   enabled = true;
   /** merge materials that differ only in colour (off: one batch per material, as before) */
   mergeColors = true;
+  /** things standing still close by are looked at this often (frames); what the eye is right beside, always */
+  naps = 3;
   /** items farther than this (m, beyond their reach) are followed a slice per frame */
   nearDistance = 70;
   /** … in this many slices */
@@ -322,18 +337,25 @@ export class StaticBatches {
   add(id: string, root: THREE.Object3D): void {
     this.remove(id);
     if (!this.enabled) return;
-    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root), center: new THREE.Vector3(), radius: 0, shown: 0, farLods: 0, every: 1 };
+    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root), center: new THREE.Vector3(), radius: 0, shown: 0, farLods: 0, nap: new Nap(), lively: 0, loose: [] };
     root.updateWorldMatrix(true, true);
     root.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (!m.isMesh || !batchable(m)) return;
-      const inst = this.place(m, m.material as THREE.Material);
+      const inst = m.isMesh && batchable(m) ? this.place(m, m.material as THREE.Material) : null;
       if (inst) item.insts.push(inst);
+      else if ((m.isMesh || (o as THREE.Sprite).isSprite) && item.loose.length < 24) item.loose.push({ obj: o, at: new Float64Array(o.matrixWorld.elements) });
     });
+    item.nap.moved(root);
+    setNap(root, item.nap);
     this.items.set(id, item);
     this.order = null;
     this.roots.set(root, id);
     this.measure(item);
+  }
+
+  /** Look at everything in the next frame (the project or the view changed: things are shown, hidden, moved). */
+  wake(): void {
+    for (const item of this.items.values()) item.nap.awake = true;
   }
 
   /** Give an item's meshes back to normal rendering (and drop its instances). */
@@ -345,6 +367,7 @@ export class StaticBatches {
       inst.mesh.visible = true;
     }
     this.items.delete(id);
+    setNap(item.root, null);
     this.order = null;
     if (this.roots.get(item.root) === id) this.roots.delete(item.root);
     this.dirty.delete(id);
@@ -627,7 +650,7 @@ export class StaticBatches {
 
   /** Follow the originals (call after the world matrices are up to date, before rendering). */
   sync(camera: THREE.Camera): void {
-    this.frame++;
+    this.frame = napClock.frame;
     // items whose model arrived since they were batched are batched again: those reported (`refresh`)
     // at once, the rest found by a mesh count spread over the frames
     if (this.dirty.size) {
@@ -663,7 +686,7 @@ export class StaticBatches {
     const min = this.minSize;
     const near = this.nearDistance;
     // (the camera is somewhere else altogether: everything is looked at afresh)
-    const jumped = this.eye.distanceToSquared(eye) > 64;
+    const jumped = this.eye.distanceToSquared(eye) > 900;
     this.eye.copy(eye);
     let meshes = 0;
     let culled = 0;
@@ -673,16 +696,22 @@ export class StaticBatches {
     const { items } = (this.order ??= { ids: [...this.items.keys()], items: [...this.items.values()] });
     for (let k = 0; k < items.length; k++) {
       const item = items[k];
-      // far items: a slice per frame (they move rarely, and their size on screen changes slowly); those a
-      // little way off every other frame
-      if (!jumped && item.every > 1 && (k + this.frame) % item.every !== 0) {
+      // what stands still is looked at every few frames, the farther away the fewer (its size on screen
+      // changes slowly), in the frames its matrices are worked out (render/napping.ts)
+      const nap = item.nap;
+      nap.phase = k;
+      if (!nap.fresh && !jumped && !nap.due()) {
         meshes += item.shown;
         lodFar += item.farLods;
         continue;
       }
       const e = item.root.matrixWorld.elements;
       const reach = Math.hypot(e[12] - eye.x, e[13] - eye.y, e[14] - eye.z) - item.radius;
-      item.every = reach > near * 2 ? this.slices * 2 : reach > near ? this.slices : reach > near * 0.4 ? 2 : 1;
+      nap.fresh = nap.awake = false;
+      if (nap.stirred) {
+        nap.stirred = false;
+        item.lively = this.frame + LIVELY;
+      }
       followed++;
       item.shown = item.farLods = 0;
       // levels of detail first (they decide which meshes the scene graph shows)
@@ -749,7 +778,17 @@ export class StaticBatches {
       }
       meshes += item.shown;
       lodFar += item.farLods;
-      if (moved) this.measure(item);
+      for (const l of item.loose) {
+        if (!movedMatrix(l.at, l.obj.matrixWorld.elements)) continue;
+        l.at.set(l.obj.matrixWorld.elements);
+        moved = true;
+      }
+      if (moved) {
+        item.lively = this.frame + LIVELY;
+        this.measure(item);
+      }
+      const lively = this.frame < item.lively;
+      nap.every = reach <= near * 0.12 ? 1 : lively ? (reach <= near * 2 ? 1 : 2) : reach <= near * 0.4 ? this.naps : reach <= near ? this.naps + 1 : reach <= near * 2 ? this.slices : this.slices * 2;
     }
     let drawn = 0;
     for (const b of this.batches.values()) {
@@ -767,6 +806,7 @@ export class StaticBatches {
     this.stats.batches = drawn;
     this.stats.merged = merged;
     this.stats.followed = followed;
+    napClock.frame++;
   }
 
   /** A member of a merged batch no longer draws like the batch's material (but for the colour)? */
