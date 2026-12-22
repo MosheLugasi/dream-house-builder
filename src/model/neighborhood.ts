@@ -146,8 +146,6 @@ export function sampleProject(): Project {
   prop('fire-hydrant', -9, -1.0);
   prop('trash-bin', 23, 0.9);
   prop('trash-bin', -41.5, 9.1);
-  prop('stop-sign', 1.0, 11.2, FACE.S);
-  prop('stop-sign', -1.2, -1.0, FACE.W);
   prop('crosswalk-sign', 11.2, 1.0, FACE.E);
   prop('crosswalk-sign', -1.2, 9.0, FACE.W);
   prop('street-name-sign', 11.2, 9.2);

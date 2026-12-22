@@ -9,12 +9,13 @@ import type { Site } from '../../model/types';
 import { roadFurniture, type RoadFurniture, type SignKind, type SignPlace } from '../../model/roads/furniture';
 import { roadQuery, type RoadQuery } from '../../model/roads/query';
 import { roadClock, signalState } from '../../model/roads/signals';
+import { MARK_Y } from '../../model/roads/types';
 import { DEPTH_LAYER, setDepthLayer } from '../buildSite';
 import { makeItemHolder } from '../ItemLayer';
 import type { LampSource } from '../LightManager';
 import { itemBatches } from '../StaticBatches';
 import type { WalkBox } from '../WalkController';
-import { buildRoads, FLAT_ROAD } from './buildRoads';
+import { buildRoads, FLAT_ROAD, MARK, roadMaterial } from './buildRoads';
 
 /**
  * The streets of the network in 3D: the road meshes (buildRoads) and the street furniture derived from
@@ -157,13 +158,15 @@ function makeGeoms() {
     head: signalHead(),
     lenses: [lensDisc(0.32), lensDisc(0), lensDisc(-0.32)],
     post: cyl(0.035, 0.035, 2.75, 0, 8),
+    stopLine: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
   };
 }
 
 // ---- signs -----------------------------------------------------------------------------------------
 
-const ATLAS_KINDS: Exclude<SignKind, 'gantry'>[] = ['stop', 'yield', 'roundabout', 'no-entry', 'one-way', 'speed-50', 'speed-90', 'crossing'];
+const ATLAS_KINDS: Exclude<SignKind, 'gantry'>[] = ['stop', 'yield', 'roundabout', 'no-entry', 'one-way', 'speed-50', 'speed-90', 'crossing', 'speed-20', 'speed-30'];
 const CELL = 256;
+const ATLAS_ROWS = 3;
 const SIGN_Y = 2.3;
 
 function drawSign(c: C2D, kind: SignKind, s: number): void {
@@ -293,6 +296,8 @@ function drawSign(c: C2D, kind: SignKind, s: number): void {
       }
       break;
     }
+    case 'speed-20':
+    case 'speed-30':
     case 'speed-50':
     case 'speed-90': {
       c.fillStyle = '#ffffff';
@@ -306,7 +311,7 @@ function drawSign(c: C2D, kind: SignKind, s: number): void {
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       c.font = `bold ${Math.round(s * 0.4)}px Arial, sans-serif`;
-      c.fillText(kind === 'speed-50' ? '50' : '90', s / 2, s * 0.53);
+      c.fillText(kind.slice(6), s / 2, s * 0.53);
       break;
     }
     default:
@@ -318,7 +323,7 @@ const atlas = (): THREE.MeshStandardMaterial =>
   canvasMat(
     'road-sign-atlas',
     CELL * 4,
-    CELL * 2,
+    CELL * ATLAS_ROWS,
     (c) => {
       ATLAS_KINDS.forEach((k, i) => {
         c.save();
@@ -387,7 +392,7 @@ function signGeometry(kind: SignKind): THREE.BufferGeometry {
   for (let k = 0; k < pos.count; k++) {
     const u = (pos.getX(k) + R) / (2 * R);
     const v = (pos.getY(k) + R) / (2 * R);
-    uv.setXY(k, (ci + u) / 4, 1 - (cj + 1 - v) / 2);
+    uv.setXY(k, (ci + u) / 4, 1 - (cj + 1 - v) / ATLAS_ROWS);
   }
   face.translate(0, SIGN_Y, 0.05);
   const back = new THREE.ShapeGeometry(shape, 12).rotateY(Math.PI).translate(0, SIGN_Y, 0.044);
@@ -455,7 +460,7 @@ export class RoadView {
   boxes: WalkBox[] = [];
   /** the heads of the street lamps (glow drawn here: `glow: false`) */
   lamps: LampSource[] = [];
-  furniture: RoadFurniture = { lamps: [], signals: [], signs: [], trees: [] };
+  furniture: RoadFurniture = { lamps: [], signals: [], signs: [], trees: [], stopLines: [] };
   query: RoadQuery | null = null;
   private key: unknown[] = [];
   readonly fixtures: WalkItem[] = [];
@@ -506,12 +511,20 @@ export class RoadView {
     if (key.every((v, i) => v === this.key[i])) return false;
     this.key = key;
     this.clear();
-    if (!site.streets?.edges.length) {
+    const network = !!site.streets?.edges.length;
+    if (!network && !site.roads.length) {
       this.query = null;
       return true;
     }
     const q = roadQuery(site);
     this.query = q;
+    if (!network) {
+      // grid streets alone: only their signs and stop lines (buildSite draws the cells)
+      this.furniture = roadFurniture(q);
+      this.buildFurniture(this.furniture);
+      this.night = -1;
+      return true;
+    }
     const roads = buildRoads(q);
     roads.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -630,6 +643,11 @@ export class RoadView {
     const faceMat = atlas();
     for (const [kind, list] of byKind) add(instanced(signGeometry(kind), [faceMat, galv()], list));
     for (const g of gantries) this.gantry(g);
+    // the stop lines of the grid streets (one flat quad each; the network's lines are in its road meshes)
+    const lines = f.stopLines.map((l) => _m.compose(_p.set(l.x, l.z + MARK_Y, l.y), _q.setFromAxisAngle(_up, Math.atan2(-l.uy, l.ux)), _s.set(l.half * 2, 1, 0.45)).clone());
+    const painted = instanced(G.stopLine, roadMaterial(MARK), lines, false);
+    if (painted) painted.name = 'stop-lines';
+    add(painted);
 
     // ---- trees (catalog items, drawn through the static batches)
     // palms (most of the trees: the avenue medians): light instanced palms in the catalog palm's colours
@@ -754,7 +772,7 @@ export class RoadView {
     this.anchors.clear();
     this.boxes = [];
     this.lamps = [];
-    this.furniture = { lamps: [], signals: [], signs: [], trees: [] };
+    this.furniture = { lamps: [], signals: [], signs: [], trees: [], stopLines: [] };
     // (the furniture geometries are shared, the trees belong to the catalog: only this view's own go)
     for (const m of this.instances) m.dispose();
     this.instances = [];
