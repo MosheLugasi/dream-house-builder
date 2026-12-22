@@ -9,6 +9,8 @@ import { DriveTally, FAULT_TEXT, PRAISE_TEXT } from '../src/game/minigames/drivi
 import { sampleProject } from '../src/model/neighborhood';
 import { roadQuery } from '../src/model/roads/query';
 import type { RoadKind, StreetEdge, StreetNode } from '../src/model/roads/types';
+import { newProject, useStore } from '../src/store/store';
+import { OPS, randomStreets, seeded as editing } from './helpers/editorFuzz';
 import { drive } from './helpers/simDriver';
 
 const c: Challenge = { net: 853830784, size: 'medium', seed: 123456, car: 'car-family', name: 'דנה 7', score: 87, praise: 5, time: 243 };
@@ -142,4 +144,27 @@ describe('driving contest: whatever the player has built', () => {
     }
     expect(km).toBeGreaterThan(25);
   }, 60000);
+
+  it('whatever was drawn across each other, bent double or raised: who stays in the lane is never blamed for it', () => {
+    let routes = 0;
+    for (let n = 1; n <= 30; n++) {
+      newProject('empty');
+      if (n % 2) randomStreets(n);
+      else {
+        const r = editing(n);
+        for (let i = 0; i < 40; i++) OPS[SITE[Math.floor(r() * SITE.length)]](r);
+      }
+      const loc = roadLocator(roadQuery(useStore.getState().project.site));
+      const plan = planRoute(loc, 'medium', n);
+      if (!plan) continue;
+      routes++;
+      const d = drive(loc, plan, plan.phase);
+      expect(d.done, `${n}`).toBe(true);
+      // (round a corner tighter than a car can turn it is slow, or in a hurry)
+      expect(d.faults.filter((c) => c !== 'slow' && c !== 'swerve'), `${n}: ${JSON.stringify(d.events)}`).toEqual([]);
+    }
+    expect(routes).toBeGreaterThan(8);
+  }, 60000);
 });
+
+const SITE = ['road', 'road', 'street', 'street', 'bend', 'moveStreetNode', 'streetKind', 'roundabout', 'height'];

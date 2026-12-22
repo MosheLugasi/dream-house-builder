@@ -1,5 +1,5 @@
 import { cellGround } from '../../../model/roads/cells';
-import { projectLane, type EdgeGeom, type JunctionGeom, type Lane } from '../../../model/roads/geometry';
+import { laneAt, projectLane, type EdgeGeom, type JunctionGeom, type Lane } from '../../../model/roads/geometry';
 import type { RoadQuery } from '../../../model/roads/query';
 import { approaches, SPEED_LIMIT, type Approach } from '../../../model/roads/rules';
 import { ASPHALT_Y, SIDEWALK_H } from '../../../model/roads/types';
@@ -40,6 +40,26 @@ const BUCKET = 16;
 const bucketKey = (i: number, j: number) => (i + 4096) * 8192 + (j + 4096);
 /** a road this far above / below the wheels is another level (a bridge) */
 const LEVEL = 1.3;
+/** this close to the middle of a lane is in it */
+const ON_LANE = 1;
+/** the sharpest corner anybody is asked to drive, and how far round a sharper one a car needs, m */
+const MIN_RADIUS = 2.6;
+const KINK_ROOM = 9;
+
+/** Where a lane has a corner no car can drive round (a street the player bent back on itself). */
+export function kinkOf(l: Lane): { x: number; y: number; z: number } | null {
+  const a = { x: 0, y: 0, z: 0, hx: 0, hy: 1 };
+  const b = { x: 0, y: 0, z: 0, hx: 0, hy: 1 };
+  for (let s = 0; s < l.len; s += 1) {
+    const s0 = Math.max(0, s - 1.5);
+    const s1 = Math.min(l.len, s + 1.5);
+    laneAt(l, s0, a);
+    laneAt(l, s1, b);
+    if (s1 - s0 > 2 && Math.acos(Math.max(-1, Math.min(1, a.hx * b.hx + a.hy * b.hy))) > (s1 - s0) / MIN_RADIUS) return { x: b.x, y: b.y, z: b.z };
+  }
+  return null;
+}
+
 /** over the centre line by this much counts as the other side */
 const CENTRE = 0.2;
 
@@ -67,6 +87,8 @@ export class RoadLocator {
   /** the ways through each junction */
   private ways: Array<{ j: JunctionGeom; lanes: Lane[]; reach: number }> = [];
   private ends = new Map<EdgeGeom, [Approach | null, Approach | null]>();
+  /** every lane with its box and its kink (made for the first question about them) */
+  private lanes: Array<{ l: Lane; kink: ReturnType<typeof kinkOf>; x0: number; y0: number; x1: number; y1: number }> | null = null;
   // the last projection (no allocation per question)
   private s = 0;
   private off = 0;
@@ -203,6 +225,35 @@ export class RoadLocator {
     for (const w of this.ways) {
       if (Math.abs(w.j.x - x) > w.reach || Math.abs(w.j.y - y) > w.reach || Math.abs(w.j.z - h) > LEVEL) continue;
       for (const l of w.lanes) if (projectLane(l, x, y).d < 2) return true;
+    }
+    return false;
+  }
+
+  /**
+   * In a lane and going its way: whoever drives where the traffic itself drives does nothing wrong, whatever else
+   * the player has laid across the place (streets that overlap, a roundabout over an old road). Round a kink nobody
+   * can stay in the lane.
+   */
+  onLane(x: number, y: number, h: number, dx: number, dy: number): boolean {
+    this.lanes ??= this.q.geom.lanes.map((l) => {
+      const b = { l, kink: kinkOf(l), x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      const w = b.kink ? KINK_ROOM : ON_LANE;
+      for (let i = 0; i < l.pts.length; i += 3) {
+        b.x0 = Math.min(b.x0, l.pts[i] - w);
+        b.x1 = Math.max(b.x1, l.pts[i] + w);
+        b.y0 = Math.min(b.y0, l.pts[i + 1] - w);
+        b.y1 = Math.max(b.y1, l.pts[i + 1] + w);
+      }
+      return b;
+    });
+    for (const b of this.lanes) {
+      if (x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) continue;
+      const near = projectLane(b.l, x, y);
+      if (near.d > (b.kink ? KINK_ROOM : ON_LANE)) continue;
+      if (b.kink && Math.hypot(x - b.kink.x, y - b.kink.y) < KINK_ROOM && Math.abs(b.kink.z + ASPHALT_Y - h) < LEVEL) return true;
+      if (near.d > ON_LANE) continue;
+      const p = laneAt(b.l, near.s);
+      if (p.hx * dx + p.hy * dy > 0.7 && Math.abs(p.z + ASPHALT_Y - h) < LEVEL) return true;
     }
     return false;
   }

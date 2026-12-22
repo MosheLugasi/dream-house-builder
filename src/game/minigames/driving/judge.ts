@@ -503,9 +503,10 @@ export class DriveJudge {
     this.lineMute -= dt;
     this.ringMute -= dt;
     const forward = car.speed > 0.7;
+    const inLane = () => this.loc.onLane(car.x, car.y, car.z, Math.sin(car.heading), Math.cos(car.heading));
 
     // off the road; a tight corner cut over the kerb is a smaller thing, and known only when it is over
-    const on = p.surface === 'asphalt';
+    const on = p.surface === 'asphalt' || (v > 0.7 && inLane());
     if (!on && v > 0.7) {
       this.offT += dt;
       this.offD += moved;
@@ -527,7 +528,7 @@ export class DriveJudge {
     }
 
     // over the centre line, or against the traffic
-    const street = p.edge && on && forward && this.offMute <= 0 ? p : null;
+    const street = p.edge && on && forward && this.offMute <= 0 && !(p.against && inLane()) ? p : null;
     if (street && street.against === 2) {
       this.wayT += dt;
       this.wayD += moved;
@@ -559,7 +560,7 @@ export class DriveJudge {
       const sp = e.spec;
       const reach = car.hw * 0.8;
       const kerb = p.off + reach > sp.right + 0.12 || p.off - reach < -sp.left - 0.12 || (sp.median && Math.abs(p.off) - reach < sp.median.half - 0.12);
-      if (kerb) {
+      if (kerb && !inLane()) {
         this.wheelT += dt;
         if (this.wheelT > 1 && this.wheelMute <= 0) {
           this.wheelMute = 8;
@@ -596,9 +597,12 @@ export class DriveJudge {
       this.ringA = a;
       // (rising angles are the wrong way; a sharp right out of the first exit hardly turns at all)
       if (this.ringTurn > 0.6 && forward && this.ringMute <= 0) {
-        this.ringMute = 15;
-        this.ringTurn = -9;
-        this.fault(car, 'ring-way');
+        if (inLane()) this.ringTurn = 0; // (another street of the player's runs across it)
+        else {
+          this.ringMute = 15;
+          this.ringTurn = -9;
+          this.fault(car, 'ring-way');
+        }
       }
     } else if (this.ringId && !(j && j.id === this.ringId)) {
       if (this.ringTurn < -0.5 && this.ringTurn > -8 && this.lastFault < this.ringFrom - 1.5) this.praise(car, 'ring');

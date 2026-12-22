@@ -1,7 +1,7 @@
 import { laneAt, projectLane, type EdgeGeom, type Lane, type RoadGeometry } from '../../../model/roads/geometry';
 import type { RoadQuery } from '../../../model/roads/query';
 import { SIGNAL_CYCLE } from '../../../model/roads/signals';
-import type { RoadLocator } from './locate';
+import { kinkOf, type RoadLocator } from './locate';
 
 /**
  * A driving route over whatever streets the player has built (pure, deterministic): a walk over the lane graph
@@ -105,10 +105,16 @@ interface Net {
   lanes: Lane[];
   /** lanes beside this one, going the same way on the same street */
   beside: Lane[][];
+  /** has a kink no car can drive round (a street the player bent back on itself) */
+  tight: boolean[];
 }
+
+const nets = new WeakMap<RoadGeometry, Net>();
 
 function netOf(loc: RoadLocator): Net {
   const g = loc.q.geom;
+  const known = nets.get(g);
+  if (known) return known;
   const byEdge = new Map<string, Lane[]>();
   for (const l of g.lanes) {
     if (l.kind !== 'road' || !l.edge) continue;
@@ -127,7 +133,9 @@ function netOf(loc: RoadLocator): Net {
           return a.hx * p.hx + a.hy * p.hy > 0.7;
         }),
   );
-  return { g, lanes: g.lanes, beside };
+  const net: Net = { g, lanes: g.lanes, beside, tight: g.lanes.map((l) => !!kinkOf(l)) };
+  nets.set(g, net);
+  return net;
 }
 
 /** one leg of a walk: drive `lane` from `from`; `change`: move over to it from the lane before */
@@ -140,7 +148,7 @@ interface Leg {
 const isUTurn = (l: Lane) => l.kind === 'link' && Math.abs(wrap(headingOf(l, true) - headingOf(l, false))) > 2.5;
 
 /** One random legal walk of about `target` meters; null when it ran into a dead end too early. */
-function walkLanes(net: Net, start: Lane, s0: number, target: number, rnd: () => number, fast: boolean): { legs: Leg[]; len: number; end: number } | null {
+function walkLanes(net: Net, start: Lane, s0: number, target: number, rnd: () => number, fast: boolean, kinks: boolean): { legs: Leg[]; len: number; end: number } | null {
   const legs: Leg[] = [{ lane: start, from: s0, change: false }];
   const used = new Map<string, number>();
   const keyOf = (l: Lane) => l.edge ?? `${l.node}`;
@@ -161,7 +169,7 @@ function walkLanes(net: Net, start: Lane, s0: number, target: number, rnd: () =>
     const consider = (via: Lane | null, l: Lane) => {
       for (const id of l.next) {
         const to = net.lanes[id];
-        if (isUTurn(to)) continue;
+        if (isUTurn(to) || (net.tight[id] && !kinks)) continue;
         // where it leads: the street after the turn
         let street: Lane = to;
         for (let k = 0; k < 2 && street.kind === 'link' && street.next.length; k++) street = net.lanes[street.next[0]];
@@ -367,9 +375,9 @@ function parTime(net: Net, legs: Leg[], end: number, limit: (l: Lane) => number)
 }
 
 /** Can a route start here? An ordinary quiet stretch at grade with room for a car. */
-function starts(net: Net): Lane[] {
+function starts(net: Net, kinks = false): Lane[] {
   return net.lanes.filter((l) => {
-    if (l.kind !== 'road' || l.len < 30 || !l.next.length || !l.edge) return false;
+    if (l.kind !== 'road' || l.len < 30 || !l.next.length || !l.edge || (net.tight[l.id] && !kinks)) return false;
     const e = net.g.edgeById.get(l.edge)!;
     return e.kind !== 'highway' && e.kind !== 'ramp' && e.kind !== 'lane' && l.pts[2] < 0.05 && l.pts[5] < 0.05;
   });
@@ -381,31 +389,35 @@ function starts(net: Net): Lane[] {
  */
 export function planRoute(loc: RoadLocator, size: RouteSize, seed: number, near?: { x: number; y: number }): RoutePlan | null {
   const net = netOf(loc);
-  let from = starts(net);
-  if (!from.length) return null;
-  if (near) {
-    // the quarter around the place asked for
-    const d = (l: Lane) => Math.hypot(l.pts[0] - near.x, l.pts[1] - near.y);
-    from = from.sort((a, b) => d(a) - d(b) || a.id - b.id).slice(0, Math.max(8, Math.ceil(from.length / 4)));
-  }
   const rnd = seeded(hash32(`${size}|${seed}|${networkFingerprint(loc.q)}`));
   const target = ROUTE_METERS[size];
   let best: { legs: Leg[]; len: number; end: number } | null = null;
   let score = -Infinity;
-  // (a small neighbourhood may not have a round of the full length: then the longest it has)
-  for (const goal of [target, target * 0.6, MIN_ROUTE * 1.15]) {
-    if (goal > target) continue;
-    for (let i = 0; i < 260; i++) {
-      const start = from[Math.floor(rnd() * from.length)];
-      const w = walkLanes(net, start, Math.min(9, start.len * 0.25), goal, rnd, size !== 'short');
-      if (!w || w.len < MIN_ROUTE) continue;
-      const r = rate(net, w, goal, size);
-      if (r > score) {
-        score = r;
-        best = w;
-      }
+  // (round the kinks of the player's streets; where every round has one, with them)
+  for (const kinks of [false, true]) {
+    let from = starts(net, kinks);
+    if (!from.length) continue;
+    if (near) {
+      // the quarter around the place asked for
+      const d = (l: Lane) => Math.hypot(l.pts[0] - near.x, l.pts[1] - near.y);
+      from = from.sort((a, b) => d(a) - d(b) || a.id - b.id).slice(0, Math.max(8, Math.ceil(from.length / 4)));
     }
-    if (best) break;
+    // (a small neighbourhood may not have a round of the full length: then the longest it has)
+    for (const goal of [target, target * 0.6, MIN_ROUTE * 1.15]) {
+      if (goal > target) continue;
+      for (let i = 0; i < 260; i++) {
+        const start = from[Math.floor(rnd() * from.length)];
+        const w = walkLanes(net, start, Math.min(9, start.len * 0.25), goal, rnd, size !== 'short', kinks);
+        if (!w || w.len < MIN_ROUTE) continue;
+        const r = rate(net, w, goal, size);
+        if (r > score) {
+          score = r;
+          best = w;
+        }
+      }
+      if (best) break;
+    }
+    if (best || !net.tight.some(Boolean)) break;
   }
   if (!best) return null;
   const line = trace(net, best.legs, best.end);

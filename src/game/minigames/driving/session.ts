@@ -166,9 +166,17 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
     roadClock.t = plan.phase;
     judge = new DriveJudge(loc, streets.life(0), onEvent);
     judge.jump();
-    impacts = walk.physics?.impacts ?? null;
-    impacts?.add(onImpact);
+    listen();
     ctx.sfx('whoosh', 0.5);
+  };
+
+  /** hear about hits (the physics may come late, or be started anew in the middle of a drive) */
+  const listen = (): void => {
+    const now = walk.physics?.impacts ?? null;
+    if (now === impacts) return;
+    impacts?.delete(onImpact);
+    impacts = now;
+    impacts?.add(onImpact);
   };
 
   const onEvent = (e: JudgeEvent): void => {
@@ -396,6 +404,7 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
         return;
       }
       if (!judge || !plan) return;
+      listen();
       time += dt;
       streets.life(dt);
       judge.tick(dt, me, roadClock.t);
