@@ -474,6 +474,36 @@
   border-radius: 9px;
   background: var(--teal);
 }
+/* ---- a house from a friend, a house for a friend ---- */
+.gift-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1.5px dashed #f3cfb8;
+  background: linear-gradient(110deg, #fdeee6, #fff6dc);
+  text-align: start;
+}
+.gift-card:hover {
+  border-style: solid;
+  border-color: var(--accent);
+}
+.gift-card i {
+  font-style: normal;
+  font-size: 26px;
+}
+.gift-card span {
+  display: grid;
+}
+.gift-card small {
+  color: var(--muted);
+}
+.give-house .note {
+  margin: 5px 0 0;
+}
 /* ---- a family of one's own ---- */
 .portrait {
   display: block;

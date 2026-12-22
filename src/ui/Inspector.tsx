@@ -23,6 +23,7 @@ import type { FurnitureItem, Level, RoofType } from '../model/types';
 import { liftProblems } from '../model/liftPlan';
 import { liftTopLevel } from '../model/lift';
 import { currentBuilding, currentLevel, useStore } from '../store/store';
+import { GiveHouse } from './GiftHouse';
 import { Icon } from './icons';
 import { ItemEditor } from './ItemEditor';
 import { BalconyInspector } from './BalconyPanel';
@@ -292,6 +293,7 @@ export function Inspector() {
               <Icon name="copy" size={16} /> שכפול
             </button>
           </div>
+          <GiveHouse id={b.id} />
           <button className="btn danger block" disabled={only} onClick={() => deleteSelection()}>
             <Icon name="trash" size={16} /> מחיקת המבנה
           </button>
@@ -442,6 +444,7 @@ export function Inspector() {
           </>
         )}
         <p className="note">כדי לראות את הגג: בתלת־ממד סמנו "כל הבניין עם הגג".</p>
+        <GiveHouse id={building.id} />
       </>
     );
   }

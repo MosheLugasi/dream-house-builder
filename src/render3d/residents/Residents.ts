@@ -34,6 +34,8 @@ export interface ResidentsHost {
   screen(itemId: string, kind: 'tv' | 'computer', on: boolean): void;
   /** street or water: nobody strolls there */
   closed(x: number, y: number): boolean;
+  /** the world is still being prepared and is not seen yet: a welcome waits */
+  unseen(): boolean;
   emit(kind: 'confetti' | 'heart' | 'note' | 'steam', at: THREE.Vector3, count: number, spread: number): void;
 }
 
@@ -148,6 +150,8 @@ export class Residents {
   private coasting = new Set<RideRuntime>();
   private failed = '';
   private visits = 0;
+  /** the family is in its places and welcomes the player as soon as they can be seen */
+  private welcoming = false;
 
   constructor(private host: ResidentsHost) {
     this.group.name = 'residents';
@@ -289,7 +293,7 @@ export class Residents {
       this.pause = true;
       yield;
     }
-    if (welcome) this.welcome(home);
+    this.welcoming = welcome;
   }
 
   private *findSpots(home: Home): Generator<void, void> {
@@ -631,6 +635,11 @@ export class Residents {
       if (this.people.some((p) => p.state === 'do' && p.spot?.ride?.rt === rt) || !rt.update(dt, 0, [])) this.coasting.delete(rt);
     }
     if (!this.home) return;
+    if (this.welcoming) {
+      if (this.host.unseen()) return;
+      this.welcoming = false;
+      this.welcome(this.home);
+    }
     for (const p of this.people) this.live(p, dt);
   }
 

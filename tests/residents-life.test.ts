@@ -115,6 +115,7 @@ function live(templateId: string, family: string) {
     holder: () => undefined,
     screen: () => {},
     closed: () => false,
+    unseen: () => false,
     emit: () => {},
   });
   return { b, world, walk, res, at: (h: number) => (hour = h) };

@@ -1560,6 +1560,7 @@ export class Engine {
         holder: (id) => this.interactions.holderOf(id),
         screen: (id, kind, on) => this.interactions.screenByResident(id, kind, on),
         closed: (x, y) => this.rq.onRoad(x, y) || !!this.waterOf(x, y),
+        unseen: () => this.preparing,
         emit: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
       });
     }, () => setTimeout(() => (this.residentsLoading = false), 30_000)); // (no connection: ask again later)

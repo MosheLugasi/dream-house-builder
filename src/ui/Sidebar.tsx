@@ -6,6 +6,7 @@ import { finishes } from '../materials/finishes';
 import type { FinishKind } from '../materials/types';
 import { TEMPLATES } from '../model/templates';
 import { useStore, type Tool } from '../store/store';
+import { OpenGift } from './GiftHouse';
 import { Icon } from './icons';
 import { requestThumbnail } from './thumbnails';
 import { BalconyPicker } from './BalconyPanel';
@@ -429,6 +430,7 @@ function BuildingsTab() {
   return (
     <div className="tab-body">
       <p className="note">בחרו מבנה ולחצו על המפה כדי למקם אותו. כל מבנה אפשר לפתוח ולעצב מבפנים – גם מבני ציבור.</p>
+      <OpenGift />
       {(['house', 'public'] as const).map((group) => {
         const list = TEMPLATES.filter((t) => t.group === group);
         if (!list.length) return null;

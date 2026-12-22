@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
-import { exportProjectFile, importProjectFile } from '../io/storage';
-import { openBackup, useStore, type Mode } from '../store/store';
+import { exportProjectFile } from '../io/storage';
+import { openFile } from '../store/gift';
+import { useStore, type Mode } from '../store/store';
 import { CHALLENGES, useProgress } from '../game/progress';
 import { hasAvatarCreator } from './GameHud';
 import { MiniGamesButton } from './MiniGameHud';
@@ -97,7 +98,7 @@ export function TopBar({
           <Icon name="download" size={18} />
           <span className="btn-label">גיבוי לקובץ</span>
         </button>
-        <button className="text-btn" title="פתיחת קובץ גיבוי" onClick={() => fileRef.current?.click()}>
+        <button className="text-btn" title="פתיחת קובץ גיבוי, או בית שקיבלתם מחבר" onClick={() => fileRef.current?.click()}>
           <Icon name="upload" size={18} />
           <span className="btn-label">פתיחת קובץ</span>
         </button>
@@ -109,12 +110,7 @@ export function TopBar({
           onChange={async (e) => {
             const file = e.target.files?.[0];
             e.target.value = '';
-            if (!file) return;
-            try {
-              flash(`הקובץ נפתח: "${openBackup(await importProjectFile(file))}"`);
-            } catch (err) {
-              flash(err instanceof Error ? err.message : 'לא הצלחנו לפתוח את הקובץ');
-            }
+            if (file) await openFile(file);
           }}
         />
         <OfflineControls />

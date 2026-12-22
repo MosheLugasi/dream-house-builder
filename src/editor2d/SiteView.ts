@@ -14,6 +14,7 @@ import { bendStreet, deleteStreet, drawStreet, makeWay, moveStreetNode, roundabo
 import { drawStreetNames, drawStreets, drawStreetSelection, streetHandle } from './streets2d';
 import { drawTerrainLines, terrainMap } from './terrainMap';
 import { roadQuery } from '../model/roads/query';
+import { mapOpened, takeWanted } from './look';
 
 type Drag =
   | { kind: 'pan'; lastX: number; lastY: number }
@@ -109,6 +110,7 @@ export class SiteView {
   }
 
   dispose(): void {
+    mapOpened(null);
     cancelAnimationFrame(this.raf);
     this.unsub();
     const c = this.canvas;
@@ -134,9 +136,19 @@ export class SiteView {
     if (!this.fitted) {
       this.fitted = true;
       this.fit();
+      mapOpened(this.show);
+      const p = takeWanted();
+      if (p) this.show(p);
     }
     this.requestDraw();
   }
+
+  /** Bring a place to the middle, near enough to see a house. */
+  private show = (p: Vec2): void => {
+    this.scale = Math.max(this.scale, 9);
+    this.origin = { x: this.width / 2 - p.x * this.scale, y: this.height / 2 - p.y * this.scale };
+    this.requestDraw();
+  };
 
   fit(): void {
     const { project } = this.state();

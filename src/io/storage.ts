@@ -306,19 +306,19 @@ export function parseProject(raw: string): Project {
   return data as Project;
 }
 
-export function exportProjectFile(project: Project): void {
-  const blob = new Blob([JSON.stringify(project, null, 1)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
+/** Hand the player a text as a file. */
+export function saveFile(text: string, name: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = document.createElement('a');
-  const safeName = project.name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'project';
   a.href = url;
-  a.download = `${safeName}.dreamhouse.json`;
+  a.download = name;
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function importProjectFile(file: File): Promise<Project> {
-  return file.text().then(parseProject);
+export function exportProjectFile(project: Project): void {
+  const safeName = project.name.replace(/[\\/:*?"<>|]+/g, '_').trim() || 'project';
+  saveFile(JSON.stringify(project, null, 1), `${safeName}.dreamhouse.json`);
 }
