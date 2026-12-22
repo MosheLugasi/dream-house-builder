@@ -1,0 +1,117 @@
+import * as THREE from 'three';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { FURNITURE, itemSize } from '../src/catalog';
+import { placedBoxes } from '../src/catalog/placed';
+import type { FurnitureDef } from '../src/catalog/types';
+import type { FurnitureItem } from '../src/model/types';
+import { Interactions } from '../src/render3d/Interactions';
+import { ItemLayer } from '../src/render3d/ItemLayer';
+import { collideCircle, emptyWorld, RADIUS, WalkController, type WalkWorld } from '../src/render3d/WalkController';
+import { collisionFootprint } from '../src/store/actions';
+import { fakeCanvas } from './helpers/roadDrive';
+
+/** what the tests look at inside `Interactions` */
+interface Inside {
+  insts: Map<string, { act: Map<string, unknown> }>;
+  choicesFor(inst: unknown, dist: number): Array<{ id: string; label: string; icon: string; run(): void }>;
+  footDist(inst: unknown, p: { x: number; y: number }): number;
+}
+
+/** One item alone on a lawn, with somebody walking around it. */
+function alone(def: FurnitureDef) {
+  const item: FurnitureItem = { id: 'it', catalogId: def.id, x: 0, y: 0, rotation: 0, elevation: def.elevation ?? 0, colors: {} };
+  const scene = new THREE.Scene();
+  const interactions = new Interactions(scene);
+  const layer = new ItemLayer();
+  layer.sync([item], { levelHeight: 2.7, rise: 3, lights: false });
+  const holder = layer.entries.get('it')!.holder;
+  holder.updateWorldMatrix(true, true);
+  scene.add(holder);
+  const body = (holder.userData.body ?? holder.children[0]) as THREE.Object3D;
+  interactions.register(item, def, holder, body, null);
+  const room = [{ x: -60, y: -60 }, { x: 60, y: -60 }, { x: 60, y: 60 }, { x: -60, y: 60 }];
+  const world: WalkWorld = { ...emptyWorld(), floors: [{ levels: [{ y: 0, rooms: [room] }] }] as unknown as WalkWorld['floors'] };
+  if (!def.actions?.some((a) => a.kind === 'ball' || a.kind === 'pet'))
+    for (const b of placedBoxes(def, item, collisionFootprint(def), body.userData.anchors))
+      world.boxes.push({ id: 'it', x: b.x, y: b.z, hw: b.w / 2, hd: b.d / 2, rotation: 0, y0: item.elevation, y1: item.elevation + b.h });
+  const walk = new WalkController(new THREE.PerspectiveCamera(), {} as HTMLElement);
+  walk.world = world;
+  interactions.enterWalk(walk, world);
+  const inside = interactions as unknown as Inside;
+  const inst = inside.insts.get('it')!;
+  const size = itemSize(def, item);
+  /** everything offered around the item, each with a place where it is */
+  const offered = () => {
+    const out = new Map<string, { x: number; y: number }>();
+    const step = Math.max(0.2, Math.min(size.w, size.d) / 8);
+    for (let x = -size.w / 2 - 1; x <= size.w / 2 + 1; x += step)
+      for (let y = -size.d / 2 - 1; y <= size.d / 2 + 1; y += step) {
+        const q = { x, y };
+        const push = collideCircle(world, q, RADIUS, 0);
+        if (Math.hypot(push.x, push.y) > 0.25) continue; // (nobody stands inside it)
+        walk.pos.x = q.x;
+        walk.pos.y = q.y;
+        for (const c of inside.choicesFor(inst, inside.footDist(inst, walk.pos))) if (!out.has(c.id)) out.set(c.id, { x: q.x, y: q.y });
+      }
+    return out;
+  };
+  return { interactions, inside, inst, walk, scene, offered };
+}
+
+const ACTIVE = FURNITURE.filter((d) => d.actions?.length || d.ride);
+/** the button of a kind of action, where it is not called like the kind */
+const BUTTON: Record<string, string> = { computer: 'pc' };
+
+describe('what one can do with the items (walk mode)', () => {
+  beforeAll(() => fakeCanvas());
+
+  it('every action can be reached: its button shows up somewhere around the item', () => {
+    const dead: string[] = [];
+    for (const def of ACTIVE) {
+      const { inst, offered } = alone(def);
+      const got = offered();
+      for (const kind of [...inst.act.keys(), ...(def.ride ? ['ride'] : [])]) {
+        if (kind === 'clock') continue; // (it only shows the time)
+        if (!got.has(`it:${BUTTON[kind] ?? kind}`)) dead.push(`${def.id}: ${kind}`);
+      }
+    }
+    expect(dead).toEqual([]);
+  }, 60_000);
+
+  it('every action runs, has a Hebrew button, and lets the player go again', () => {
+    const wrong: string[] = [];
+    let run = 0;
+    for (const def of ACTIVE) {
+      const { interactions, inside, inst, walk, scene, offered } = alone(def);
+      const step = (seconds: number) => {
+        for (let k = 0; k < seconds * 20; k++) {
+          walk.update(0.05);
+          interactions.update(0.05, null);
+        }
+      };
+      for (const [id, at] of offered()) {
+        walk.teleport(at, 0, 0);
+        const c = inside.choicesFor(inst, inside.footDist(inst, walk.pos)).find((x) => x.id === id);
+        if (!c) continue; // (an earlier action has changed the item: a finished puzzle, an open door)
+        if (!c.icon || !/[א-ת]/.test(c.label) || /undefined|null|NaN/.test(c.label)) wrong.push(`${def.id}: label "${c.label}"`);
+        try {
+          c.run();
+          run++;
+          step(1.5);
+          if (walk.occupation) walk.release();
+          if (walk.seat) walk.standUp();
+          step(1);
+        } catch (e) {
+          wrong.push(`${def.id}: ${id}: ${String(e)}`);
+        }
+        if (walk.occupation || walk.seat) wrong.push(`${def.id}: ${id}: still busy`);
+        if (!Number.isFinite(walk.pos.x + walk.pos.y + walk.feetY)) wrong.push(`${def.id}: ${id}: the player is nowhere`);
+      }
+      scene.traverse((o) => {
+        if (![o.position.x, o.position.y, o.position.z, o.quaternion.x, o.quaternion.w, o.scale.x].every(Number.isFinite)) wrong.push(`${def.id}: ${o.name} is nowhere`);
+      });
+    }
+    expect([...new Set(wrong)]).toEqual([]);
+    expect(run).toBeGreaterThan(300);
+  }, 120_000);
+});

@@ -604,7 +604,9 @@ export class Interactions {
     const at = inst.act.get(kind)?.at;
     if (!at || !this.walk || Math.max(inst.size.w, inst.size.d) < 1.4 || inst.pet || inst.ball) return footprint;
     const p = this.world3(inst, at.x, 0, at.z, new THREE.Vector3());
-    return Math.max(footprint, Math.hypot(p.x - this.walk.pos.x, p.z - this.walk.pos.y) - 0.45);
+    // (deep inside a wide item nobody gets closer than its edge: a fire ringed with seats, a climbing dome)
+    const deep = Math.min(inst.size.w / 2 - Math.abs(at.x), inst.size.d / 2 - Math.abs(at.z));
+    return Math.max(footprint, Math.hypot(p.x - this.walk.pos.x, p.z - this.walk.pos.y) - Math.max(0.45, deep));
   }
 
   private floorOf(inst: Inst): number {
