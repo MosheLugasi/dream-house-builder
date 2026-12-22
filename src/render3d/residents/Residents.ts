@@ -10,6 +10,7 @@ import { itemSize } from '../../catalog';
 import { asleepAt, choose, DOINGS, saying, wants, type Doing } from '../../game/residents/day';
 import type { Family, Member } from '../../game/residents/families';
 import { familyById } from '../../game/residents/find';
+import { heightOf } from '../../game/residents/own';
 import { gather, type GatherPlace } from '../../game/residents/gather';
 import { NavGrid, stairPath, type NavFloorInput, type NavStep } from '../../game/residents/nav';
 import { useFamily } from '../../game/residents/store';
@@ -402,7 +403,8 @@ export class Residents {
       this.stand(p, home.nav.at(place.cell), place.cell);
       p.state = 'greet';
       p.left = 6.5 + index * 0.6;
-      p.roomy = place.roomy;
+      // (raised arms reach a third higher than the head)
+      p.roomy = place.roomy && home.building.levels[p.floor].height > heightOf(m) * 1.4;
       p.facing = Math.atan2(this.host.walk.pos.x - p.x, this.host.walk.pos.y - p.y);
     }
     if (p.state !== 'greet') {
