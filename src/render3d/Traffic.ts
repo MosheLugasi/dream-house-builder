@@ -5,6 +5,7 @@ import type { Vec2 } from '../model/types';
 import { laneAt, projectLane, type Lane } from '../model/roads/geometry';
 import { roadQuery, type RoadQuery } from '../model/roads/query';
 import { roadClock, signalState } from '../model/roads/signals';
+import { newStreetLife, type StreetLife } from '../model/roads/users';
 import { ASPHALT_Y } from '../model/roads/types';
 import { Character } from './Character';
 import type { CharacterLook } from './characterTypes';
@@ -14,7 +15,7 @@ import { TRAFFIC_TYRES, type DriveIntent } from '../physics/drive';
 import { topSpeedOf } from '../physics/vehicleParams';
 import type { ImpactEvent, VehicleState, WalkPhysics } from '../physics/types';
 import { crossingDistance, followingLimit, stopLimit, threatens, walkPhase, type Crossing } from '../model/roads/priority';
-import { dodge } from './drive/dodge';
+import { dodge, type Mover } from './drive/dodge';
 import { budget } from './render/budget';
 
 const wrap = (a: number) => {
@@ -65,6 +66,8 @@ interface Car {
   /** far away with a short budget the driver decides every few ticks: what it decided last */
   steer?: number;
   pitch?: number;
+  /** seconds it has been standing (`life`) */
+  idle?: number;
   /** spreads those decisions over the ticks */
   slot: number;
 }
@@ -176,6 +179,9 @@ export class Traffic {
   private physics: WalkPhysics | null = null;
   private state: VehicleState = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, yawRate: 0 };
   private hidden = false;
+  /** the player's vehicle this tick (null = on foot) */
+  private mover: Mover | null = null;
+  private moverY = 0;
   private time = 0;
   /** ticks so far (the far drivers' turns with a short budget) */
   private tick = 0;
@@ -563,6 +569,69 @@ export class Traffic {
     });
   }
 
+  // ---- for the driving game ---------------------------------------------------------------------
+
+  private street = newStreetLife();
+
+  /** Everyone on the streets as the rules of the road see them (reused objects, refreshed by the call). */
+  life(dt: number): StreetLife {
+    const out = this.street;
+    out.nCars = out.nWalkers = 0;
+    if (!this.group.visible) return out;
+    for (const c of this.cars) {
+      if (c.offstage) continue;
+      const o = (out.cars[out.nCars++] ??= { x: 0, y: 0, z: 0, heading: 0, speed: 0, hl: 0, hw: 0, blocking: false });
+      c.idle = Math.abs(c.speed) < 0.3 ? (c.idle ?? 0) + dt : 0;
+      o.x = c.pos.x;
+      o.y = c.pos.y;
+      o.z = c.holder.position.y;
+      o.heading = c.heading;
+      o.speed = c.speed;
+      o.hl = c.def.size.d / 2;
+      o.hw = c.def.size.w / 2;
+      // a crash, a driver who got out, or a car that has stood for long away from any stop line
+      o.blocking = c.crashed > 0 || c.borrowed || c.handing !== -1 || (c.idle > 9 && c.lane.len - c.s > 26);
+    }
+    for (const w of this.walkers) {
+      const o = (out.walkers[out.nWalkers++] ??= { x: 0, y: 0, z: 0, crossing: false });
+      o.x = w.pos.x;
+      o.y = w.pos.y;
+      o.z = w.character.root.position.y;
+      o.crossing = !!w.stripe && w.waitingFor === undefined;
+    }
+    return out;
+  }
+
+  /**
+   * The same traffic again: everyone back to a starting place that depends only on the streets, `seed` and
+   * `near` (the start of a course, kept clear), so that drivers who take turns meet comparable streets.
+   */
+  restart(seed: number, near: Vec2): void {
+    this.rnd = (Math.abs(Math.floor(seed)) % 2147483646) + 1;
+    const cars = this.cars.filter((c) => !c.borrowed && c.handing === -1);
+    for (const c of cars) if (!c.offstage) c.pos = { x: 1e5, y: 1e5 };
+    cars.forEach((c, i) => {
+      if (c.offstage) return;
+      c.crashed = c.idle = 0;
+      if (c.hazard) c.hazard.visible = false;
+      const along = ((i + 0.37) / this.cars.length) * this.roadLength;
+      const spot = this.spawnSpot(along, near) ?? this.spawnSpot(along, null);
+      if (spot) this.putOn(c, spot.lane, spot.s);
+    });
+    const ped = this.q.geom.ped;
+    const n = ped.adj.length;
+    this.walkers.forEach((w, i) => {
+      if (w.lent || !n) return;
+      const at = Math.floor(((i + 0.71) / this.walkers.length) * n) % n;
+      if (!ped.adj[at].length) return;
+      w.stripe = w.waitingFor = undefined;
+      w.from = -1;
+      w.to = at;
+      w.pos = { x: ped.pts[at * 3], y: ped.pts[at * 3 + 1] };
+      w.pause = i * 0.7;
+    });
+  }
+
   // ---- the simulation budget --------------------------------------------------------------------
 
   /**
@@ -688,6 +757,7 @@ export class Traffic {
   /** a car (not this one) on a link of the node, or coming on a lane with priority within `reach` */
   private junctionBusy(car: Car, node: string, reach: number): boolean {
     const pri = this.priority.get(node) ?? [];
+    if (this.playerComing(car, node)) return true;
     for (const o of this.cars) {
       if (o === car || o.borrowed) continue;
       if (o.lane.kind === 'link' && o.lane.node === node) return true;
@@ -696,8 +766,35 @@ export class Traffic {
     return false;
   }
 
+  /**
+   * The player drives through this junction or is about to: they are given way like anyone else who has it.
+   * (A player who slows down to stop is not waited for, so nobody waits for each other forever.)
+   */
+  private playerComing(car: Car, node: string): boolean {
+    const m = this.mover;
+    const j = m && Math.abs(m.speed) > 1.2 ? this.q.geom.junctionById.get(node) : undefined;
+    if (!m || !j || Math.abs(this.moverY - j.z) > 2.5) return false;
+    const dx = j.x - m.x;
+    const dy = j.y - m.y;
+    const d = Math.hypot(dx, dy);
+    // (behind this car in the same street: no reason to wait)
+    if ((m.x - car.pos.x) * Math.sin(car.heading) + (m.y - car.pos.y) * Math.cos(car.heading) < 0) return false;
+    if (j.ring) {
+      if (d > j.ring.r + 1) return false;
+      // in the ring, coming round from the left (falling angles) towards this entry
+      const a = wrap(Math.atan2(-dy, -dx) - Math.atan2(car.pos.y - j.y, car.pos.x - j.x));
+      return a > -0.15 && a * j.ring.lane < 4 + Math.abs(m.speed) * 2;
+    }
+    const r = Math.max(5, ...j.ends.map((e) => e.trim));
+    if (d < r) return true;
+    const dir = m.speed < 0 ? -1 : 1;
+    const towards = ((dx * Math.sin(m.heading) + dy * Math.cos(m.heading)) * dir) / d;
+    return towards > 0.9 && (d - r) / Math.abs(m.speed) < 2.6;
+  }
+
   /** a car near the end of one of the watched lanes */
   private watched(car: Car, lanes: number[], reach: number): boolean {
+    if (car.next?.node && this.playerComing(car, car.next.node)) return true;
     for (const o of this.cars) {
       if (o === car || o.borrowed) continue;
       if (lanes.includes(o.lane.id) && o.lane.len - o.s < reach) return true;
@@ -744,6 +841,8 @@ export class Traffic {
     }
     const myY = walker.y;
     const wet = walker.wetness ?? 0;
+    this.mover = walker.vehicleMover;
+    this.moverY = myY;
     // the simulation budget: how many cars drive, how often the far ones decide, how near drivers move
     const sim = budget.sim;
     this.balance(me, dt, sim);

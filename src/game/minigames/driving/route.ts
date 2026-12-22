@@ -431,9 +431,10 @@ export function planRoute(loc: RoadLocator, size: RouteSize, seed: number, near?
 
 /**
  * The driver left the route: the way back onto it from the lane they are on (the nearest one going their way),
- * and the rest of the route from there. Null when no way leads back.
+ * and the rest of the route from there (`join` = the place on the route, m, where it is reached). Null when no way
+ * leads back.
  */
-export function wayBack(loc: RoadLocator, plan: Pick<RoutePlan, 'legs' | 'end' | 'of' | 'cum'>, at: { x: number; y: number; z: number; heading: number }, done: number): (Line & Pick<RoutePlan, 'of' | 'steps' | 'legs' | 'end'>) | null {
+export function wayBack(loc: RoadLocator, plan: Pick<RoutePlan, 'legs' | 'end' | 'of' | 'cum'>, at: { x: number; y: number; z: number; heading: number }, done: number): (Line & Pick<RoutePlan, 'of' | 'steps' | 'legs' | 'end'> & { join: number }) | null {
   const net = netOf(loc);
   const hx = Math.sin(at.heading);
   const hy = Math.cos(at.heading);
@@ -519,8 +520,9 @@ export function wayBack(loc: RoadLocator, plan: Pick<RoutePlan, 'legs' | 'end' |
     lane = w.prev;
   }
   const legs: Leg[] = [{ lane: start, from, change: false }, ...back];
-  for (const l of plan.legs.slice(ahead.get(goal.id)!.leg)) legs.push({ lane: net.lanes[l.lane], from: l.from, change: l.change });
-  return trace(net, legs, plan.end);
+  const { leg, s: join } = ahead.get(goal.id)!;
+  for (const l of plan.legs.slice(leg)) legs.push({ lane: net.lanes[l.lane], from: l.from, change: l.change });
+  return { ...trace(net, legs, plan.end), join };
 }
 
 // ---- following a route ----------------------------------------------------------------------------

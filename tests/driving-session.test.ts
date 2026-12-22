@@ -1,0 +1,175 @@
+import '../src/store/store'; // load the store first (see minigame-runtime.test.ts)
+import * as THREE from 'three';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getFurniture } from '../src/catalog';
+import { decodeChallenge } from '../src/game/minigames/driving/challenge';
+import type { DriveJudge } from '../src/game/minigames/driving/judge';
+import { lineAt, networkFingerprint, type RoutePlan } from '../src/game/minigames/driving/route';
+import { startDriving } from '../src/game/minigames/driving/session';
+import { useDrivingGame } from '../src/game/minigames/driving/store';
+import type { MiniGameContext, MiniGameSession } from '../src/game/minigames/types';
+import { sampleProject } from '../src/model/neighborhood';
+import { laneAt } from '../src/model/roads/geometry';
+import { roadQuery, type RoadQuery } from '../src/model/roads/query';
+import { roadClock, signalState } from '../src/model/roads/signals';
+import { newStreetLife } from '../src/model/roads/users';
+
+/** a round without an engine: the car runs on the guidance line like on a rail */
+function round(q: RoadQuery) {
+  const car = { id: 'summoned-1', def: getFurniture('car-compact')!, holder: new THREE.Group() };
+  const walk = {
+    y: 0.04,
+    vehicleSpeed: 0,
+    driving: true,
+    currentVehicle: car as unknown,
+    occupation: null,
+    physics: { impacts: new Set() },
+    drive: vi.fn(),
+    unstick: vi.fn(() => (walk.vehicleSpeed = 0)),
+  };
+  const seeds: number[] = [];
+  const summon = vi.fn((_id: string, at: { x: number; y: number }, heading: number) => {
+    car.holder.position.set(at.x, 0.04, at.y);
+    car.holder.rotation.y = heading;
+    return car;
+  });
+  const hud: Record<string, unknown> = {};
+  const root = new THREE.Group();
+  const quit = vi.fn();
+  const ctx = {
+    id: 'driving',
+    root,
+    scene: new THREE.Scene(),
+    walk,
+    groundAt: () => 0.04,
+    world: () => ({ vehicles: [] }),
+    random: () => 0.42,
+    sfx: () => {},
+    note: () => {},
+    emit: () => {},
+    finish: () => {},
+    quit,
+    ui: { set: (p: object) => Object.assign(hud, p), popup: vi.fn(), banner: vi.fn(), countdown: () => Promise.resolve() },
+    streets: { query: () => q, life: () => newStreetLife(), restart: (seed: number) => seeds.push(seed), summon, dismiss: vi.fn() },
+  } as unknown as MiniGameContext;
+  const session: MiniGameSession = startDriving(ctx);
+  const peek = () => root.userData.driving as { plan(): RoutePlan; line(): RoutePlan; at(): number; judge(): DriveJudge | null; phase(): string };
+  let still = 0;
+  const tick = (o: { ignoreStops?: boolean } = {}) => {
+    const dt = 1 / 20;
+    roadClock.t += dt;
+    session.update(dt);
+    const p = peek();
+    const j = p.judge();
+    if (p.phase() !== 'drive' || !j) return;
+    const s = p.at();
+    let v = Math.min(5, walk.vehicleSpeed + 3 * dt);
+    const a = j.ahead;
+    if (a && !o.ignoreStops && j.toLine < 1.4 && j.toLine > -0.5) {
+      if (a.kind === 'signal' && signalState(a.group, roadClock.t) !== 'green') v = 0;
+      if (a.kind === 'stop' && still < 0.6) v = 0;
+    }
+    still = v === 0 ? still + dt : j.toLine < -1 || j.toLine > 3 ? 0 : still;
+    walk.vehicleSpeed = v;
+    const at = lineAt(p.line(), s + v * dt);
+    car.holder.position.set(at.x, at.z + 0.04, at.y);
+    car.holder.rotation.y = at.heading;
+    walk.y = at.z + 0.04;
+  };
+  return { session, walk, car, hud, quit, seeds, summon, tick, peek, root };
+}
+const flush = async () => {
+  for (let i = 0; i < 4; i++) await Promise.resolve();
+};
+
+describe('driving contest: a round', () => {
+  const q = roadQuery(sampleProject().site);
+  beforeEach(() => useDrivingGame.setState({ challenge: null, setup: { size: 'short', seed: 5, players: [''], car: 'car-compact', coach: true } }));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('two players on the same route: turns, results, podium', async () => {
+    const r = round(q);
+    const st = useDrivingGame.getState;
+    expect(st().stage).toBe('setup');
+    const id = st().route!.id;
+    st().actions!.change({ players: ['א', 'ב'] });
+    st().actions!.begin();
+    expect(st().stage).toBe('turn');
+    const phases: number[] = [];
+    for (let turn = 0; turn < 2; turn++) {
+      st().actions!.next();
+      expect(st().stage).toBe('drive');
+      for (let i = 0; i < 40; i++) r.tick();
+      await flush();
+      phases.push(roadClock.t);
+      for (let i = 0; i < 9000 && st().stage === 'drive'; i++) r.tick({ ignoreStops: turn === 1 });
+      expect(st().stage).toBe('result');
+      if (!turn) st().actions!.next();
+    }
+    const [a, b] = st().turns.map((t) => t.result!);
+    expect(a.score).toBe(100);
+    expect(b.score).toBeLessThan(100);
+    expect(b.codes['no-stop'] ?? 0).toBeGreaterThan(0);
+    // the same conditions: route, traffic, lights
+    expect(st().route!.id).toBe(id);
+    expect(r.seeds).toEqual([5, 5]);
+    expect(phases[0]).toBeCloseTo(phases[1], 5);
+    expect(r.summon.mock.calls[0]).toEqual(r.summon.mock.calls[1]);
+    st().actions!.next();
+    expect(st().stage).toBe('podium');
+    // the invitation names this drive
+    expect(decodeChallenge(st().code)).toMatchObject({ net: networkFingerprint(q), size: 'short', seed: 5, score: b.score });
+    r.session.dispose();
+    expect(st().stage).toBe('off');
+  }, 30000);
+
+  it('a wrong turn: the way back is shown, the route goes on, and what was left out costs', async () => {
+    const r = round(q);
+    const st = useDrivingGame.getState;
+    st().actions!.change({ size: 'medium', seed: 4 });
+    st().actions!.begin();
+    for (let i = 0; i < 40; i++) r.tick();
+    await flush();
+    for (let i = 0; i < 400; i++) r.tick();
+    const plan = r.peek().plan();
+    // onto another street nearby
+    const used = new Set(plan.legs.map((l) => l.lane));
+    const s0 = r.peek().at();
+    const here = lineAt(plan, s0);
+    const l = q.geom.lanes
+      .filter((x) => x.kind === 'road' && x.len > 40 && !used.has(x.id) && Math.hypot(laneAt(x, x.len / 2).x - here.x, laneAt(x, x.len / 2).y - here.y) > 30)
+      .sort((a, b) => Math.hypot(laneAt(a, a.len / 2).x - here.x, laneAt(a, a.len / 2).y - here.y) - Math.hypot(laneAt(b, b.len / 2).x - here.x, laneAt(b, b.len / 2).y - here.y))[0];
+    const at = laneAt(l, l.len / 2);
+    for (let i = 0; i < 50; i++) {
+      r.car.holder.position.set(at.x, 0.04, at.y);
+      r.car.holder.rotation.y = Math.atan2(at.hx, at.hy);
+      r.walk.y = at.z + 0.04;
+      r.walk.vehicleSpeed = 1;
+      r.session.update(0.05);
+    }
+    expect(r.peek().line()).not.toBe(plan);
+    expect(st().live!.lost).toBe(true);
+    for (let i = 0; i < 12000 && st().stage === 'drive'; i++) r.tick();
+    expect(st().stage).toBe('result');
+    expect(r.peek().line()).toBe(plan);
+    r.session.dispose();
+  }, 30000);
+
+  it('a neighbourhood without a round trip says so', () => {
+    const r = round(roadQuery({ roads: [[0, 0], [1, 0], [2, 0]] }));
+    expect(useDrivingGame.getState().stage).toBe('no-roads');
+    r.session.dispose();
+  });
+
+  it('an invitation: the same route and car – or, on other streets, an honest word', () => {
+    const invite = { net: networkFingerprint(q), size: 'medium' as const, seed: 77, car: 'car-taxi', name: 'נ', score: 80, praise: 1, time: 200 };
+    useDrivingGame.setState({ challenge: invite });
+    const r = round(q);
+    expect(useDrivingGame.getState()).toMatchObject({ mismatch: false, setup: { size: 'medium', seed: 77, car: 'car-taxi' } });
+    r.session.dispose();
+    useDrivingGame.setState({ challenge: { ...invite, net: 5 } });
+    const other = round(q);
+    expect(useDrivingGame.getState().mismatch).toBe(true);
+    other.session.dispose();
+  });
+});
