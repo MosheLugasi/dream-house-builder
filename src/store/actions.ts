@@ -161,6 +161,8 @@ export function duplicateSelection(): void {
     copy.id = newId('bld');
     copy.x += 14;
     copy.name = `${src.name} (עותק)`;
+    // (the family stays in its house; the copy waits for another one)
+    delete copy.family;
     S().update((d) => {
       d.buildings.push(copy);
     });

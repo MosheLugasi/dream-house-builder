@@ -449,7 +449,7 @@ export class Engine {
     this.interactions.extraChoices = (busy) => {
       const lift = this.lifts.choices(busy);
       if (busy) return lift;
-      const pad = liftChoices(this.walk.pos, this.walk.feetY, (to, yaw, y) => this.walk.teleport(to, yaw, y));
+      const pad = [...(this.residents?.choices(busy) ?? []), ...liftChoices(this.walk.pos, this.walk.feetY, (to, yaw, y) => this.walk.teleport(to, yaw, y))];
       return pad.length ? [...(lift ?? []), ...pad] : lift;
     };
     this.interactions.onSleep = () => {
@@ -526,6 +526,8 @@ export class Engine {
     this.warm.clear();
     this.unsubFinishes();
     this.games.dispose();
+    this.residentsLoading = false;
+    this.residents?.dispose();
     this.drive.dispose();
     this.stop();
     this.unsub();
@@ -831,6 +833,9 @@ export class Engine {
         for (const r of this.drive.takeAdded()) this.warm.scan(r);
       }
       this.updateHeadlight();
+      ts = stamp();
+      this.updateResidents(ticks.n * ticks.h);
+      ts = lap('residents', ts);
     } else this.controls.update();
     ts = lap('controls', ts);
     const vehicle = this.mode === 'walk' ? this.walk.currentVehicle : null;
@@ -1460,6 +1465,31 @@ export class Engine {
   /** what the sun's shadow map was last drawn for (editor views) and frames since */
   private sunShadowKey = '';
   private sunShadowAge = 0;
+
+  /** The families at home (render3d/residents/): loaded when a project first has one. */
+  private residents: import('./residents/Residents').Residents | null = null;
+  private residentsLoading = false;
+
+  private updateResidents(dt: number): void {
+    if (this.residents) {
+      this.residents.update(dt);
+      return;
+    }
+    if (this.residentsLoading || !useStore.getState().project.buildings.some((b) => b.family)) return;
+    this.residentsLoading = true;
+    void import('./residents/Residents').then(({ Residents }) => {
+      if (!this.residentsLoading) return;
+      this.residents = new Residents({
+        scene: this.scene,
+        walk: this.walk,
+        hour: () => this.time,
+        holder: (id) => this.interactions.holderOf(id),
+        screen: (id, kind, on) => this.interactions.screenByResident(id, kind, on),
+        closed: (x, y) => this.rq.onRoad(x, y) || !!this.waterOf(x, y),
+        emit: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
+      });
+    });
+  }
 
   /** Interiors are only furnished for buildings close to the walker. */
   private updateNearBuildings(): void {
@@ -2143,6 +2173,7 @@ export class Engine {
       this.interactions.particles.setViewport(this.height * this.renderer.getPixelRatio(), this.camera.fov);
     } else {
       this.games.stop();
+      this.residents?.stop();
       this.drive.reset();
       this.interactions.exitWalk();
       this.lifts.exitWalk();

@@ -71,6 +71,8 @@ export interface WalkDoor {
   anims: OpeningAnim[];
   open: number;
   sliding?: boolean;
+  /** somebody who lives here is walking through (render3d/residents/) */
+  held?: boolean;
 }
 
 export interface WalkStair {
@@ -2104,7 +2106,7 @@ export class WalkController {
 
     // doors
     for (const d of this.world.doors) {
-      const near = Math.abs(d.y - this.y) < 1.5 && this.distTo(d.center.x, d.center.y) < (this.vehicle ? 3 : 1.5);
+      const near = d.held || (Math.abs(d.y - this.y) < 1.5 && this.distTo(d.center.x, d.center.y) < (this.vehicle ? 3 : 1.5));
       const next = d.open + ((near ? 1 : 0) - d.open) * Math.min(1, dt * 5);
       if (Math.abs(next - d.open) > 1e-4) {
         const vol = Math.max(0, 1 - this.distTo(d.center.x, d.center.y) / 9);

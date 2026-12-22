@@ -132,6 +132,13 @@ export class PlanView {
   resize(width: number, height: number): void {
     if (width < 2 || height < 2) return;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (this.fitted && this.height > 2 && height !== this.height) {
+      // (a panel opened below the plan: what was in view stays in view, a little smaller)
+      const k = Math.max(10, Math.min(260, (this.scale * height) / this.height)) / this.scale;
+      this.scale *= k;
+      this.origin.x = width / 2 + (this.origin.x - this.width / 2) * k;
+      this.origin.y = height / 2 + (this.origin.y - this.height / 2) * k;
+    }
     this.width = width;
     this.height = height;
     this.canvas.width = Math.round(width * this.dpr);

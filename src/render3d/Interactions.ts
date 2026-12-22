@@ -952,6 +952,24 @@ export class Interactions {
     if (!inst.screens.length && on) useWalk.getState().toast('📺 (לפריט הזה אין מסך מונפש)');
   }
 
+  /** the placed 3D object of an item, where it stands now */
+  holderOf(id: string): THREE.Object3D | undefined {
+    return this.insts.get(id)?.holder;
+  }
+
+  /** Somebody who lives here switches a screen (render3d/residents/): no message, no sticker, no sound loop. */
+  screenByResident(id: string, kind: 'tv' | 'computer', on: boolean): void {
+    const inst = this.insts.get(id);
+    if (!inst?.act.has(kind) || !!inst.st.on[kind] === on) return;
+    inst.st.on[kind] = on;
+    this.wake(inst);
+    if (!on) {
+      inst.voices[kind]?.stop();
+      delete inst.voices[kind];
+    }
+    this.setScreen(inst, on);
+  }
+
   private tvChannel(inst: Inst): void {
     inst.st.channel = (inst.st.channel + 1) % TV_CHANNELS.length;
     this.setScreen(inst, true);

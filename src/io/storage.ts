@@ -306,6 +306,8 @@ export function parseProject(raw: string): Project {
     b.x ??= 0;
     b.y ??= 0;
     b.rotation ??= 0;
+    // who lives here (optional, within v2)
+    if (b.family !== undefined && !(typeof b.family === 'string' && /^[a-z0-9-]{1,40}$/.test(b.family))) delete b.family;
     b.roof ??= { type: 'flat', finish: 'roof-gravel' };
     b.roof.pitch ??= 30;
     b.roof.overhang ??= 0.45;

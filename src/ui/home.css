@@ -1,0 +1,395 @@
+/* The living home: furnishing panel, the family's chip and panel (HomeDock, FurnishPanel, FamilyPanel). */
+.furnish-pill {
+  position: absolute;
+  bottom: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  max-width: calc(100% - 24px);
+  padding: 12px 22px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 15.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 6px 20px rgba(194, 87, 31, 0.38);
+  animation: home-rise 0.22s ease-out;
+}
+.furnish-pill:hover {
+  background: var(--accent-dark);
+}
+@keyframes home-rise {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+}
+.furnish-panel {
+  position: absolute;
+  inset-inline: 12px;
+  bottom: 12px;
+  z-index: 7;
+  max-width: 860px;
+  margin-inline: auto;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.97);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 34px rgba(40, 34, 24, 0.22);
+  animation: home-rise 0.22s ease-out;
+}
+/* the panel stands where the hints are; the view above it shrinks (--dock: the panel's height) */
+.stage:has(.furnish-panel) .statusbar {
+  display: none;
+}
+.stage:has(.furnish-panel) .viewport {
+  bottom: var(--dock, 0);
+}
+.furnish-panel header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.furnish-panel header .btn {
+  flex: none;
+  padding: 9px 16px;
+  font-size: 14px;
+}
+.furnish-panel h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.furnish-panel h3 small {
+  margin-inline-start: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.fp-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fp-style {
+  flex: 1 0 92px;
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  padding: 6px 6px 5px;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background: var(--panel);
+  font-size: 13px;
+  font-weight: 600;
+}
+.fp-style svg {
+  width: 100%;
+  max-width: 96px;
+  display: block;
+}
+.fp-style:hover {
+  border-color: #cfc9bb;
+}
+.fp-style.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+.fp-kinds {
+  gap: 6px;
+}
+.fp-kinds button {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: var(--panel);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.fp-kinds button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+.furnish-panel footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.furnish-panel footer .chip {
+  box-shadow: none;
+}
+.fp-missing {
+  font-size: 12.5px;
+  color: #a4512c;
+}
+.magic-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: linear-gradient(110deg, #fdeee6, #fff6dc);
+  border: 1.5px solid #f3cfb8;
+  text-align: start;
+}
+.magic-card:hover {
+  border-color: var(--accent);
+}
+.magic-card i {
+  font-style: normal;
+  font-size: 24px;
+}
+.magic-card strong {
+  display: block;
+  font-size: 14px;
+}
+.magic-card small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.stage:has(.furnish-panel) .level-bar {
+  bottom: calc(var(--dock, 0px) + 10px);
+}
+@media (max-width: 620px) {
+  .furnish-panel {
+    inset-inline: 6px;
+    bottom: 6px;
+    padding: 10px;
+  }
+  .furnish-panel header {
+    flex-wrap: wrap;
+  }
+  .furnish-panel h3 {
+    flex-basis: 70%;
+  }
+}
+
+/* ---- who lives here ---- */
+.family-dock {
+  position: absolute;
+  top: 60px;
+  inset-inline-end: 12px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-height: calc(100% - 76px);
+  pointer-events: none;
+}
+.mode-plan .family-dock {
+  top: 12px;
+  max-height: calc(100% - 28px);
+}
+.family-dock > * {
+  pointer-events: auto;
+}
+.family-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 15px;
+  border-radius: 999px;
+  border: 1.5px solid #f3cfb8;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.family-chip:hover {
+  border-color: var(--accent);
+}
+.family-chip.new {
+  background: linear-gradient(110deg, #fdeee6, #fff6dc);
+}
+.hearts {
+  display: inline-flex;
+  gap: 1px;
+  font-size: 14px;
+  line-height: 1;
+}
+.hearts i {
+  font-style: normal;
+  color: #dcd6ca;
+}
+.hearts i.full {
+  color: #e5484d;
+}
+.hearts i.half {
+  background: linear-gradient(270deg, #e5484d 50%, #dcd6ca 50%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.family-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 330px;
+  max-width: calc(100vw - 24px);
+  min-height: 0;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.98);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 34px rgba(40, 34, 24, 0.22);
+  animation: home-rise 0.2s ease-out;
+}
+.family-panel header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.family-panel h3 {
+  margin: 0;
+  font-size: 16.5px;
+}
+.family-panel small {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.family-list,
+.wish-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.family-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 9px 11px;
+  border-radius: 13px;
+  border: 1.5px solid var(--line);
+  background: var(--panel);
+  text-align: start;
+}
+.family-card:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.family-card .f-icon {
+  flex: none;
+  width: 44px;
+  font-size: 25px;
+  text-align: center;
+  line-height: 1.15;
+}
+.family-card .f-body {
+  flex: 1;
+  display: grid;
+  gap: 1px;
+}
+.family-card strong {
+  font-size: 14px;
+}
+.family-card .f-lives {
+  color: var(--accent-dark);
+}
+.family-card .f-go {
+  font-size: 19px;
+  opacity: 0.55;
+}
+.family-card:hover .f-go {
+  opacity: 1;
+}
+.f-mood {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.f-mood .hearts {
+  font-size: 21px;
+}
+.f-visit {
+  padding: 11px;
+  font-size: 15px;
+  justify-content: center;
+}
+.f-out {
+  justify-content: center;
+}
+.wish-list li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  min-height: 42px;
+  padding: 5px 9px;
+  border-radius: 11px;
+  background: var(--panel-2);
+  font-size: 13.5px;
+}
+.wish-list li.done {
+  min-height: 34px;
+  background: none;
+  color: var(--muted);
+}
+.wish-list .w-icon {
+  flex: none;
+  width: 24px;
+  font-size: 18px;
+  text-align: center;
+}
+.wish-list .w-text {
+  flex: 1;
+}
+.wish-list .btn {
+  flex: none;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+.w-bar {
+  display: block;
+  height: 5px;
+  margin-top: 4px;
+  border-radius: 9px;
+  background: #e4dfd3;
+  overflow: hidden;
+}
+.w-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 9px;
+  background: var(--teal);
+}
+/* the floors' buttons make room for the open panel */
+.stage:has(.family-dock.open) .level-bar {
+  display: none;
+}
+@media (max-width: 760px) {
+  .family-dock,
+  .mode-plan .family-dock {
+    top: 104px;
+    max-height: calc(100% - 116px);
+  }
+  .family-chip .hearts {
+    display: none;
+  }
+}

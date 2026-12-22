@@ -27,6 +27,7 @@ import { ItemEditor } from './ItemEditor';
 import { BalconyInspector } from './BalconyPanel';
 import { StreetInspector } from './StreetPanel';
 import { getBalconyStyle } from '../model/balcony';
+import { useFurnish } from '../store/furnish';
 
 const ROOF_TYPES: { id: RoofType; label: string }[] = [
   { id: 'flat', label: 'שטוח' },
@@ -354,6 +355,13 @@ export function Inspector() {
             <span>שטח</span>
             <strong>{room.area.toFixed(1)} מ"ר</strong>
           </div>
+          <button className="magic-card" onClick={() => void useFurnish.getState().open(selection.point)}>
+            <i>✨</i>
+            <span>
+              <strong>לרהט לי את החדר</strong>
+              <small>בוחרים סגנון – והכול מסתדר לבד</small>
+            </span>
+          </button>
           <FinishRow label="רצפה" id={style?.floor ?? building.defaultFloor} />
           <FinishRow label="קירות" id={style?.wall ?? building.defaultWall} />
           <p className="note">כדי להחליף חומר: פתחו את "חומרים וצבעים", בחרו ולחצו על החדר.</p>

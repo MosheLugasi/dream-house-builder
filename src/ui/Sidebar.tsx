@@ -10,6 +10,7 @@ import { Icon } from './icons';
 import { requestThumbnail } from './thumbnails';
 import { BalconyPicker } from './BalconyPanel';
 import { StreetKinds } from './StreetPanel';
+import { useFurnish } from '../store/furnish';
 
 type Tab = 'build' | 'openings' | 'furniture' | 'finishes' | 'site' | 'buildings' | 'props';
 
@@ -281,6 +282,15 @@ function FurnitureTab({ allowed }: { allowed: FurnitureCategory[] }) {
   const ordered = [...groups.entries()].sort((a, b) => (a[0] === '' ? -1 : b[0] === '' ? 1 : 0));
   return (
     <div className="tab-body">
+      {allowed.includes('living') && (
+        <button className="magic-card" onClick={() => void useFurnish.getState().open()}>
+          <i>✨</i>
+          <span>
+            <strong>לרהט לי חדר שלם</strong>
+            <small>בוחרים סגנון – והכול מסתדר לבד</small>
+          </span>
+        </button>
+      )}
       <input className="search" placeholder="חיפוש: ספה, קטיפה, כלב, מנורה…" value={query} onChange={(e) => setQuery(e.target.value)} />
       {!q && (
         <div className="pills">

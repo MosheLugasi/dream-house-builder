@@ -12,6 +12,7 @@ import { TopBar } from './TopBar';
 import { View3D } from './View3D';
 import { MiniGameHud } from './MiniGameHud';
 import { VehiclePicker } from './VehiclePicker';
+import { HomeDock } from './HomeDock';
 
 const TOOL_HINTS: Record<Tool['type'], string> = {
   select: 'לחצו על קיר, רהיט, דלת או חדר כדי לבחור · גררו כדי להזיז · גלגלת העכבר – זום',
@@ -89,6 +90,7 @@ export function App() {
           <Plan2D active={mode === 'plan'} />
           {(seen3d || mode === 'view3d' || mode === 'walk') && <View3D active={mode === 'view3d' || mode === 'walk'} onAvatar={() => setDialog('avatar')} />}
           {scope === 'building' && (mode === 'plan' || mode === 'view3d') && <LevelBar />}
+          {scope === 'building' && (mode === 'plan' || mode === 'view3d') && <HomeDock />}
           {mode !== 'walk' && <div className="statusbar">{scope === 'site' && tool.type === 'select' ? SITE_SELECT_HINT : TOOL_HINTS[tool.type]}</div>}
         </main>
         {mode !== 'walk' && <Inspector />}

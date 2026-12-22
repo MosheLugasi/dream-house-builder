@@ -46,7 +46,12 @@ export type GameEvent =
   | 'car-parked'
   | 'kid-found'
   | 'rally-finished'
-  | 'room-designed';
+  | 'room-designed'
+  // the home comes alive (model/furnish, game/residents)
+  | 'room-furnished'
+  | 'family-moved-in'
+  | 'wish-granted'
+  | 'dream-home';
 
 export interface Challenge {
   id: string;
@@ -68,6 +73,10 @@ export const CHALLENGES: Challenge[] = [
   { id: 'roofer', icon: '🏡', title: 'גג רעפים', hint: 'שנו את סוג הגג של בית', group: 'build', event: 'roof-changed', goal: 1 },
   { id: 'road-builder', icon: '🛣️', title: 'סוללת כבישים', hint: 'סללו 10 משבצות כביש', group: 'build', event: 'road-built', goal: 10 },
   { id: 'mayor', icon: '🏘️', title: 'ראש העיר', hint: 'הוסיפו 3 מבנים לשכונה', group: 'build', event: 'building-added', goal: 3 },
+  { id: 'magic-room', icon: '✨', title: 'קסם של חדר', hint: 'רהטו 3 חדרים בכפתור "לרהט לי את החדר"', group: 'build', event: 'room-furnished', goal: 3 },
+  { id: 'landlord', icon: '🔑', title: 'ברוכים הבאים!', hint: 'הכניסו משפחה לגור בבית שבניתם', group: 'build', event: 'family-moved-in', goal: 1 },
+  { id: 'wishes', icon: '💝', title: 'מגשימת משאלות', hint: 'הגשימו 10 משאלות של המשפחות', group: 'build', event: 'wish-granted', goal: 10 },
+  { id: 'dream-home', icon: '🏰', title: 'בית חלומות', hint: 'הגשימו את כל המשאלות של משפחה אחת', group: 'build', event: 'dream-home', goal: 1 },
   { id: 'new-look', icon: '👗', title: 'מראה חדש', hint: 'עצבו את הדמות שלכם', group: 'play', event: 'avatar-changed', goal: 1 },
   { id: 'walker', icon: '👟', title: 'טיול בשכונה', hint: 'לכו 300 מטר', group: 'play', event: 'walked', goal: 300 },
   { id: 'cyclist', icon: '🚲', title: 'רוכבת אופניים', hint: 'רכבו 200 מטר על אופניים או קורקינט', group: 'play', event: 'cycled', goal: 200 },
