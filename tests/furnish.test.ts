@@ -240,4 +240,23 @@ describe('furnishing a room', () => {
     expect(kind(8, 1)[0]).toBe('bedroom');
     expect(kind(8, 7)[0]).toBe('kids');
   });
+
+  it.each(STYLES.map((s) => s.id))('%s: a living room between four doors still gets its sofa, screen, kitchen and table', (style) => {
+    const b = emptyBuilding();
+    const L = new LevelBuilder(b.levels[0]);
+    const [north, , south, west] = L.shell(0, 0, 10.4, 8);
+    const spine = L.wall(6.2, 0, 6.2, 8);
+    L.open(south, 'door-entrance', 7.3);
+    for (const at of [2.35, 4.35, 6.45]) L.open(spine, 'door-interior', at);
+    L.open(north, 'window-wide', 2.2);
+    L.open(north, 'window-standard', 4.6);
+    L.open(west, 'window-wide', 2.5, { width: 2.2 });
+    const room = getGraph(b.levels[0].walls).rooms.find((r) => r.area > 40)!;
+    for (const seed of [1, 2]) {
+      const r = furnishRoom(b.levels, 0, room, { kinds: ['living', 'kitchen', 'dining'], style, seed, keep: false })!;
+      expect(r.missing).toEqual([]);
+      const u = uses(r.items);
+      for (const k of ['sofa', 'tv', 'stove', 'dining-table'] as const) expect(u.has(k), k).toBe(true);
+    }
+  });
 });

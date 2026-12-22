@@ -133,10 +133,12 @@ export function tvGroup(L: Layout, area: number, o: { far?: Vec2; weight?: numbe
   const sofas = [...big, ...small.slice(0, 1), ...L.picks('sofa'), ...(small.length ? [] : L.picks('sofaSmall'))].slice(0, 4);
   const rug0 = rug.def.size;
   const screen = usesOf(tv.def).has('tv') ? null : getFurniture(L.rnd() < 0.6 ? 'tv-55-frame' : 'tv-55-wall')!;
-  for (const sofa of sofas) {
+  // (how far the sofa of a deep room stands from the screen: nearer only where it does not fit otherwise)
+  for (const seen of [2.7, 2.1, 1.7]) for (const sofa of sofas) {
     const s = sofa.def.size;
     const corner = big.includes(sofa);
-    for (const extras of [2, 1, 0]) {
+    if (seen < 2 && s.w > 2.1) continue;
+    for (const extras of seen > 2.5 ? [2, 1, 0] : [1, 0]) {
       const tvd = tv.def.size.d;
       const half = tv.def.size.w / 2;
       const make = (pose: Pose): Group | null => {
@@ -144,8 +146,9 @@ export function tvGroup(L: Layout, area: number, o: { far?: Vec2; weight?: numbe
         const depth = Math.min(...[-0.6, 0, 0.6].map((x) => L.reach(L.at(pose, x, 0), m)));
         if (depth < tvd + s.d + 1.3) return null;
         // against the far wall when it is near enough, else out in the room with a way round its back
-        const atWall = depth <= tvd + s.d + 3.5;
-        const z = atWall ? depth - W - s.d / 2 : tvd + 2.7 + s.d / 2;
+        const atWall = seen > 2.5 && depth <= tvd + s.d + 3.5;
+        const z = atWall ? depth - W - s.d / 2 : tvd + seen + s.d / 2;
+        if (!atWall && z + s.d / 2 > depth - 0.7) return null;
         const front0 = z - s.d / 2;
         const view = front0 - tvd;
         const pieces: Piece[] = [];
@@ -621,7 +624,15 @@ export function furnishKind(L: Layout, kind: RoomKind, area: number, has: Has, o
       const share = open.also.length ? area * 0.5 : area;
       const sofa = has('sofa');
       const tv = has('tv');
-      if (!sofa && !tv) must(tvGroup(L, share, { far: open.kitchen }), 'ספה וטלוויזיה');
+      if (!sofa && !tv) {
+        if (!tvGroup(L, share, { far: open.kitchen })) {
+          // no room for both, one opposite the other: a sofa at least, and a screen wherever it can be seen from there
+          const alone = wallPiece(L, 'sofa', { zone: 0.7, weight: 3, door: 0.5 }) ?? wallPiece(L, 'sofaSmall', { zone: 0.6, weight: 2, door: 0.5 });
+          must(alone, 'ספה');
+          const it = alone?.items[0];
+          must(it && tvForSofa(L, it), 'טלוויזיה');
+        }
+      }
       else if (!sofa) must(wallPiece(L, 'sofa', { zone: 0.7, weight: 3, door: 0.6 }) ?? wallPiece(L, 'sofaSmall', { zone: 0.6, weight: 2 }), 'ספה');
       if (!has('books') && share > 11) wallPiece(L, 'shelf', { corner: 0.6, door: 0.3, weight: 1, far: open.kitchen });
       if (share > 18 && L.rnd() < 0.75) wallPiece(L, 'extra', { corner: 0.4, weight: 0.8, zone: 0.6, far: open.kitchen });
