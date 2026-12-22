@@ -6,7 +6,10 @@ import { buildRoadWorld, drawLine, raiseNodes, roadDriver, roadFaults, routesOf 
 import { lineAt } from '../src/model/roads/geometry';
 import { roadQuery, siteReach } from '../src/model/roads/query';
 import type { RoadKind } from '../src/model/roads/types';
-import type { WalkWorld } from '../src/render3d/WalkController';
+import { roadClock } from '../src/model/roads/signals';
+import { DEFAULT_LOOK } from '../src/render3d/characterTypes';
+import { Traffic } from '../src/render3d/Traffic';
+import type { WalkController, WalkWorld } from '../src/render3d/WalkController';
 import { driveRoom } from '../src/render3d/vehicleSpots';
 import { physicsProfile } from '../src/physics/profile';
 import { addProp, setRoad } from '../src/store/actions';
@@ -257,5 +260,38 @@ describe('a vehicle that is stuck', () => {
     const fits = (z: number, tall: number) => driveRoom(world, 0, z, 0, 2, 3, 6, 0, undefined, undefined, tall);
     expect([fits(8, 1.5), fits(8, 3.3)]).toEqual([true, false]);
     expect([fits(27, 1.5), fits(27, 2.9)]).toEqual([true, false]);
+  });
+});
+
+describe('the neighbours on added roads', () => {
+  it('nobody drives into an avenue that just ends, to stand there for good', () => {
+    newProject('empty');
+    grid();
+    for (let j = 1; j <= 8; j++) setRoad(4, j, true);
+    // off the end of the street, and off its side: both run out in a field
+    drawLine([[85, 5], [150, 5], [200, 40]], 'avenue');
+    drawLine([[-35, 0], [-35, -90]], 'oneway');
+    const q = roadQuery(site());
+    const t = new Traffic();
+    t.setRoads(site().roads, (x, y) => q.groundAt(x, y), () => DEFAULT_LOOK, q);
+    const cars = (t as unknown as { cars: Array<{ id: string; speed: number; lane: { edge?: string; next: number[] } }> }).cars;
+    expect(cars.length).toBeGreaterThan(1);
+    // (the player stands on a hill near the avenue: cars in sight are never taken away)
+    const me = { pos: { x: 150, y: 30 }, y: 50, driving: false, currentVehicle: null } as unknown as WalkController;
+    const still = new Map<string, number>();
+    let longest = 0;
+    const blind: string[] = [];
+    for (let i = 0; i < 15 * 480; i++) {
+      roadClock.t += 1 / 15;
+      t.update(1 / 15, me, () => {});
+      for (const c of cars) {
+        const s = c.speed < 0.1 ? (still.get(c.id) ?? 0) + 1 / 15 : 0;
+        still.set(c.id, s);
+        longest = Math.max(longest, s);
+        if (!c.lane.next.length && !blind.includes(c.id)) blind.push(c.id);
+      }
+    }
+    expect(longest).toBeLessThan(40);
+    expect(blind).toEqual([]);
   });
 });
