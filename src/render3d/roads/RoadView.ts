@@ -243,7 +243,7 @@ function drawSign(c: C2D, kind: SignKind, s: number): void {
         const y = s / 2 + Math.sin(a) * s * 0.25;
         c.save();
         c.translate(x, y);
-        c.rotate(a - Math.PI);
+        c.rotate(a);
         c.fillStyle = '#ffffff';
         c.beginPath();
         c.moveTo(-s * 0.07, 0);
