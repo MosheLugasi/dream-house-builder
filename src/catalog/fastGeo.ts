@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markSolid } from './flush';
 
 /**
  * The three things every catalog item is made of – boxes, boxes with rounded edges and the merging of an
@@ -34,6 +35,8 @@ export function boxGeo(w: number, h: number, d: number): THREE.BufferGeometry {
   floats(g, 'normal', unit.n.slice(), 3);
   floats(g, 'uv', unit.uv.slice(), 2);
   g.setIndex(new THREE.BufferAttribute(unit.i.slice(), 1));
+  // (its half sizes, for `flush.ts`: known here, a loop over the vertices later)
+  markSolid(g, w / 2, h / 2, d / 2);
   return g;
 }
 
@@ -125,6 +128,7 @@ export function roundedBox(w: number, h: number, d: number, seg: number, r: numb
   floats(g, 'position', p, 3);
   floats(g, 'normal', n, 3);
   floats(g, 'uv', uv, 2);
+  markSolid(g, w / 2, h / 2, d / 2);
   return g;
 }
 

@@ -374,7 +374,7 @@ export function buildMall(id: string, s: ItemSize, c: Colors): THREE.Group {
   }
   const metal = cb.mat(CM.metal('#9aa0a6', 0.4, 0.6), false);
   for (const side of at) for (let k = 1; k < Math.round(side.length / 1.6); k += 2) cb.sideBox(metal, side, k * 1.6 - 0.04, k * 1.6 + 0.04, 0, AH - 1.4, 0, 0.12);
-  m.box(cb.mat(CM.solar(), true), -aw / 2, AH - 0.05, d / 2 - front - 2, aw / 2, AH, d / 2, 'bottom');
+  m.box(cb.mat(CM.solar(), true), -aw / 2 + 0.015, AH - 0.05, d / 2 - front - 2, aw / 2 - 0.015, AH + 0.01, d / 2 - 0.015, 'bottom');
   // sides and back: panels, service doors
   for (const k of [1, 3]) {
     const side = sides[k];

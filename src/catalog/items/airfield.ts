@@ -229,9 +229,11 @@ function buildTower(id: string, s: ItemSize): THREE.Group {
   const H = s.h;
   const cabY = H - 6.5;
   // the base building with a band of windows and a door at the front (+Z)
-  m.box(wall, -W, 0, -W, W, 4, W, 'bottom');
-  for (const side of [-1, 1]) m.box(glass, -W + 0.8, 1.3, side * W - 0.02 * (1 + side), W - 0.8, 2.6, side * W + 0.02 * (1 - side), '');
-  m.box(dark, -0.9, 0, W - 0.04, 0.9, 2.3, W);
+  // (windows and door stand proud of the wall: two surfaces in one plane flicker)
+  const F = W - 0.05;
+  m.box(wall, -F, 0, -F, F, 4, F, 'bottom');
+  for (const side of [-1, 1]) m.box(glass, -W + 0.8, 1.3, side * F - 0.02 * (1 - side), W - 0.8, 2.6, side * F + 0.02 * (1 + side), '');
+  m.box(dark, -0.9, 0, F - 0.04, 0.9, 2.3, W);
   // the shaft
   m.box(concrete, -2, 4, -2, 2, cabY, 2, 'bottom');
   for (let y = 6; y < cabY - 1; y += 3) m.box(glass, -0.5, y, 1.98, 0.5, y + 1.2, 2.04);
@@ -289,8 +291,10 @@ function buildHangar(id: string, s: ItemSize): THREE.Group {
   const wallH = s.h * 0.55;
   const t = 0.25;
   // side and back walls
-  m.box(sheet, -W, 0, -D, -W + t, wallH, D, 'bottom');
-  m.box(sheet, W - t, 0, -D, W, wallH, D, 'bottom');
+  // (a little inside the frame of the door: two surfaces in one plane flicker)
+  const out = 0.04;
+  m.box(sheet, -W + out, 0, -D, -W + t, wallH, D - out, 'bottom');
+  m.box(sheet, W - t, 0, -D, W - out, wallH, D - out, 'bottom');
   m.box(sheet, -W, 0, -D, W, wallH, -D + t, 'bottom');
   // the arched roof (a barrel vault along Z) and its gable ends
   const seg = 12;
@@ -312,7 +316,7 @@ function buildHangar(id: string, s: ItemSize): THREE.Group {
       [0, 1],
     ]);
     // the back gable: a fan from the middle of the wall top; the front one above the door
-    for (const z of [-D, D]) {
+    for (const z of [-D, D - out]) {
       const n: [number, number, number] = [0, 0, z > 0 ? 1 : -1];
       m.quad(sheet, [0, wallH, z], [x0, y0, z], [x1, y1, z], [0, wallH, z], n, [
         [0, 0],
@@ -323,7 +327,7 @@ function buildHangar(id: string, s: ItemSize): THREE.Group {
     }
   }
   // the door opening's frame, the door leaves pushed aside, a floor
-  m.box(frame, -W, wallH - 0.6, D - 0.3, W, wallH, D);
+  m.box(frame, -W, wallH - 0.6, D - 0.3, W, wallH + out, D);
   m.box(frame, -W, 0, D - 0.4, -W + 0.6, wallH, D);
   m.box(frame, W - 0.6, 0, D - 0.4, W, wallH, D);
   m.box(sheet, -W + 0.3, 0, D - 1.2, -W + 0.6, wallH - 0.7, D - 0.5);

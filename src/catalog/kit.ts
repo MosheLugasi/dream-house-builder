@@ -10,6 +10,7 @@ import { loadTexture } from '../assets/loader';
 import { addWind } from '../render3d/effects';
 import { getMaxAnisotropy } from '../materials/textureGen';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bringOut, flushFaces, markSolid, squareBounds } from './flush';
 import { boxGeo, mergeable, mergePlaced, roundedBox, type Placed } from './fastGeo';
 
 export type V3 = [number, number, number];
@@ -1960,6 +1961,8 @@ export class Kit {
   /** Vertical cylinder / cone; `r` is the bottom radius, `rTop` defaults to `r`. */
   cyl(r: number, h: number, mat: THREE.Material, x = 0, y = 0, z = 0, rTop: number = r, seg = 20): THREE.Mesh {
     const g = new THREE.CylinderGeometry(rTop, r, h, seg);
+    const wide = Math.max(r, rTop);
+    markSolid(g, wide, h / 2, wide);
     if (usesMeters(mat)) roundUV(g, Math.PI * (r + rTop), h, usesGrain(mat), partOffset(x, y, z));
     return this.add(mesh(g, mat), x, y + h / 2, z);
   }
@@ -2111,6 +2114,8 @@ export function bake(root: THREE.Object3D, name = ''): THREE.Group {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const buckets = new Map<string, { mat: THREE.Material; cast: boolean; recv: boolean; list: Placed[]; plain: boolean }>();
+  /** the flat-sided parts, in the order they were added (`flush.ts`) */
+  const flats: { box: THREE.Box3; material: THREE.Material; placed: Placed }[] = [];
   const m4 = new THREE.Matrix4();
   const parts: THREE.Object3D[] = [];
   const visit = (o: THREE.Object3D): void => {
@@ -2131,10 +2136,15 @@ export function bake(root: THREE.Object3D, name = ''): THREE.Group {
       b = { mat, cast: me.castShadow, recv: me.receiveShadow, list: [], plain: true };
       buckets.set(key, b);
     }
-    b.list.push({ geo: me.geometry, matrix: new THREE.Matrix4().multiplyMatrices(inv, me.matrixWorld) });
+    const placed = { geo: me.geometry, matrix: new THREE.Matrix4().multiplyMatrices(inv, me.matrixWorld) };
+    b.list.push(placed);
     if (!mergeable(me.geometry)) b.plain = false;
+    const box = mat.transparent ? null : squareBounds(me.geometry, placed.matrix);
+    if (box) flats.push({ box, material: mat, placed });
   };
   visit(root);
+  const lift = flushFaces(flats);
+  if (lift) flats.forEach((f, i) => bringOut(f.placed.geo, f.placed.matrix, f.box, lift, i));
   const out = new THREE.Group();
   out.name = name;
   // size-dependent anchors of parametric builds travel with the baked template
