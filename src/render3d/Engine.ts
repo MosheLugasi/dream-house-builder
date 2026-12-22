@@ -800,8 +800,35 @@ export class Engine {
   }
 
   stop(): void {
+    const ran = this.running;
     this.running = false;
     cancelAnimationFrame(this.raf);
+    // a 2D editor opens over a walk: the walk ends here, no frame will do it (its game and score panel, its
+    // keys, the hum of its engine and its physics went on behind the map)
+    const { mode } = useStore.getState();
+    if (ran && this.mode === 'walk' && mode !== 'walk') {
+      this.keepPlace();
+      this.mode = mode;
+      this.applyMode();
+      this.dirty = true;
+    }
+  }
+
+  /** where the walk was when a 2D editor opened: it goes on there (see applyMode) */
+  private resume: { project: string; at: Vec2; y: number; yaw: number } | null = null;
+
+  private keepPlace(): void {
+    const v = this.walk.currentVehicle;
+    const spec = v?.def.vehicle;
+    this.resume =
+      spec?.boat || spec?.aircraft
+        ? null
+        : {
+            project: useStore.getState().project.id,
+            at: v ? { x: v.holder.position.x, y: v.holder.position.z } : { ...this.walk.pos },
+            y: this.walk.y,
+            yaw: Math.atan2(-this.walk.forward().x, -this.walk.forward().y),
+          };
   }
 
   private frame(): void {
@@ -1187,8 +1214,6 @@ export class Engine {
     vehicles.done(req.seq);
     const st = useStore.getState();
     if (this.mode === 'walk') {
-      // (also asked from the 2D map while this engine was paused in walk mode: back to walking, driving)
-      if (st.mode !== 'walk') st.setMode('walk');
       if (useMiniGame.getState().active) {
         useWalk.getState().toast('קודם מסיימים את המשחק 🙂');
         return;
@@ -2220,6 +2245,13 @@ export class Engine {
     this.controls.update();
   }
 
+  /** a place in a building or right beside it */
+  private insideOf(b: Building, at: Vec2): boolean {
+    const p = toLocal(b, at);
+    const r = this.localBounds(b);
+    return p.x > r.minX - 2 && p.x < r.maxX + 2 && p.y > r.minY - 2 && p.y < r.maxY + 2;
+  }
+
   private applyMode(): void {
     this.stars.group.visible = this.mode === 'walk';
     this.traffic.group.visible = this.mode === 'walk';
@@ -2250,6 +2282,15 @@ export class Engine {
         const centre = toSite(b, { x: cx, y: (lb.minY + lb.maxY) / 2 });
         yaw = Math.atan2(start.x - centre.x, start.y - centre.y);
       }
+      // back from a look at a 2D editor: where the walk was – unless a room is chosen, or the house being
+      // edited is another place
+      const back = this.resume;
+      this.resume = null;
+      if (back?.project === st.project.id && (st.scope === 'site' || (st.selection?.kind !== 'room' && this.insideOf(b, back.at)))) {
+        start = back.at;
+        y = back.y;
+        yaw = back.yaw;
+      }
       // started from the vehicle picker with a place clicked on the map
       const vs = this.vehicleStart;
       if (vs?.at) {
@@ -2268,6 +2309,7 @@ export class Engine {
       this.startPhysics();
       this.interactions.particles.setViewport(this.height * this.renderer.getPixelRatio(), this.camera.fov);
     } else {
+      if (this.mode === 'view3d') this.resume = null;
       this.games.stop();
       this.residents?.stop();
       this.drive.reset();

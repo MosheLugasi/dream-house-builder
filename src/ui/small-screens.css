@@ -168,6 +168,11 @@
     top: 56px;
   }
 }
+@media (max-width: 900px) {
+  .mode-walk .view-controls .chip-label {
+    display: none;
+  }
+}
 /* (touch screens up to here have no clock: touch-stick.css) */
 @media (max-width: 1000px) {
   .mode-walk :has(> .touch-stick) > .view-controls {
@@ -178,6 +183,11 @@
 /* a choice in a game and the hint that belongs to it: one over the other */
 .mg-choices ~ .mg-hint {
   bottom: 80px;
+}
+
+/* the panel of a game and the map under it */
+.app:not(:has(.touch-stick)):has(> .mg-hud) .miniAtlas {
+  top: clamp(246px, 40%, 300px);
 }
 
 /* ---- touch: the left corner has the stick, the right one the gauges; the corner over the gauges the map ---- */
@@ -211,6 +221,9 @@
 .app:has(.touch-stick) > .mg-hud:not([data-game='driving']) {
   top: 64px;
   inset-inline-end: 8px;
+}
+.app:has(.touch-stick) > .ms-tracker {
+  top: 154px;
 }
 @media (max-width: 1000px), (max-height: 530px) {
   .app:has(.touch-stick) > .mg-hud:not([data-game='driving']) {
@@ -317,8 +330,17 @@
   .app:has(.touch-stick) > :is(.ms-prompt, .ms-dialog) {
     bottom: 220px;
   }
+  /* (under four rows of chips, and the map under it) */
   .app:has(.touch-stick) > .ms-tracker {
-    top: 200px;
+    top: 236px;
+  }
+  .app:has(.touch-stick):has(> .ms-tracker) .miniAtlas {
+    top: 296px;
+  }
+  .miniAtlas:has(~ .touch-stick):has(~ .flight-hud) {
+    top: 182px;
+    left: auto;
+    right: 10px;
   }
 }
 
@@ -327,10 +349,14 @@
   .touch-stick ~ .view-controls {
     gap: 5px;
   }
-  .lift-panel {
-    z-index: 6;
+  .touch-stick ~ .lift-panel {
+    inset-inline-start: auto;
+    left: 148px;
     max-height: calc(100% - 16px);
     overflow-y: auto;
+  }
+  .touch-stick ~ :is(.view-controls, .emote-bar):has(~ .lift-panel) {
+    display: none;
   }
   .miniAtlas:has(~ .touch-stick) {
     top: auto;
@@ -370,8 +396,8 @@
     max-width: 42vw;
   }
   .app:has(.touch-stick) > .ms-tracker {
-    top: 154px;
-    inset-inline-end: 92px;
+    top: 152px;
+    inset-inline-end: 148px;
     max-width: 38vw;
   }
 }
