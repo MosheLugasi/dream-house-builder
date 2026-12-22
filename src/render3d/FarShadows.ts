@@ -28,7 +28,7 @@ export interface FarShadowWorld {
 export class FarShadows {
   readonly map = new FarShadow();
   /** (filled in by the engine each frame: one object, no garbage) */
-  readonly world: FarShadowWorld = { project: null as unknown as Project, props: null as unknown as ItemLayer, furniture: { lamps: [], signals: [], signs: [], trees: [] }, trees: [] };
+  readonly world: FarShadowWorld = { project: null as unknown as Project, props: null as unknown as ItemLayer, furniture: { lamps: [], signals: [], signs: [], trees: [], stopLines: [] }, trees: [] };
   private seen: { project: Project | null; furniture: RoadFurniture | null; items: number } = { project: null, furniture: null, items: -1 };
   private key: unknown[] = [];
   private treeCount = 0;
