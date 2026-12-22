@@ -74,6 +74,8 @@ export const SOLID_DECK = 2.2;
 export const DECK_THICKNESS = 0.95;
 /** no bits of barrier or kerb shorter than this between two gaps */
 const MIN_PART = 4.5;
+/** barriers keep this far off the asphalt of the roads they give way to */
+const RAIL_CLEAR = 0.9;
 /** a kerbed street gets a parapet where it is higher than this */
 export const RAIL_FROM = 0.5;
 const BUCKET = 16;
@@ -429,6 +431,18 @@ export class RoadQuery {
     return g > 0 && g < SIDEWALK_H - 1e-3;
   }
 
+  /** Is (x, y) well inside the carriageway of the road itself? */
+  private onOwnLanes(e: EdgeGeom, x: number, y: number, z: number): boolean {
+    const list = this.buckets.get(bucketKey(Math.floor(x / BUCKET), Math.floor(y / BUCKET)));
+    if (!list) return false;
+    for (const it of list) {
+      if (!('e' in it) || it.e !== e) continue;
+      const h = segProject(e, it.k, x, y);
+      if (h && Math.abs(h.z - z) <= 0.6 && h.off > 0.4 - e.spec.left && h.off < e.spec.right - 0.4) return true;
+    }
+    return false;
+  }
+
   /**
    * The parts of a piece of a road's centre line where nothing crosses it at lateral offset `off`
    * (barriers, medians and kerbs have gaps where another road runs through at the same height).
@@ -438,11 +452,24 @@ export class RoadQuery {
     const s1 = line[line.length - 1].s;
     const n = Math.max(1, Math.ceil((s1 - s0) / 1.5));
     const median = e.spec.median && Math.abs(off) <= e.spec.median.half;
+    const rail = off === 0 ? e.spec.median?.kind === 'barrier' : Math.abs(off) > (off < 0 ? e.spec.left : e.spec.right) + e.spec.sidewalk + 0.1;
     const blocked = (s: number) => {
       // (the median starts where the road has widened out of a grid street)
       if (median && (s < e.mouthA || s > e.len - e.mouthB)) return true;
       const p = lineAt(line, s);
-      return this.onOtherAsphalt(e, p.x - p.ty * off, p.y + p.tx * off, p.z);
+      const x = p.x - p.ty * off;
+      const y = p.y + p.tx * off;
+      if (this.onOtherAsphalt(e, x, y, p.z)) return true;
+      if (!rail) return false;
+      // (barriers end a little before the other road: its lanes run close to its edge. And where a road
+      // bends tighter than it is wide, or curls back, they would fold over onto its own lanes)
+      return (
+        this.onOtherAsphalt(e, x + RAIL_CLEAR, y, p.z) ||
+        this.onOtherAsphalt(e, x - RAIL_CLEAR, y, p.z) ||
+        this.onOtherAsphalt(e, x, y + RAIL_CLEAR, p.z) ||
+        this.onOtherAsphalt(e, x, y - RAIL_CLEAR, p.z) ||
+        (off !== 0 && this.onOwnLanes(e, x, y, p.z))
+      );
     };
     const parts: Sample[][] = [];
     let from: number | null = null;

@@ -1,4 +1,4 @@
-import { groupOf, lineAt, type EdgeEnd, type EdgeGeom, type JunctionGeom } from './geometry';
+import { besideArm, groupOf, lineAt, type EdgeEnd, type EdgeGeom, type JunctionGeom } from './geometry';
 import type { RoadQuery } from './query';
 
 /**
@@ -74,7 +74,8 @@ export function hashStr(s: string, salt = 0): number {
   return (h >>> 0) / 4294967296;
 }
 
-const at = (j: { x: number; y: number }, e: EdgeEnd, t: number, off: number) => ({ x: j.x + e.dx * t - e.dy * off, y: j.y + e.dy * t + e.dx * off });
+/** (along the road as it runs: on a curve, straight out from the junction may be the middle of its lanes) */
+const at = (_j: unknown, e: EdgeEnd, t: number, off: number) => besideArm(e, t, off);
 
 export function roadFurniture(q: RoadQuery): RoadFurniture {
   const g = q.geom;

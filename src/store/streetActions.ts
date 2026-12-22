@@ -12,16 +12,18 @@ import {
   nearestEdge,
   nearestNode,
   portalNear,
+  portalOut,
   removeEdge,
   reverseEdge,
   smoothJoint,
   splitEdge,
+  squareToGrid,
   toggleRoundabout,
 } from '../model/roads/edit';
 import { roadClearance, type RoadClearance, type RoadScope } from '../model/roads/clearance';
 import { roadQuery } from '../model/roads/query';
 import { ROAD_SPECS, type RoadKind, type StreetNetwork } from '../model/roads/types';
-import type { Project, Vec2 } from '../model/types';
+import { ROAD_CELL, type Project, type Vec2 } from '../model/types';
 import { getFurniture } from '../catalog';
 import { collisionFootprint } from './actions';
 import { useStore } from './store';
@@ -129,10 +131,40 @@ function nodeFor(net: StreetNetwork, t: StreetTarget): string | null {
 }
 
 /**
+ * A street that would fold back over the grid street it was started on leaves that street on the side it is
+ * going to: of the open sides of the same cell, the one that faces it.
+ */
+function facingSide(t: StreetTarget, other: Vec2): StreetTarget {
+  if (!('portal' in t) || !t.portal) return t;
+  const { roads } = S().project.site;
+  const out = portalOut(roads, t.at);
+  if (!out) return t;
+  const facing = (at: Vec2, d: Vec2) => (d.x * (other.x - at.x) + d.y * (other.y - at.y)) / (Math.hypot(other.x - at.x, other.y - at.y) || 1);
+  const half = ROAD_CELL / 2;
+  const mid = { x: t.at.x - out.x * half, y: t.at.y - out.y * half };
+  const now = facing(t.at, out);
+  if (now > 0) return t;
+  let best = now + 0.3;
+  let side = t;
+  for (const d of [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]) {
+    const at = { x: mid.x + d.x * half, y: mid.y + d.y * half };
+    const open = portalOut(roads, at);
+    const f = facing(at, d);
+    if (open && open.x === d.x && open.y === d.y && f > best) {
+      best = f;
+      side = { at, portal: true };
+    }
+  }
+  return side;
+}
+
+/**
  * Draw a street piece from `from` to `to` (one undo step). `prevEdge`: the piece drawn just before (its end
  * is `from`): the joint is smoothed into a curve. Returns the new edge and its end node.
  */
 export function drawStreet(from: StreetTarget, to: StreetTarget, kind: RoadKind, prevEdge?: string): { edge: string; node: string } | null {
+  from = facingSide(from, to.at);
+  to = facingSide(to, from.at);
   const a = from.at;
   const b = to.at;
   // (a piece much shorter than the road is wide is no road: its sides would cross the lanes of the next one)
@@ -152,6 +184,7 @@ export function drawStreet(from: StreetTarget, to: StreetTarget, kind: RoadKind,
     const prev = prevEdge ? net.edges.find((e) => e.id === prevEdge) : undefined;
     const id = addEdge(net, na, nb, kind, prev?.kind === kind ? prev.name : undefined);
     if (!id) return;
+    squareToGrid(net, id, d.site.roads);
     if (prev && edgesAt(net, na).length === 2) smoothJoint(net, na, prev.id, id);
     out = { edge: id, node: nb };
   });

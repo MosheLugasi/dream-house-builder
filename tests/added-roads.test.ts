@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useProgress } from '../src/game/progress';
+import { randomStreets } from './helpers/editorFuzz';
 import { buildRoadWorld, drawLine, raiseNodes, roadDriver, roadFaults, routesOf } from './helpers/roadDrive';
+import { lineAt } from '../src/model/roads/geometry';
 import { roadQuery, siteReach } from '../src/model/roads/query';
+import type { RoadKind } from '../src/model/roads/types';
 import { addProp, setRoad } from '../src/store/actions';
 import { newProject, useStore } from '../src/store/store';
 import { makeWay, roadObstacles, roundaboutAt } from '../src/store/streetActions';
@@ -45,6 +48,51 @@ describe('added roads can be driven from end to end', () => {
     roundaboutAt({ x: 0, y: -100 }, 4);
     raiseNodes((n) => Math.hypot(n.x, n.y + 100) < 5, 4);
     expect(await roadFaults()).toEqual([]);
+  });
+
+  it('a road that goes on with another width narrows within a few meters, straight on or in a curve', { timeout: 60000 }, async () => {
+    for (const [a, b] of [['avenue', 'residential'], ['highway', 'lane'], ['residential', 'oneway'], ['ramp', 'highway']] as Array<[RoadKind, RoadKind]>) {
+      for (const deg of [0, 1, 3, 5, 10, 20, 25, 'curve'] as const) {
+        const end = deg === 'curve' ? { x: 200, y: 30 } : { x: 100 + 100 * Math.cos((deg * Math.PI) / 180), y: 100 * Math.sin((deg * Math.PI) / 180) };
+        S().update((d) => {
+          d.site.streets = {
+            nodes: [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 100, y: 0 }, { id: 'c', ...end }],
+            edges: [{ id: 'ab', a: 'a', b: 'b', kind: a }, { id: 'bc', a: 'b', b: 'c', kind: b, ...(deg === 'curve' ? { c1: { x: 150, y: 4 } } : {}) }],
+          };
+        });
+        const q = roadQuery(site());
+        for (const e of q.geom.edges) {
+          expect([a, b, deg, Math.max(e.trimA, e.trimB) < 15]).toEqual([a, b, deg, true]);
+          // asphalt (or its median) all the way along the middle of the road
+          for (let s = 0.5; s < e.len - 0.5; s += 1) {
+            const p = lineAt(e.line, s);
+            expect([a, b, deg, s, ['asphalt', 'median'].includes(q.kindAt(p.x, p.y) ?? '')]).toEqual([a, b, deg, s, true]);
+          }
+        }
+        if (deg === 'curve') expect(await roadFaults()).toEqual([]);
+      }
+    }
+  });
+
+  it('a street leaves a grid road straight and then curves, on the side it is going to', { timeout: 60000 }, async () => {
+    grid();
+    drawLine([[25, 10], [80, 40]], 'highway');
+    drawLine([[-35, 10], [-100, 25]], 'ramp');
+    // (clicked at the end of the grid road, but going back beside it)
+    drawLine([[-80, 5], [-30, -40]], 'ramp');
+    const net = site().streets!;
+    const start = (k: number) => net.nodes.find((n) => n.id === net.edges[k].a)!;
+    expect([start(0).x, start(0).y, net.edges[0].c1!.x]).toEqual([25, 10, 25]);
+    expect([start(2).x, start(2).y]).toEqual([-75, 0]);
+    expect(await roadFaults({ speed: 8 })).toEqual([]);
+  });
+
+  it('streets clicked at random over a grid road, some of them raised', { timeout: 90000 }, async () => {
+    for (const seed of [1, 9, 19, 26]) {
+      newProject('empty');
+      randomStreets(seed);
+      expect([seed, await roadFaults({ speed: 9, only: 'streets' })]).toEqual([seed, []]);
+    }
   });
 
   it('a bridge higher than its ramps can climb is only as high as they can', () => {

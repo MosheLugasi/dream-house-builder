@@ -95,6 +95,15 @@ function initialProject(): Project {
   return loadCurrentProject() ?? sampleProject();
 }
 
+/** Undo / redo may add or take away buildings and floors: stay with the building and floor being edited. */
+function sameBuilding(from: Project, to: Project): Pick<State, 'buildingIndex' | 'levelIndex'> {
+  const { buildingIndex, levelIndex } = useStore.getState();
+  const id = from.buildings[Math.min(buildingIndex, from.buildings.length - 1)]?.id;
+  const at = to.buildings.findIndex((b) => b.id === id);
+  const index = at < 0 ? Math.min(buildingIndex, to.buildings.length - 1) : at;
+  return { buildingIndex: index, levelIndex: at < 0 ? 0 : Math.min(levelIndex, to.buildings[index].levels.length - 1) };
+}
+
 export const useStore = create<State>((set, get) => ({
   project: initialProject(),
   past: [],
@@ -129,11 +138,12 @@ export const useStore = create<State>((set, get) => ({
   },
   update: (fn, opts) => {
     const { project, past } = get();
-    const next = produce(project, (d) => {
-      fn(d);
+    // (nothing changed: no undo step, or "undo" would seem dead)
+    const changed = produce(project, (d) => void fn(d));
+    if (changed === project) return;
+    const next = produce(changed, (d) => {
       d.updatedAt = Date.now();
     });
-    if (next === project) return;
     if (opts?.transient) set({ project: next });
     else set({ project: next, past: [...past, project].slice(-MAX_HISTORY), future: [] });
   },
@@ -143,14 +153,18 @@ export const useStore = create<State>((set, get) => ({
     set({ past: [...past, project].slice(-MAX_HISTORY), future: [] });
   },
   undo: () => {
-    const { project, past, future } = get();
-    if (!past.length) return;
-    set({ project: past[past.length - 1], past: past.slice(0, -1), future: [project, ...future], selection: null });
+    const { project, future } = get();
+    let past = get().past;
+    // (a gesture that was begun but changed nothing left a step identical to now)
+    while (past.length && past[past.length - 1] === project) past = past.slice(0, -1);
+    if (!past.length) return set({ past });
+    const to = past[past.length - 1];
+    set({ project: to, past: past.slice(0, -1), future: [project, ...future], selection: null, ...sameBuilding(project, to) });
   },
   redo: () => {
     const { project, past, future } = get();
     if (!future.length) return;
-    set({ project: future[0], past: [...past, project], future: future.slice(1), selection: null });
+    set({ project: future[0], past: [...past, project], future: future.slice(1), selection: null, ...sameBuilding(project, future[0]) });
   },
   loadProject: (project) =>
     set({ project, past: [], future: [], selection: null, levelIndex: 0, buildingIndex: 0, tool: { type: 'select' } }),

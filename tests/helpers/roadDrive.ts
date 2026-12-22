@@ -28,7 +28,7 @@ export interface RoadWorld {
 }
 
 /** a canvas that swallows every drawing call (materials are made, never looked at) */
-function fakeCanvas(): void {
+export function fakeCanvas(): void {
   const g = globalThis as unknown as Record<string, unknown>;
   if (g.document) return;
   const ctx: unknown = new Proxy(function () {} as object, {
@@ -37,6 +37,16 @@ function fakeCanvas(): void {
     apply: () => ctx,
   });
   g.document = { createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => ctx }) };
+  g.Path2D ??= class {
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
+    arc() {}
+    rect() {}
+    ellipse() {}
+    quadraticCurveTo() {}
+    bezierCurveTo() {}
+  };
   g.ImageData ??= class {
     constructor(
       readonly data: Uint8ClampedArray,
@@ -449,9 +459,10 @@ export function raiseNodes(at: (n: { x: number; y: number }) => boolean, z: numb
 }
 
 /** Everything wrong with the roads of the project: what stands in a lane, and what stops a car that drives along it. */
-export async function roadFaults(opts: { car?: string; only?: ReadonlySet<string>; speed?: number } = {}): Promise<string[]> {
+export async function roadFaults(opts: { car?: string; only?: ReadonlySet<string> | 'streets'; speed?: number } = {}): Promise<string[]> {
   const w = buildRoadWorld();
-  const mine = (id?: string) => !opts.only || (!!id && opts.only.has(id));
+  const { only } = opts;
+  const mine = (id?: string) => !only || (!!id && (only === 'streets' ? !id.startsWith('g:') : only.has(id)));
   const out = sweepLanes(w, { lanes: (l) => mine(l.edge) }).map(describeFault);
   const d = await roadDriver(w, opts.car);
   for (const r of routesOf(w.q)) {
