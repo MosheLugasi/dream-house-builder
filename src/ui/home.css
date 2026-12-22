@@ -547,6 +547,21 @@
   .stage:has(.furnish-panel) .level-bar {
     display: none;
   }
+  .family-panel {
+    display: block;
+    overflow-y: auto;
+    padding: 10px 12px;
+  }
+  .family-panel > * + * {
+    margin-top: 8px;
+  }
+  .family-panel .family-list,
+  .family-panel .wish-list {
+    overflow: visible;
+  }
+  .family-panel > .btn {
+    width: 100%;
+  }
   .family-dock.open {
     top: 8px;
     max-height: calc(100% - 16px);
