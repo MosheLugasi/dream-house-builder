@@ -382,4 +382,42 @@ describe('shader warm-up', () => {
     warm.pump(scene, cam, null, 50);
     expect(made.filter((x) => x.mat.type === 'MeshDistanceMaterial').length).toBe(3);
   });
+
+  it('compiles another light state for a stand-in of the scene, and lets those materials pick their shader again', () => {
+    const scenes: THREE.Object3D[] = [];
+    const lights: number[] = [];
+    const props = new Map<unknown, { lightsStateVersion: number }>();
+    const r = {
+      ...fakeRenderer(),
+      properties: { get: (m: unknown) => props.get(m) ?? {} },
+      compile: (proxy: THREE.Object3D, _cam: THREE.Camera, target: THREE.Object3D) => {
+        scenes.push(target);
+        let n = 0;
+        target.traverseVisible((o) => (n += (o as THREE.Light).isLight ? 1 : 0));
+        lights.push(n);
+        proxy.traverse((o) => props.set((o as THREE.Mesh).material, { lightsStateVersion: 7 }));
+      },
+    } as unknown as THREE.WebGLRenderer;
+    const warm = new ShaderWarmup(r);
+    const scene = new THREE.Scene();
+    const lamp = new THREE.PointLight();
+    lamp.visible = false;
+    const box = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    scene.add(lamp, box);
+    warm.variants = [
+      () => {
+        lamp.visible = true;
+        return () => void (lamp.visible = false);
+      },
+    ];
+    warm.scanSlice(scene);
+    for (let i = 0; i < 4; i++) warm.pump(scene, new THREE.PerspectiveCamera(), null, 50);
+    expect(scenes.length).toBe(2);
+    expect(scenes[0]).toBe(scene);
+    expect(scenes[1]).not.toBe(scene);
+    expect(lights).toEqual([0, 1]);
+    expect(props.get(box.material)!.lightsStateVersion).toBe(-1);
+    expect(lamp.visible).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(scene, 'traverseVisible')).toBe(false);
+  });
 });

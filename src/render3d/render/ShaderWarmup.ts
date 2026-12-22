@@ -144,6 +144,8 @@ export class ShaderWarmup {
   /** the programs made for them */
   private readonly depthIds: number[] = [];
   private readonly depthScene = new THREE.Scene();
+  /** stands for the scene in its other light states */
+  private readonly stage = new THREE.Scene();
   private depthTarget: THREE.WebGLRenderTarget | null = null;
 
   constructor(private renderer: THREE.WebGLRenderer) {
@@ -401,24 +403,46 @@ export class ShaderWarmup {
     const prev = r.getRenderTarget();
     r.setRenderTarget(target);
     // (the scene's lights from the list, not from a walk over the whole scene: see `lights`)
-    const own = Object.prototype.hasOwnProperty.call(scene, 'traverseVisible');
-    const walk = scene.traverseVisible;
     if (this.lightsOf !== scene) this.sweepLights(scene, Infinity);
     this.lightScene = scene;
-    scene.traverseVisible = this.visibleLights;
+    // Another light state is compiled for a stand-in of the scene: in the scene's own name the renderer took
+    // the lights for changed, twice, and checked the shader of every material on screen again in that frame.
+    const as = variant ? this.stage : scene;
+    if (variant) {
+      as.fog = scene.fog;
+      as.environment = scene.environment;
+      as.environmentRotation = scene.environmentRotation;
+    }
+    const own = Object.prototype.hasOwnProperty.call(scene, 'traverseVisible');
+    const walk = scene.traverseVisible;
+    as.traverseVisible = this.visibleLights;
     try {
-      r.compile(this.proxy, camera, scene);
+      r.compile(this.proxy, camera, as);
+      if (variant) this.recheck(this.list);
       this.compileDepth(camera);
     } catch (err) {
       console.warn('shader warm-up failed', err);
     } finally {
-      if (own) scene.traverseVisible = walk;
-      else delete (scene as Partial<THREE.Object3D>).traverseVisible;
+      if (!variant) {
+        if (own) scene.traverseVisible = walk;
+        else delete (scene as Partial<THREE.Object3D>).traverseVisible;
+      }
       this.lightScene = null;
     }
     r.setRenderTarget(prev);
     undo?.();
     for (const p of programs(r)) if (p.id > before) out.push(p);
+  }
+
+  /** The next draw of these materials picks its shader anew (they hold the one of another light state). */
+  private recheck(list: readonly THREE.Object3D[]): void {
+    for (const o of list) {
+      const mats = (o as THREE.Mesh).material;
+      for (const m of Array.isArray(mats) ? mats : [mats]) {
+        const props = this.renderer.properties?.get(m) as { lightsStateVersion?: number } | undefined;
+        if (props?.lightsStateVersion !== undefined) props.lightsStateVersion = -1;
+      }
+    }
   }
 
   /** … and those with which `this.list` casts shadows, in the same light state */
@@ -443,8 +467,8 @@ export class ShaderWarmup {
           if (this.depthMade.has(key)) continue;
           const d = depthMaterial(mat as THREE.MeshStandardMaterial, point);
           this.depthMade.set(key, d);
-          // (the object itself, seen with that material)
-          stand.push(Object.create(m, { material: { value: d } }) as THREE.Object3D);
+          // (the object itself, seen with that material – batches leave their colours out: `CulledBatch.uncoloured`)
+          stand.push(Object.create(m, { material: { value: d }, _colorsTexture: { value: null } }) as THREE.Object3D);
         }
       }
     }
@@ -622,8 +646,8 @@ const SHADOW_SIDE: Record<number, THREE.Side> = { [THREE.FrontSide]: THREE.BackS
 /** All that the shader of a mesh's shadow depends on (three: WebGLShadowMap `getDepthMaterial`, WebGLPrograms). */
 export function depthLook(o: THREE.Mesh, material: THREE.Material): string {
   const m = material as THREE.MeshStandardMaterial;
-  const b = o as unknown as { isBatchedMesh?: boolean; _colorsTexture?: unknown; isInstancedMesh?: boolean; instanceColor?: unknown; morphTexture?: unknown; isSkinnedMesh?: boolean };
-  const how = b.isBatchedMesh ? (b._colorsTexture ? 'Bc' : 'B') : b.isInstancedMesh ? `I${b.instanceColor ? 'c' : ''}${b.morphTexture ? 'm' : ''}` : b.isSkinnedMesh ? 'S' : 'M';
+  const b = o as unknown as { isBatchedMesh?: boolean; isInstancedMesh?: boolean; instanceColor?: unknown; morphTexture?: unknown; isSkinnedMesh?: boolean };
+  const how = b.isBatchedMesh ? 'B' : b.isInstancedMesh ? `I${b.instanceColor ? 'c' : ''}${b.morphTexture ? 'm' : ''}` : b.isSkinnedMesh ? 'S' : 'M';
   const g = o.geometry;
   const morph = g.morphAttributes;
   return [how, m.shadowSide ?? SHADOW_SIDE[m.side], m.map ? m.map.channel : '-', m.alphaMap ? m.alphaMap.channel : '-', m.alphaTest > 0 || m.alphaToCoverage ? 1 : 0, g.attributes.normal ? 1 : 0, morph?.position ? `${morph.position.length}${morph.normal ? 'n' : ''}${morph.color ? 'c' : ''}` : ''].join();

@@ -801,8 +801,17 @@ export class StaticBatches {
 
   /** The renderer has listed what the camera sees and turns to the shadow maps: what casts one is found again. */
   forShadows(): void {
-    for (const b of this.batches.values()) if (b.mesh.castShadow && b.shown > 0) b.mesh.boundingSphere = b.sphere;
+    for (const b of this.batches.values()) {
+      if (!b.mesh.castShadow || b.shown === 0) continue;
+      b.mesh.boundingSphere = b.sphere;
+      if (b.merged) b.mesh.uncoloured(true);
+    }
     for (const [mesh, g] of this.guests) if (mesh.castShadow) mesh.boundingSphere = g.sphere;
+  }
+
+  /** The shadow maps are done. */
+  afterShadows(): void {
+    for (const b of this.batches.values()) if (b.merged) b.mesh.uncoloured(false);
   }
 
   /** Before the renderer looks for what to draw: until `endRender` it sees only the items that draw something by themselves. */

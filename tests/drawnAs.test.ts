@@ -47,6 +47,16 @@ describe('stand-ins of a material', () => {
     b.setColorAt(id, new THREE.Color('red'));
     expect(b.material).toBe(forBatches(m, true));
     expect(b.source).toBe(m);
+    // … and leaves them out while shadow maps are drawn
+    const inner = b as unknown as { _colorsTexture: unknown };
+    const colours = inner._colorsTexture;
+    expect(colours).toBeTruthy();
+    b.uncoloured(true);
+    b.uncoloured(true);
+    expect(inner._colorsTexture).toBeNull();
+    b.uncoloured(false);
+    b.uncoloured(false);
+    expect(inner._colorsTexture).toBe(colours);
   });
 });
 

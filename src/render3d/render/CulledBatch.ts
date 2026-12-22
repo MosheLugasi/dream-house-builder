@@ -101,6 +101,7 @@ export class CulledBatch extends THREE.BatchedMesh {
   private shadowIds: THREE.DataTexture | null = null;
   private mainIds: THREE.DataTexture | null = null;
   private store: GpuGeometry | null = null;
+  private colours: THREE.DataTexture | null = null;
 
   /** @param source its material (the renderer is given a stand-in of it, `drawnAs.ts`) */
   constructor(instances: number, vertices: number, indices: number, readonly source: THREE.Material) {
@@ -115,6 +116,19 @@ export class CulledBatch extends THREE.BatchedMesh {
   /** Keep the geometry on the graphics card only (before the first one is added). `flush` before every render. */
   useGpu(gl: WebGL2RenderingContext): void {
     this.store = new GpuGeometry(gl);
+  }
+
+  /** While shadow maps are drawn: a shadow has no colour, and one shader for all batches need not be switched. */
+  uncoloured(on: boolean): void {
+    const t = this as unknown as { _colorsTexture: THREE.DataTexture | null };
+    if (on) {
+      if (!t._colorsTexture) return;
+      this.colours = t._colorsTexture;
+      t._colorsTexture = null;
+    } else if (this.colours) {
+      t._colorsTexture = this.colours;
+      this.colours = null;
+    }
   }
 
   /** bytes of the geometry on the graphics card / of those in use (0: three's own way) */

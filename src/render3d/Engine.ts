@@ -367,9 +367,11 @@ export class Engine {
         this.offstage.back();
         this.batches.forShadows();
       }
-      // (nothing to draw: nothing to prepare)
-      if (!lights.length || !(renderer.shadowMap.autoUpdate || renderer.shadowMap.needsUpdate)) return shadows(lights, scene, camera);
-      bodyShadows.during(() => shadows(lights, scene, camera));
+      try {
+        bodyShadows.during(() => shadows(lights, scene, camera));
+      } finally {
+        this.batches.afterShadows();
+      }
     };
     this.scene.onAfterRender = () => this.batches.endRender();
     this.selectionBox.visible = false;
