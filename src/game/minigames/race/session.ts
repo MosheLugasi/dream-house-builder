@@ -4,13 +4,16 @@ import { paceOf } from '../../../physics/vehicleSim';
 import { GANTRY_LIGHTS } from '../../../catalog/items/_gameARace';
 import type { WalkBox } from '../../../render3d/WalkController';
 import type { MiniGameContext, MiniGameSession } from '../types';
+import { roadQuery } from '../../../model/roads/query';
 import {
   buildCircuit,
+  buildStreetCircuit,
   crossGate,
   findLoop,
   idealRaceTime,
   loopTarget,
   normalisedTime,
+  onCircuit,
   project,
   roadNet,
   rubberBand,
@@ -21,6 +24,7 @@ import {
   type DriveSpec,
 } from './circuit';
 import { basic, curtain, disposeFx, textSprite } from './fx';
+import { nearestStart, streetLoop } from './streets';
 import { backToSign, lookWith, makeVehicle, mountPlayer, placeVehicle, Rider, rollWheels, setDriveSpeed, WorldHooks, yawOf, type GameVehicle } from './ride';
 
 export const LAPS = 3;
@@ -206,21 +210,34 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
     const net = roadNet(p.site.roads);
     const sign = p.site.props.find((f) => f.catalogId === 'game-sign-race');
     const anchor = sign ? { x: sign.x, y: sign.y } : ctx.walk.pos;
-    const start = startCellNear(net, p.site.roads, anchor.x, anchor.y);
-    if (!start) throw new Error('no straight road');
     const arches = p.site.props.filter((f) => f.catalogId === 'race-arch');
-    const loop = findLoop(net, start, { ...loopTarget(c.kind), prefer: arches.map((a) => [Math.floor(a.x / 10), Math.floor(a.y / 10)] as [number, number]) });
-    if (!loop) throw new Error('no loop');
     const obstacles = p.site.props.filter((f) => !f.catalogId.startsWith('race-arch')).map((f) => ({ x: f.x, y: f.y }));
-    circuit = buildCircuit(net, loop, { obstacles, arches: arches.map((a) => ({ id: a.id, x: a.x, y: a.y })) });
+    const gates = { obstacles, arches: arches.map((a) => ({ id: a.id, x: a.x, y: a.y })) };
+    const goal = loopTarget(c.kind);
+    // round the blocks of the grid as always, or on the streets the player has drawn: whatever is closer
+    const onGrid = (): Circuit | null => {
+      const start = startCellNear(net, p.site.roads, anchor.x, anchor.y);
+      const loop = start && findLoop(net, start, { ...goal, prefer: arches.map((a) => [Math.floor(a.x / 10), Math.floor(a.y / 10)] as [number, number]) });
+      return loop && buildCircuit(net, loop, gates);
+    };
+    const onStreets = (): Circuit | null => {
+      const loop = streetLoop(streets, anchor, { target: goal.target * 10, min: 150, max: goal.max * 10, prefer: arches });
+      return loop && buildStreetCircuit(loop, gates);
+    };
+    const streets = roadQuery(p.site).geom;
+    const cell = startCellNear(net, p.site.roads, anchor.x, anchor.y);
+    const far = cell ? Math.hypot((cell[0] + 0.5) * 10 - anchor.x, (cell[1] + 0.5) * 10 - anchor.y) : Infinity;
+    const drawn = !!p.site.streets?.edges.length && nearestStart(streets, anchor) < far - 25;
+    circuit = (drawn && onStreets()) || onGrid() || onStreets();
+    if (!circuit) throw new Error('no loop');
+    const track = circuit;
     const sp = speedProfile(circuit, c.drive);
     profile = sp.v;
     ideal = idealRaceTime(sp.lapTime, LAPS, c.drive);
     // the street is closed for the race: parked cars and posts standing on its asphalt step aside
-    const cells = new Set(loop.map(([i, j]) => `${i},${j}`));
     hooks.clearProps(
       ctx.props((item, def) => !item.id.startsWith('v-race-') && (!!def.vehicle || def.category === 'street' || def.category === 'outdoor')).filter(
-        (pp) => cells.has(`${Math.floor(pp.pos.x / 10)},${Math.floor(pp.pos.y / 10)}`) && ctx.groundAt(pp.pos.x, pp.pos.y) < 0.08,
+        (pp) => onCircuit(track, pp.pos.x, pp.pos.y) && ctx.groundAt(pp.pos.x, pp.pos.y) < 0.08,
       ),
     );
     buildTrackObjects(circuit);
@@ -312,7 +329,7 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
       if (g.placed) return;
       const def = gi === 0 ? gantryDef : archDef;
       if (!def) return;
-      const width = gi === 0 ? 10 : 9.4;
+      const width = C.room ? g.half * 2 + (gi === 0 ? 0.8 : 0.2) : gi === 0 ? 10 : 9.4;
       const obj = def.build({ colors: resolveColors(def, gi === 0 ? undefined : { color: gi % 2 ? '#ff7a1a' : '#e8437a' }), size: { ...def.size, w: width } });
       // the front faces the racers coming towards it
       obj.position.set(g.x, ctx.groundAt(g.x, g.y) - 0.1, g.y);
@@ -359,14 +376,18 @@ export function startRace(ctx: MiniGameContext): MiniGameSession {
       return true;
     });
     // only boxes close to the circuit matter
-    const cells = new Set(C.cells.map(([i, j]) => `${i},${j}`));
-    const close = near.filter((b) => cells.has(`${Math.floor(b.x / 10)},${Math.floor(b.y / 10)}`));
+    const close = near.filter((b) => onCircuit(C, b.x, b.y));
     const r = c.width + 0.35;
     for (let i = 0; i < n; i++) {
       let bits = 0;
       for (let l = 0; l < LANES.length; l++) {
         const x = C.xs[i] - C.ty[i] * LANES[l];
         const y = C.ys[i] + C.tx[i] * LANES[l];
+        // (over the kerb of a narrow street)
+        if (C.room && Math.abs(LANES[l]) + c.width * 0.8 > C.room[i]) {
+          bits |= 1 << l;
+          continue;
+        }
         for (const b of close) {
           const cs = Math.cos(-b.rotation);
           const sn = Math.sin(-b.rotation);

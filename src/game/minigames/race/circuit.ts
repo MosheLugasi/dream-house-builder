@@ -219,6 +219,18 @@ export interface Circuit {
   length: number;
   /** gates[0] is the start / finish line at s = 0; then the checkpoints in order */
   gates: Gate[];
+  /** half the asphalt at every sample, m (drawn streets; the grid's streets are all alike) */
+  room?: Float64Array;
+}
+
+/** A closed line to race on, sampled about every metre from the start line. */
+export interface TrackLine {
+  xs: number[];
+  ys: number[];
+  k: number[];
+  /** straight and away from junctions: a gate can stand here (none: asked from the grid) */
+  plain?: boolean[];
+  room?: number[];
 }
 
 /** Corner radius of the racing line in a 10 m street grid. */
@@ -347,9 +359,16 @@ export interface GateOptions {
  * if a lamp post stands where the gantry would go.
  */
 export function buildCircuit(net: RoadNet, loop: ReadonlyArray<Cell>, opts: GateOptions = {}): Circuit {
+  return circuitOf(centreLine(loop, opts.cellSize ?? 10, 1), net, loop, opts);
+}
+
+/** The circuit along a line of drawn streets (streets.ts#streetLoop). */
+export function buildStreetCircuit(line: TrackLine, opts: GateOptions = {}): Circuit {
+  return circuitOf(line, null, [], opts);
+}
+
+function circuitOf(line: TrackLine, net: RoadNet | null, loop: ReadonlyArray<Cell>, opts: GateOptions): Circuit {
   const C = opts.cellSize ?? 10;
-  const ds = 1;
-  const line = centreLine(loop, C, ds);
   let n = line.xs.length;
   const obstacles = opts.obstacles ?? [];
   const tangent = (i: number) => {
@@ -361,6 +380,8 @@ export function buildCircuit(net: RoadNet, loop: ReadonlyArray<Cell>, opts: Gate
     return { x: dx / l, y: dy / l };
   };
   const HALF = C / 2 - 0.4;
+  /** (on the pavement of a drawn street, whatever its width) */
+  const halfAt = (i: number, room = line.room) => (room ? room[i] + 1.4 : HALF);
   /** is a gate at sample i free of posts / trees at both ends? */
   const clear = (i: number) => {
     const t = tangent(i);
@@ -369,7 +390,7 @@ export function buildCircuit(net: RoadNet, loop: ReadonlyArray<Cell>, opts: Gate
       const ry = o.y - line.ys[i];
       const along = rx * t.x + ry * t.y;
       const across = Math.abs(-rx * t.y + ry * t.x);
-      if (Math.abs(along) < 1.3 && across < HALF + 0.8) return false;
+      if (Math.abs(along) < 1.3 && across < halfAt(i) + 0.8) return false;
     }
     return true;
   };
@@ -387,6 +408,8 @@ export function buildCircuit(net: RoadNet, loop: ReadonlyArray<Cell>, opts: Gate
   const xsA = rot(line.xs);
   const ysA = rot(line.ys);
   const kA = rot(line.k);
+  const plain = line.plain && rot(line.plain);
+  const room = line.room && rot(line.room);
   n = xsA.length;
   const xs = Float64Array.from(xsA);
   const ys = Float64Array.from(ysA);
@@ -405,12 +428,13 @@ export function buildCircuit(net: RoadNet, loop: ReadonlyArray<Cell>, opts: Gate
   let length = 0;
   for (let i = 0; i < n; i++) length += Math.hypot(xs[(i + 1) % n] - xs[i], ys[(i + 1) % n] - ys[i]);
   const step = length / n;
-  const gateAt = (i: number, placed?: string): Gate => ({ s: i * step, x: xs[i], y: ys[i], dx: tx[i], dy: ty[i], half: HALF, placed });
+  const gateAt = (i: number, placed?: string): Gate => ({ s: i * step, x: xs[i], y: ys[i], dx: tx[i], dy: ty[i], half: halfAt(i, room), placed });
   const gates: Gate[] = [gateAt(0)];
 
   const cellOf = (x: number, y: number): Cell => [Math.floor(x / C), Math.floor(y / C)];
   const straightAt = (i: number) => {
-    if (k[i] > 0) return false;
+    if (plain) return plain[i];
+    if (k[i] > 0 || !net) return false;
     const [ci, cj] = cellOf(xs[i], ys[i]);
     return isStraight(net, ci, cj);
   };
@@ -439,15 +463,18 @@ export function buildCircuit(net: RoadNet, loop: ReadonlyArray<Cell>, opts: Gate
   } else {
     // automatic checkpoints: evenly spread, on plain straights, clear of lamp posts
     const count = Math.max(3, Math.min(7, Math.round(length / 120)));
+    // (a short lap round the block has room for them closer together)
+    const apart = net ? 40 : Math.min(40, (length / (count + 1)) * 0.5);
+    const free = net ? 30 : Math.min(30, apart);
     for (let g = 1; g <= count; g++) {
       const want = Math.round((length * g) / (count + 1) / step);
       let pick = -1;
       for (let off = 0; off < length / (count + 1) / 2 / step; off++) {
         for (const sgn of [1, -1]) {
           const i = (want + sgn * off + n) % n;
-          if (i * step < 30 || length - i * step < 30) continue;
+          if (i * step < free || length - i * step < free) continue;
           if (!straightAt(i) || !clear(i)) continue;
-          if (gates.some((q) => Math.abs(q.s - i * step) < 40)) continue;
+          if (gates.some((q) => Math.abs(q.s - i * step) < apart)) continue;
           pick = i;
           break;
         }
@@ -457,7 +484,7 @@ export function buildCircuit(net: RoadNet, loop: ReadonlyArray<Cell>, opts: Gate
     }
     gates.sort((a, b) => a.s - b.s);
   }
-  return { cells: loop.map((c) => [c[0], c[1]] as Cell), xs, ys, tx, ty, k, ds: step, length, gates };
+  return { cells: loop.map((c) => [c[0], c[1]] as Cell), xs, ys, tx, ty, k, ds: step, length, gates, ...(room ? { room: Float64Array.from(room) } : {}) };
 }
 
 export interface DriveSpec {
@@ -565,6 +592,13 @@ export function rubberBand(aheadOfPlayer: number): number {
 export const RACE_REF_TIME = 140;
 export function normalisedTime(real: number, ideal: number): number {
   return Math.round((real * (RACE_REF_TIME / Math.max(1, ideal))) * 10) / 10;
+}
+
+/** Is a point on the asphalt of the circuit or right beside it? */
+export function onCircuit(c: Circuit, x: number, y: number): boolean {
+  if (!c.room) return c.cells.some(([i, j]) => i === Math.floor(x / 10) && j === Math.floor(y / 10));
+  const at = project(c, x, y);
+  return at.dist < c.room[at.i] + 1;
 }
 
 /** Circuit length goals (cells of 10 m) per vehicle kind. */

@@ -4,14 +4,14 @@ import { against, challengeLink, cleanName, decodeChallenge, DRIVE_CARS, encodeC
 import { mergeBooks, readBook } from '../src/game/minigames/driving/records';
 import { FAULTS, PRAISE } from '../src/game/minigames/driving/judge';
 import { roadLocator } from '../src/game/minigames/driving/locate';
-import { planRoute, seeded } from '../src/game/minigames/driving/route';
+import { planRoute } from '../src/game/minigames/driving/route';
 import { DriveTally, FAULT_TEXT, PRAISE_TEXT } from '../src/game/minigames/driving/score';
 import { sampleProject } from '../src/model/neighborhood';
 import { roadQuery } from '../src/model/roads/query';
-import type { RoadKind, StreetEdge, StreetNode } from '../src/model/roads/types';
 import { newProject, useStore } from '../src/store/store';
 import { OPS, randomStreets, seeded as editing } from './helpers/editorFuzz';
 import { drive } from './helpers/simDriver';
+import { town } from './helpers/town';
 
 const c: Challenge = { net: 853830784, size: 'medium', seed: 123456, car: 'car-family', name: 'דנה 7', score: 87, praise: 5, time: 243 };
 
@@ -105,28 +105,6 @@ describe('driving contest: the arrow keys', () => {
     }
   }, 30000);
 });
-
-/** a crooked 4 × 4 town: streets of all kinds, straight and curved, some roundabouts, some streets missing */
-function town(n: number): { nodes: StreetNode[]; edges: StreetEdge[] } {
-  const r = seeded(n * 77 + 1);
-  const kinds: RoadKind[] = ['residential', 'residential', 'avenue', 'residential', 'lane', 'oneway'];
-  const size = 70 + r() * 50;
-  const crooked = r() * 22;
-  const nodes: StreetNode[] = [];
-  const edges: StreetEdge[] = [];
-  const off = (by: number) => (r() - 0.5) * by;
-  for (let i = 0; i < 16; i++) nodes.push({ id: `n${i}`, x: (i % 4) * size + off(crooked * 2), y: Math.floor(i / 4) * size + off(crooked * 2), ...(r() < 0.2 ? { roundabout: 12 + Math.floor(r() * 6) } : {}) });
-  const add = (a: StreetNode, b: StreetNode) => {
-    if (r() < 0.12) return;
-    const c1 = r() < 0.4 ? { x: (a.x + b.x) / 2 + off(24), y: (a.y + b.y) / 2 + off(24) } : undefined;
-    edges.push({ id: `e${edges.length}`, a: a.id, b: b.id, kind: kinds[Math.floor(r() * kinds.length)], ...(c1 ? { c1 } : {}) });
-  };
-  for (let i = 0; i < 16; i++) {
-    if (i % 4 < 3) add(nodes[i], nodes[i + 1]);
-    if (i < 12) add(nodes[i], nodes[i + 4]);
-  }
-  return { nodes, edges };
-}
 
 describe('driving contest: whatever the player has built', () => {
   it('routes through made-up towns are driven without a false word', () => {
