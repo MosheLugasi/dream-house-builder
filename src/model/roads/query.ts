@@ -73,7 +73,7 @@ const GRADE = 0.2;
 export const SOLID_DECK = 2.2;
 export const DECK_THICKNESS = 0.95;
 /** no bits of barrier or kerb shorter than this between two gaps */
-const MIN_PART = 2.5;
+const MIN_PART = 4.5;
 /** a kerbed street gets a parapet where it is higher than this */
 export const RAIL_FROM = 0.5;
 const BUCKET = 16;
@@ -558,15 +558,36 @@ function chunksOf(body: Sample[], keep: (p: Sample) => boolean): Sample[][] {
     if (cur.length) {
       const first = cur[0];
       const dev = Math.abs(Math.atan2(first.tx * p.ty - first.ty * p.tx, first.tx * p.tx + first.ty * p.ty));
-      if (dev > 0.07 || p.s - first.s > 26) {
-        const last = cur[cur.length - 1];
+      const last = cur[cur.length - 1];
+      const high = Math.max(first.z, p.z) >= SOLID_DECK;
+      // (an open deck's underside is level: short pieces on a slope, or its low end hangs over what passes under)
+      if (dev > 0.07 || p.s - first.s > 26 || (high && Math.abs(p.z - first.z) > 0.9) || (p.z >= SOLID_DECK && last.z < SOLID_DECK)) {
         flush();
         cur.push(last);
       }
-    }
-    cur.push(p);
+      cur.push(p);
+      if (p.z < SOLID_DECK && last.z >= SOLID_DECK) {
+        flush();
+        cur.push(p);
+      }
+    } else cur.push(p);
   }
   flush();
+  return out;
+}
+
+/** A piece of road cut where the solid ramp turns into an open deck (at the last solid sample). */
+export function splitSolid(run: Sample[]): Sample[][] {
+  const out: Sample[][] = [];
+  let from = 0;
+  for (let k = 0; k < run.length - 1; k++) {
+    const open = run[k].z >= SOLID_DECK;
+    if (open === run[k + 1].z >= SOLID_DECK) continue;
+    const at = open ? k + 1 : k;
+    if (at > from) out.push(run.slice(from, at + 1));
+    from = at;
+  }
+  if (from < run.length - 1) out.push(from ? run.slice(from) : run);
   return out;
 }
 

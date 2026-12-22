@@ -28,7 +28,7 @@ export function Toasts() {
   }, [toast, dismiss]);
   useEffect(() => {
     if (!flash) return;
-    const t = setTimeout(() => setFlash(''), 2200);
+    const t = setTimeout(() => setFlash(''), Math.max(2200, flash.length * 75));
     return () => clearTimeout(t);
   }, [flash, setFlash]);
   return (

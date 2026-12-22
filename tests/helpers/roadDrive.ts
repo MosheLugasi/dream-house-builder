@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { getFurniture, resolveColors } from '../../src/catalog';
 import { roadQuery, type RoadQuery } from '../../src/model/roads/query';
 import { laneAt, type Lane } from '../../src/model/roads/geometry';
-import type { Project } from '../../src/model/types';
 import { loadPhysics, type WalkPhysics } from '../../src/physics';
 import { Engine } from '../../src/render3d/Engine';
 import { ItemLayer } from '../../src/render3d/ItemLayer';
@@ -12,7 +11,9 @@ import { groundKindAt } from '../../src/render3d/drive/ground';
 import { roadSet } from '../../src/render3d/buildSite';
 import { WalkController, type WalkBox, type WalkWorld } from '../../src/render3d/WalkController';
 import { surfaceTop } from '../../src/render3d/walkSurfaces';
+import type { RoadKind } from '../../src/model/roads/types';
 import { useStore } from '../../src/store/store';
+import { drawStreet, setNodeHeight, streetTarget } from '../../src/store/streetActions';
 
 /**
  * Drives real cars over the roads of the project in the store, without a browser: the walk world is
@@ -184,6 +185,11 @@ export interface DriveResult {
 
 export interface RoadDriver {
   drive(lanes: readonly Lane[], opts?: { from?: number; to?: number; speed?: number; assist?: 'easy' | 'realistic'; limit?: number }): DriveResult;
+  /** the project was edited: go on in the world as it is now */
+  setWorld(w: RoadWorld): void;
+  /** hold the keys for a while (gas / steering −1…1) */
+  hold(gas: number, turn: number, seconds: number): void;
+  holder: THREE.Group;
   walk: WalkController;
   physics: WalkPhysics;
   dispose(): void;
@@ -242,6 +248,20 @@ export async function roadDriver(w: RoadWorld, catalogId = 'car-compact'): Promi
   return {
     walk,
     physics,
+    holder,
+    setWorld(next) {
+      w.scene.remove(holder);
+      w = next;
+      w.scene.add(holder);
+      walk.world = w.world;
+      walk.groundKind = w.groundKind;
+      physics.setWorld(w.world);
+    },
+    hold(gas, turn, seconds) {
+      keys(gas, turn);
+      for (let t = 0; t < seconds; t += 1 / 60) walk.update(1 / 60);
+      keys(0, 0);
+    },
     drive(lanes, opts = {}) {
       // the route as one line of points
       const cum: number[] = [0];
@@ -403,4 +423,44 @@ export const describeDrive = (r: DriveResult): string =>
     .filter(Boolean)
     .join('; ');
 
-export const projectOf = (): Project => useStore.getState().project;
+/** Draw a street through the points the way the editor does (click by click: joins, splits, smooth bends). */
+export function drawLine(pts: Array<[number, number]>, kind: RoadKind, tol = 3): string[] {
+  const made: string[] = [];
+  let prev: { edge: string; node: string } | null = null;
+  let from = streetTarget({ x: pts[0][0], y: pts[0][1] }, tol);
+  for (const [x, y] of pts.slice(1)) {
+    const to = streetTarget({ x, y }, tol);
+    const r = drawStreet(from, to, kind, prev?.edge);
+    if (!r) {
+      from = to;
+      continue;
+    }
+    prev = r;
+    made.push(r.edge);
+    const n = useStore.getState().project.site.streets!.nodes.find((q) => q.id === r.node)!;
+    from = { node: r.node, at: { x: n.x, y: n.y } };
+  }
+  return made;
+}
+
+/** Set the height of every node in reach of a point. */
+export function raiseNodes(at: (n: { x: number; y: number }) => boolean, z: number): void {
+  for (const n of [...(useStore.getState().project.site.streets?.nodes ?? [])]) if (at(n)) setNodeHeight(n.id, z);
+}
+
+/** Everything wrong with the roads of the project: what stands in a lane, and what stops a car that drives along it. */
+export async function roadFaults(opts: { car?: string; only?: ReadonlySet<string>; speed?: number } = {}): Promise<string[]> {
+  const w = buildRoadWorld();
+  const mine = (id?: string) => !opts.only || (!!id && opts.only.has(id));
+  const out = sweepLanes(w, { lanes: (l) => mine(l.edge) }).map(describeFault);
+  const d = await roadDriver(w, opts.car);
+  for (const r of routesOf(w.q)) {
+    if (!r.lanes.some((l) => mine(l.edge))) continue;
+    // (narrow lanes have tight corners: the driver takes them slowly)
+    const narrow = r.lanes.some((l) => l.edge && w.q.geom.edgeById.get(l.edge)?.kind === 'lane');
+    const res = d.drive(r.lanes, { from: r.from, to: r.to, speed: opts.speed ?? (narrow ? 6 : 10) });
+    if (failed(res)) out.push(`${r.name}: ${describeDrive(res)}`);
+  }
+  d.dispose();
+  return out;
+}

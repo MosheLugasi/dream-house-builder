@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { finishes } from '../../materials/finishes';
 import { cutLine, lineAt, type EdgeEnd, type EdgeGeom, type JunctionGeom, type Sample } from '../../model/roads/geometry';
-import { DECK_THICKNESS, RAIL_FROM, SOLID_DECK, type RoadQuery } from '../../model/roads/query';
+import { DECK_THICKNESS, RAIL_FROM, SOLID_DECK, splitSolid, type RoadQuery } from '../../model/roads/query';
 import { ASPHALT_Y, ISLAND_H, MARK_Y, SIDEWALK_H, type RoadSpec } from '../../model/roads/types';
 import { hashStr } from '../../model/roads/furniture';
 import { CURB, CURB_RED, CURB_WHITE, detailMaterial, MANHOLE } from '../facadeDetails';
@@ -306,7 +306,7 @@ function edgeMeshes(q: RoadQuery, e: EdgeGeom, chunks: Chunks): void {
     return out;
   };
 
-  for (const run of runs(body, 20)) {
+  for (const run of runs(body, 20).flatMap(splitSolid)) {
     const mid = run[Math.floor(run.length / 2)];
     const mb = chunks.at(mid.x, mid.y);
     const zMax = Math.max(...run.map((p) => p.z));

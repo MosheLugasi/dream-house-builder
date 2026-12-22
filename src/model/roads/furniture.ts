@@ -84,7 +84,8 @@ export function roadFurniture(q: RoadQuery): RoadFurniture {
   const free = (x: number, y: number, r: number) => taken.every(([tx, ty, tr]) => Math.hypot(tx - x, ty - y) > r + tr);
   const take = (x: number, y: number, r: number) => taken.push([x, y, r]);
   /** a spot on a sidewalk / median of this edge, not on another road's asphalt (grid streets too) */
-  const clear = (e: EdgeGeom, x: number, y: number, z: number) => !q.onOtherAsphalt(e, x, y, z) && !onJunction(g.junctions, x, y);
+  // (nor up through a bridge that passes over)
+  const clear = (e: EdgeGeom, x: number, y: number, z: number) => !q.onOtherAsphalt(e, x, y, z) && !onJunction(g.junctions, x, y) && !q.hits(x, y).some((h) => h.z > z + 1);
 
   // ---- traffic lights and signs at junctions (first: they own the corners)
   for (const j of g.junctions) {

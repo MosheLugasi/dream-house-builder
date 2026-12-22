@@ -48,7 +48,8 @@ import {
 import { currentBuilding, currentLevel, useStore, type Mode, type ViewOptions } from '../store/store';
 import { Atmosphere } from './Atmosphere';
 import { BuildingView } from './BuildingView';
-import { buildSite, DEPTH_LAYER, roadPieces, roadSet, setDepthLayer, SIDEWALK_HEIGHT } from './buildSite';
+import { buildSite, DEPTH_LAYER, roadSet, setDepthLayer, SIDEWALK_HEIGHT } from './buildSite';
+import { cellPieces } from '../model/roads/cells';
 import { roadQuery, siteReach, type RoadQuery } from '../model/roads/query';
 import type { TerrainField } from '../model/terrain/field';
 import { RoadView } from './roads/RoadView';
@@ -1800,7 +1801,7 @@ export class Engine {
     // sidewalks are raised: props standing on them rest on these (physics)
     world.raised = [];
     for (const [i, j] of project.site.roads) {
-      for (const [x0, y0, x1, y1] of roadPieces(roads, i, j).sidewalk) world.raised.push([x0, y0, x1, y1, SIDEWALK_HEIGHT]);
+      for (const [x0, y0, x1, y1] of cellPieces(roads, rq.geom.portalArms, i, j).sidewalk) world.raised.push([x0, y0, x1, y1, SIDEWALK_HEIGHT]);
     }
     // the street network: bridge decks and ramps to stand / drive on, their barriers, the piers under
     // them and the street furniture

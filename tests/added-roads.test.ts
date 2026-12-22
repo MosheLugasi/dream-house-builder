@@ -1,0 +1,160 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { useProgress } from '../src/game/progress';
+import { buildRoadWorld, drawLine, raiseNodes, roadDriver, roadFaults, routesOf } from './helpers/roadDrive';
+import { roadQuery, siteReach } from '../src/model/roads/query';
+import { addProp, setRoad } from '../src/store/actions';
+import { newProject, useStore } from '../src/store/store';
+import { makeWay, roadObstacles, roundaboutAt } from '../src/store/streetActions';
+
+// Roads the way a player adds them, driven with the real physics: nothing may stop a car in its lane.
+
+const S = () => useStore.getState();
+const site = () => S().project.site;
+const grid = () => {
+  for (let i = -8; i <= 8; i++) setRoad(i, 0, true);
+};
+const props = () => site().props;
+
+describe('added roads can be driven from end to end', () => {
+  beforeEach(() => newProject('empty'));
+
+  it('side streets of a grid road, and a highway bridge over them', { timeout: 60000 }, async () => {
+    grid();
+    drawLine([[-35, 10], [-35, 90]], 'residential');
+    drawLine([[45, 5], [45, 100]], 'avenue');
+    drawLine([[-160, 60], [-60, 60], [0, 60], [100, 60], [200, 60]], 'highway');
+    raiseNodes((n) => n.y > 55 && n.y < 65 && Math.abs(n.x) < 101, 6);
+    expect(await roadFaults()).toEqual([]);
+  });
+
+  it('roads drawn across each other without a junction', { timeout: 60000 }, async () => {
+    grid();
+    drawLine([[3, -80], [3, 80]], 'highway');
+    drawLine([[-80, 50], [80, 50]], 'avenue');
+    drawLine([[-80, -40], [80, -40]], 'residential');
+    drawLine([[-50, -80], [-50, 80]], 'ramp');
+    expect(await roadFaults()).toEqual([]);
+  });
+
+  it('raised junctions, corners, roundabouts and dead ends have a road surface', { timeout: 60000 }, async () => {
+    drawLine([[-120, 3], [-40, 3], [0, 3], [40, 3], [120, 3]], 'residential');
+    drawLine([[0, 3], [0, 90]], 'residential');
+    raiseNodes((n) => Math.abs(n.x) < 50 && Math.abs(n.y) < 10, 5);
+    drawLine([[-80, -100], [0, -100], [80, -100]], 'avenue');
+    drawLine([[0, -100], [0, -180]], 'avenue');
+    roundaboutAt({ x: 0, y: -100 }, 4);
+    raiseNodes((n) => Math.hypot(n.x, n.y + 100) < 5, 4);
+    expect(await roadFaults()).toEqual([]);
+  });
+
+  it('a bridge higher than its ramps can climb is only as high as they can', () => {
+    drawLine([[-60, 3], [-30, 3], [30, 3], [60, 3]], 'residential');
+    raiseNodes((n) => Math.abs(n.x) < 50, 12);
+    const e = roadQuery(site()).geom.edges.filter((x) => !x.cell);
+    for (const x of e) for (let k = 1; k < x.body.length; k++) {
+      const [p, q] = [x.body[k - 1], x.body[k]];
+      expect(Math.abs(q.z - p.z)).toBeLessThan(0.4 * (q.s - p.s) + 1e-3);
+    }
+    expect(site().streets!.nodes.filter((n) => n.z === 12)).toHaveLength(2);
+  });
+
+  it('a road goes on beyond the edge of the site', { timeout: 60000 }, async () => {
+    drawLine([[0, 3], [150, 3], [300, 3]], 'residential');
+    expect(siteReach(site())).toBeGreaterThan(300);
+    expect(await roadFaults()).toEqual([]);
+  });
+
+  it('driving on after an edit: the old road is gone, the new one is there', { timeout: 60000 }, async () => {
+    drawLine([[-80, 3], [-40, 3], [40, 3], [80, 3]], 'residential');
+    const d = await roadDriver(buildRoadWorld());
+    for (const z of [6, 0, 3]) {
+      raiseNodes((n) => Math.abs(n.x) < 50, z);
+      const w = buildRoadWorld();
+      d.setWorld(w);
+      for (const r of routesOf(w.q)) {
+        const res = d.drive(r.lanes, { from: r.from, to: r.to });
+        expect([res.stuck, res.hits, res.offRoad]).toEqual([null, [], []]);
+      }
+    }
+    d.dispose();
+  });
+
+  it('other vehicles manage them too', { timeout: 60000 }, async () => {
+    grid();
+    drawLine([[45, 5], [45, 90]], 'avenue');
+    drawLine([[-60, 60], [130, 60]], 'highway');
+    for (const car of ['fire-truck', 'race-formula', 'bicycle']) expect([car, await roadFaults({ car, only: new Set(site().streets!.edges.map((e) => e.id)), speed: 7 })]).toEqual([car, []]);
+  });
+});
+
+describe('roads laid over things', () => {
+  it('plants make way, loose things go beside the road, buildings stay – in one undo step', () => {
+    newProject('empty');
+    const tree = addProp('tree', { x: 0, y: 3 }, 0)!;
+    const bench = addProp('street-bench', { x: 20, y: 4 }, 0)!;
+    const lamp = addProp('street-lamp', { x: 30, y: 1 }, 0)!;
+    const far = addProp('tree', { x: 0, y: 30 }, 0)!;
+    const before = S().project;
+    drawLine([[-60, 3], [60, 3]], 'residential');
+    const at = (id: string) => props().find((p) => p.id === id);
+    expect(at(tree)).toBeUndefined();
+    expect(at(far)).toBeDefined();
+    const q = roadQuery(site());
+    for (const id of [bench, lamp]) expect(q.kindAt(at(id)!.x, at(id)!.y)).not.toBe('asphalt');
+    expect(Math.abs(at(bench)!.y - 4)).toBeLessThan(8);
+    expect(useProgress.getState().flash).toContain('פינה');
+    expect(roadObstacles().stuck).toEqual([]);
+    S().undo();
+    expect(S().project).toBe(before);
+  });
+
+  it('what a player puts on a road afterwards stays there until asked', () => {
+    newProject('empty');
+    drawLine([[-60, 3], [60, 3]], 'residential');
+    addProp('tree', { x: 0, y: 3 }, 0);
+    expect(props()).toHaveLength(1);
+    expect(roadObstacles().plants).toHaveLength(1);
+    makeWay(undefined, true);
+    expect(props()).toHaveLength(0);
+    S().undo();
+    expect(props()).toHaveLength(1);
+  });
+
+  it('a street through the houses, the park and the wild country of the sample', { timeout: 90000 }, async () => {
+    newProject('sample');
+    expect(roadObstacles()).toEqual({ plants: [], aside: [], stuck: [], buildings: [], low: null });
+    const houses = S().project.buildings.length;
+    const through = new Set(drawLine([[-60, 25], [60, 25]], 'lane'));
+    expect(roadObstacles({ edges: through }).buildings.length).toBeGreaterThan(0);
+    expect(S().project.buildings).toHaveLength(houses);
+    S().undo();
+    const wild = new Set([...drawLine([[-45, -27], [-25, -30], [-3, -31]], 'residential'), ...drawLine([[-700, 300], [-560, 380], [-420, 330]], 'residential')]);
+    const left = roadObstacles({ edges: wild });
+    expect(left).toEqual({ plants: [], aside: [], stuck: [], buildings: [], low: null });
+    expect(await roadFaults({ only: wild })).toEqual([]);
+  });
+});
+
+describe('a vehicle that is stuck', () => {
+  it('says so and is taken to a free place with R', { timeout: 60000 }, async () => {
+    newProject('empty');
+    grid();
+    // a wall right across the road, and one behind
+    for (const y of [1, 3, 5, 7, 9]) for (const x of [20, 13]) addProp('stone-wall', { x, y }, Math.PI / 2);
+    const d = await roadDriver(buildRoadWorld());
+    const toasts: string[] = [];
+    d.walk.onToast = (t) => void toasts.push(t);
+    d.holder.position.set(16, 0, 6.5);
+    d.holder.rotation.set(0, Math.PI / 2, 0);
+    d.walk.setVehicleSpeed(1);
+    d.hold(1, 0, 5);
+    expect(d.holder.position.x).toBeLessThan(20);
+    expect(toasts.join()).toContain('R');
+    d.walk.rescueAction()?.run();
+    d.hold(0, 0, 0.5);
+    const from = d.holder.position.clone();
+    d.hold(1, 0, 3);
+    expect(d.holder.position.distanceTo(from)).toBeGreaterThan(5);
+    d.dispose();
+  });
+});

@@ -9,7 +9,7 @@ import { addArea, addBuilding, addProp, deleteSelection, setRoad, updateArea, up
 import { useStore, type Selection } from '../store/store';
 import { useVehicles } from '../store/vehicles';
 import { nearestEdge, nearestNode } from '../model/roads/edit';
-import { bendStreet, deleteStreet, drawStreet, moveStreetNode, roundaboutAt, streetTarget, type StreetTarget } from '../store/streetActions';
+import { bendStreet, deleteStreet, drawStreet, makeWay, moveStreetNode, roundaboutAt, streetChanged, streetTarget, type StreetTarget } from '../store/streetActions';
 import { drawStreetNames, drawStreets, drawStreetSelection, streetHandle } from './streets2d';
 import { drawTerrainLines, terrainMap } from './terrainMap';
 import { roadQuery } from '../model/roads/query';
@@ -20,7 +20,7 @@ type Drag =
   | { kind: 'rotate'; id: string; moved: boolean }
   | { kind: 'building'; id: string; grab: Vec2; moved: boolean }
   | { kind: 'area-move'; id: string; grab: Vec2; moved: boolean }
-  | { kind: 'road'; on: boolean; started: boolean }
+  | { kind: 'road'; on: boolean; started: boolean; cells: Set<string> }
   | { kind: 'bend'; id: string; moved: boolean }
   | { kind: 'street-node'; id: string; moved: boolean }
   | { kind: 'area'; start: Vec2 };
@@ -423,7 +423,7 @@ export class SiteView {
         const on = !roadSet(st.project.site).has(`${i},${j}`);
         st.checkpoint();
         setRoad(i, j, on, true);
-        this.drag = { kind: 'road', on, started: true };
+        this.drag = { kind: 'road', on, started: true, cells: new Set([`${i},${j}`]) };
         break;
       }
       case 'area':
@@ -563,6 +563,7 @@ export class SiteView {
         case 'road': {
           const [i, j] = this.cell(world);
           setRoad(i, j, drag.on, true);
+          drag.cells.add(`${i},${j}`);
           break;
         }
         case 'bend':
@@ -607,6 +608,10 @@ export class SiteView {
       }
       return;
     }
+    // (once the gesture is over: things on the road make way, in the same undo step)
+    if (drag?.kind === 'road' && drag.on) makeWay({ cells: drag.cells });
+    else if (drag?.kind === 'bend' && drag.moved) streetChanged({ edge: drag.id });
+    else if (drag?.kind === 'street-node' && drag.moved) streetChanged({ node: drag.id });
     if (drag?.kind === 'area') {
       const st = this.state();
       const tool = st.tool;
