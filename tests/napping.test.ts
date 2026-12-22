@@ -161,6 +161,44 @@ describe('batched items nap', () => {
   });
 });
 
+describe('levels of detail of batched items', () => {
+  it('follow the camera though the renderer never looks at them', () => {
+    const scene = new THREE.Scene();
+    const group = new NapGroup();
+    scene.add(group);
+    const b = new StaticBatches();
+    b.enabled = true;
+    scene.add(b.group);
+    const mat = new THREE.MeshStandardMaterial();
+    const mesh = (n: number) => new THREE.Mesh(new THREE.SphereGeometry(1, n, n), mat);
+    const lod = new THREE.LOD();
+    const [near, mid, far] = [mesh(16), mesh(8), mesh(4)].map((m) => new THREE.Group().add(m));
+    lod.addLevel(near, 0).addLevel(mid, 30).addLevel(far, 72);
+    const holder = new THREE.Group().add(lod);
+    group.add(holder);
+    b.add('tree', holder);
+    const cam = new THREE.PerspectiveCamera(60, 1, 0.1, 500);
+    const at = (z: number): boolean[] => {
+      cam.position.z = z;
+      scene.updateMatrixWorld();
+      cam.updateMatrixWorld();
+      for (let i = 0; i < 20; i++) {
+        b.sync(cam);
+        b.beginRender();
+        // (beyond ~30 m nothing of the item is for the renderer)
+        if (z > 40) expect(group.children.length).toBe(0);
+        b.endRender();
+      }
+      expect(b.stats.meshes).toBe(1);
+      return [near.visible, mid.visible, far.visible];
+    };
+    expect(at(10)).toEqual([true, false, false]);
+    expect(at(36)).toEqual([false, true, false]);
+    expect(at(140)).toEqual([false, false, true]);
+    expect(at(12)).toEqual([true, false, false]);
+  });
+});
+
 describe('vehicles out of sight nap', () => {
   it('works out the parts of a vehicle only while they are drawn', () => {
     const group = new NapGroup();

@@ -72,7 +72,7 @@ float cityNoise( vec2 p ) {
 vec3 cityReflection( vec3 env, vec3 around, vec3 R, float glow, float seed ) {
   float lum = dot( env, vec3( 0.3, 0.59, 0.11 ) );
   // (the sky picture is dark below the horizon: what stands there is lit by the sky and the sun like anything else)
-  float lit = max( lum, dot( around, vec3( 0.3, 0.59, 0.11 ) ) * 0.8 );
+  float lit = max( lum, dot( around, vec3( 0.3, 0.59, 0.11 ) ) * 1.7 );
   float az = ( atan( R.z, R.x ) + seed * 6.2832 ) * 9.0;
   float cell = floor( az );
   float hgt = 0.015 + 0.22 * cityH( cell * 1.7 + 0.3 ) * cityH( cell * 0.31 + 3.0 );
@@ -514,7 +514,8 @@ void cityWindow() {
   // curtain wall spandrels: opaque glass in front of the slab and the ceiling void
   if ( ( fSpandrel && ( pm.y < 0.85 || pm.y > H - 0.5 ) ) || kind > 6.5 ) {
     cityAlbedo = cityTint( tintId ) * 0.08; cityRough = 0.05; cityMetal = 0.0;
-    cityGlass = 1.0; cityF0 = 0.22; cityReflTint = mix( vec3( 1.0 ), cityTint( tintId ) * 2.3, 0.55 ) * ( 0.85 + 0.25 * pane );
+    // (the outer face mirrors nearly without colour, whatever the tint of the glass)
+    cityGlass = 1.0; cityF0 = 0.22; cityReflTint = mix( vec3( 1.0 ), cityTint( tintId ) * 2.3, 0.25 ) * ( 0.85 + 0.25 * pane );
     cityJit = ( vec2( cityH( pane * 7.3 + 1.0 ), cityH( pane * 3.1 + 2.0 ) ) - 0.5 ) * 0.05;
     return;
   }
@@ -530,7 +531,7 @@ void cityWindow() {
   cityGlass = 1.0;
   cityF0 = office ? 0.2 + 0.08 * step( 2.5, tintId ) : 0.06;
   cityJit = ( vec2( cityH( pane * 7.3 + 1.0 ), cityH( pane * 3.1 + 2.0 ) ) - 0.5 ) * ( office ? 0.05 : 0.08 );
-  cityReflTint = ( office ? mix( vec3( 1.0 ), cityTint( tintId ) * 2.3, 0.55 ) : vec3( 1.0 ) ) * ( 0.88 + 0.24 * pane );
+  cityReflTint = ( office ? mix( vec3( 1.0 ), cityTint( tintId ) * 2.3, 0.25 ) : vec3( 1.0 ) ) * ( 0.88 + 0.24 * pane );
   float fres = cityF0 + ( 1.0 - cityF0 ) * pow( 1.0 - NoV, 5.0 );
 
   // ---- the room behind the glass (interior mapping) ----

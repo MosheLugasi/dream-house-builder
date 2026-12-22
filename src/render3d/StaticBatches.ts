@@ -96,6 +96,8 @@ interface Item {
   meshes: number;
   /** levels of detail under the root (see `Lod`) */
   lods: Lod[];
+  /** three's own levels of detail (plants): updated from here, for the renderer passes by what is batched */
+  levels: THREE.LOD[];
   /** position of the root and the reach of its instances (for near / far) */
   center: THREE.Vector3;
   radius: number;
@@ -350,9 +352,10 @@ export class StaticBatches {
   add(id: string, root: THREE.Object3D): void {
     this.remove(id);
     if (!this.enabled) return;
-    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root), center: new THREE.Vector3(), radius: 0, shown: 0, farLods: 0, nap: new Nap(), lively: 0, loose: [], own: false };
+    const item: Item = { root, insts: [], meshes: countMeshes(root), lods: findLods(root), levels: [], center: new THREE.Vector3(), radius: 0, shown: 0, farLods: 0, nap: new Nap(), lively: 0, loose: [], own: false };
     root.updateWorldMatrix(true, true);
     root.traverse((o) => {
+      if ((o as THREE.LOD).isLOD) item.levels.push(o as THREE.LOD);
       const m = o as THREE.Mesh;
       const inst = m.isMesh && batchable(m) ? this.place(m, m.material as THREE.Material) : null;
       if (inst) item.insts.push(inst);
@@ -719,14 +722,14 @@ export class StaticBatches {
     for (let k = 0; k < items.length; k++) {
       const n = turns[k];
       if (n > 1 && !all && (frame + k) % n !== 0) continue;
-      this.follow(items[k], eye);
+      this.follow(items[k], eye, camera);
     }
     for (const nap of napClock.stirred) {
       nap.stirred = false;
       const item = items[nap.phase];
       if (item?.nap !== nap) continue;
       item.lively = frame + LIVELY;
-      if (turns[nap.phase] > 1) this.follow(item, eye);
+      if (turns[nap.phase] > 1) this.follow(item, eye, camera);
     }
     napClock.stirred.length = 0;
     let drawn = 0;
@@ -775,7 +778,7 @@ export class StaticBatches {
   }
 
   /** Bring an item's instances up to date, and set when to look at it again. */
-  private follow(item: Item, eye: THREE.Vector3): void {
+  private follow(item: Item, eye: THREE.Vector3, camera: THREE.Camera): void {
     const st = this.stats;
     const min = this.minSize;
     const near = this.nearDistance;
@@ -798,6 +801,7 @@ export class StaticBatches {
       }
       if (far) item.farLods++;
     }
+    for (const lod of item.levels) if (lod.autoUpdate) lod.update(camera);
     let moved = false;
     for (let i = 0; i < item.insts.length; i++) {
       const inst = item.insts[i];
