@@ -1,3 +1,4 @@
+import type { EdgeGeom } from '../../../model/roads/geometry';
 import type { Approach } from '../../../model/roads/rules';
 import { signalState, type SignalColor } from '../../../model/roads/signals';
 import type { RoadUser, StreetLife } from '../../../model/roads/users';
@@ -220,6 +221,10 @@ export class DriveJudge {
   private shoved = -99;
   /** the last change of lanes */
   private laneAt = -99;
+  /** not driving along a street of several lanes (before it, or round a hairpin of it) */
+  private awayAt = -99;
+  /** followed another street's lane from lane to lane */
+  private led = -99;
   /** the mishap being lived through: when it began, and the points it has cost so far */
   private mishapAt = -99;
   private mishap = 0;
@@ -251,9 +256,10 @@ export class DriveJudge {
   private signalLost = 0;
   private signalMissed = 0;
   /** the turn that is being driven: the way before it, and whether either side was signalled when it began */
-  private turning: { ring: boolean; hx: number; hy: number; begun: boolean; left: boolean; right: boolean; t: number } | null = null;
+  private turning: { ring: boolean; street: EdgeGeom | null; hx: number; hy: number; begun: boolean; left: boolean; right: boolean; t: number } | null = null;
   private within: Place['junction'] = null;
   /** the way the last street ran, and when the car was on it */
+  private wayE: EdgeGeom | null = null;
   private wayX = 0;
   private wayY = 1;
   private wayAt = -99;
@@ -556,7 +562,7 @@ export class DriveJudge {
       // (two junctions a few steps apart are driven as one)
       if (this.turning) this.turning.ring ||= !!j.ring;
       // (the way before it: from the street that was left a moment ago)
-      else if (this.t - this.wayAt < 1.5) this.turning = { ring: !!j.ring, hx: this.wayX, hy: this.wayY, begun: false, left: false, right: false, t: this.t };
+      else if (this.t - this.wayAt < 1.5) this.turning = { ring: !!j.ring, street: this.wayE, hx: this.wayX, hy: this.wayY, begun: false, left: false, right: false, t: this.t };
     }
     this.within = j;
     const w = this.turning;
@@ -573,7 +579,8 @@ export class DriveJudge {
         this.turning = null;
         // + = to the right (y runs south)
         const by = Math.atan2(w.hx * p.hy - w.hy * p.hx, w.hx * p.hx + w.hy * p.hy);
-        if (p.against < 2 && this.t - this.lastHit > 3) {
+        // (still on the same street: it runs across a junction of others)
+        if (p.against < 2 && this.t - this.lastHit > 3 && p.edge !== w.street) {
           if (w.ring) {
             if (!w.right) this.unsignalled(car, 'ring-signal');
           } else if (Math.abs(by) > TURN && Math.abs(by) < 2.5 && !(by > 0 ? w.right : w.left)) this.unsignalled(car, 'no-signal');
@@ -583,25 +590,33 @@ export class DriveJudge {
     if (p.edge && p.dir) {
       this.wayX = p.hx;
       this.wayY = p.hy;
+      this.wayE = p.edge;
       this.wayAt = this.t;
     }
     // from one lane to the one beside it, on the open road
     const e = p.edge;
-    if (!e || !p.dir || p.against || e.spec.lanes.length < 3 || p.since < 15) {
+    // (where a wide street runs into a narrow one the lanes themselves swing over)
+    const [from, to] = e && p.dir ? (p.dir > 0 ? [e.mouthA, e.mouthB] : [e.mouthB, e.mouthA]) : [0, 0];
+    if (!e || !p.dir || p.against || e.spec.lanes.length < 3 || p.since < Math.max(15, from + 3) || p.left < to + 3) {
       this.laneEdge = null;
+      this.awayAt = this.t;
       return;
     }
+    let inOne = false;
     for (const l of e.spec.lanes) {
       if (l.dir !== p.dir || Math.abs(l.off - p.off) > 0.8) continue;
+      inOne = true;
       if (this.laneEdge === e && Math.abs(l.off - this.laneOff) > 1.5) {
         this.laneAt = this.t;
         const right = (l.off - this.laneOff) * p.dir > 0;
         // (round something that stands there, or out of the way of a wreck: no time for that)
-        if (this.roundT <= 0 && this.t - this.lastHit > 3 && this.t - this.passT > 6 && !this.lately(right ? this.litR : this.litL)) this.unsignalled(car, 'lane-signal');
+        if (this.roundT <= 0 && this.t - this.awayAt > 4 && this.t - this.led > 2 && this.t - this.lastHit > 3 && this.t - this.passT > 6 && !this.lately(right ? this.litR : this.litL)) this.unsignalled(car, 'lane-signal');
       }
       this.laneEdge = e;
       this.laneOff = l.off;
     }
+    // (between two lanes, and yet on one: a street of the player's that runs into this one)
+    if (!inOne && this.loc.q.nearestLane(car.x, car.y, car.z, 0.6, (l) => l.edge !== e.id)) this.led = this.t;
     // somebody slow or standing right ahead in the lane: whoever goes round him has other things to do
     if (this.room < 14 && this.leadV < 2) this.passT = this.t;
   }

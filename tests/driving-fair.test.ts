@@ -298,6 +298,27 @@ describe('nobody pays for what the others do', () => {
     expect(r.faults).toEqual(['off-road']);
   });
 
+  it('streets drawn over each other: following one lane is neither leaving a roundabout nor changing lanes', () => {
+    const across = roadLocator(
+      roadQuery({
+        roads: [],
+        streets: {
+          nodes: [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 500, y: 0 }, { id: 'r', x: 200, y: 4, roundabout: 13 }, { id: 'n', x: 200, y: -120 }, { id: 's', x: 200, y: 120 }, { id: 'e', x: 290, y: 90 }],
+          edges: [{ id: 'x', a: 'a', b: 'b', kind: 'residential' }, { id: 'n', a: 'r', b: 'n', kind: 'residential' }, { id: 's', a: 'r', b: 's', kind: 'residential' }, { id: 'e', a: 'r', b: 'e', kind: 'residential' }],
+        },
+      } as never),
+    );
+    expect(across.q.geom.junctions.some((j) => j.ring)).toBe(true);
+    expect(go(across, newStreetLife(), () => 1.5, () => 7, 50).faults.filter((c) => c === 'ring-signal' || c === 'no-signal')).toEqual([]);
+    // an avenue that narrows into a grid street: its lanes swing over by themselves
+    const narrow = roadLocator(roadQuery({ roads: Array.from({ length: 12 }, (_, i) => [i, 0]), streets: { nodes: [{ id: 'c', x: 120, y: 5 }, { id: 'd', x: 520, y: 5 }], edges: [{ id: 'av', a: 'd', b: 'c', kind: 'avenue' }] } } as never));
+    expect(narrow.q.geom.edges.some((e) => e.mouthA + e.mouthB > 5)).toBe(true);
+    for (let seed = 1; seed < 8; seed++) {
+      const plan = planRoute(narrow, 'short', seed);
+      if (plan) expect(drive(narrow, plan, plan.phase).faults.filter((c) => c === 'lane-signal'), `${seed}`).toEqual([]);
+    }
+  });
+
   it('two lanes into a roundabout: who is touched by the car beside is not blamed; who drives into it is', () => {
     const loc = street('residential');
     const run = (h: Parameters<DriveJudge['hit']>[1]) => {
