@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { LightManager } from '../src/render3d/LightManager';
 import type { ShadowVolume } from '../src/render3d/StaticBatches';
@@ -313,6 +313,26 @@ describe('point light pool', () => {
     for (const v of reach) expect('sphere' in v && v.sphere.radius).toBe(8);
     lm.setPoolSize(8);
     expect(lights().filter((l) => l.visible)).toHaveLength(8);
+  });
+
+  it('a lit lamp that is moved or painted takes its light and its glow along', () => {
+    const ctx = { createRadialGradient: () => ({ addColorStop() {} }), fillRect() {} };
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
+    const lm = new LightManager();
+    const at = (x: number, color: string) => lm.setSources([{ id: 'lamp', pos: new THREE.Vector3(x, 2, 0), color, intensity: 40, distance: 8 }]);
+    const run = () => {
+      for (let i = 0; i < 20; i++) lm.update(0.1, new THREE.Vector3(0, 0, 0), 1);
+      const lit = lm.group.children.filter((o) => (o as THREE.PointLight).isPointLight && (o as THREE.PointLight).intensity > 1e-3) as THREE.PointLight[];
+      const glows = lm.group.children.filter((o) => (o as THREE.Sprite).isSprite);
+      return { x: lit.map((l) => l.position.x), color: lit.map((l) => l.color.getHexString()), glow: glows.map((g) => g.position.x) };
+    };
+    at(0, '#ffffff');
+    expect(run()).toEqual({ x: [0], color: ['ffffff'], glow: [0] });
+    at(3, '#ff0000');
+    expect(run()).toEqual({ x: [3], color: ['ff0000'], glow: [3] });
+    lm.setSources([]);
+    expect(run()).toEqual({ x: [], color: [], glow: [] });
+    vi.unstubAllGlobals();
   });
 });
 

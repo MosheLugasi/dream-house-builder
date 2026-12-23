@@ -69,6 +69,23 @@ function glowMap(): THREE.CanvasTexture {
   return glowTexture;
 }
 
+function glowAt(sprite: THREE.Sprite, src: LampSource): void {
+  // (bright enough to drive the bloom: the soft, steady sprite makes the lamp's halo, not the
+  // few pixels of the fixture next to the light)
+  sprite.material.color.set(src.color).multiplyScalar(GLOW);
+  sprite.position.copy(src.pos);
+  sprite.scale.setScalar((0.18 + Math.sqrt(src.intensity) * 0.024) * 1.7);
+}
+
+function lightAt(light: THREE.PointLight, src: LampSource): void {
+  light.position.copy(src.pos);
+  // a street light sits a little up inside its head: the diffuser under the bulb faces away from
+  // it instead of being lit from centimetres away (a blown-out sliver that made the halo blink)
+  if (src.distance > 15) light.position.y += STREET_LIFT;
+  light.color.set(src.color);
+  light.distance = src.distance;
+}
+
 /**
  * Lamps. Every lamp that is on shows a glow, but real-time lights are expensive (and changing
  * their number recompiles every shader), so a fixed pool of point lights is handed to the lamps
@@ -104,15 +121,22 @@ export class LightManager {
   setSources(list: LampSource[]): void {
     this.sources = list;
     this.version++;
-    const ids = new Set(list.map((s) => s.id));
+    const byId = new Map(list.map((s) => [s.id, s]));
     for (const [id, sprite] of this.glows) {
-      if (!ids.has(id)) {
+      const src = byId.get(id);
+      if (src && src.glow !== false) glowAt(sprite, src);
+      else {
         this.group.remove(sprite);
         sprite.material.dispose();
         this.glows.delete(id);
       }
     }
-    for (const slot of this.pool) if (slot.source && !ids.has(slot.source.id)) slot.source = null;
+    // (a lamp that was moved or painted takes its light along)
+    for (const slot of this.pool) {
+      if (!slot.source) continue;
+      slot.source = byId.get(slot.source.id) ?? null;
+      if (slot.source) lightAt(slot.light, slot.source);
+    }
     this.timer = 0;
   }
 
@@ -157,13 +181,8 @@ export class LightManager {
       const lit = new Set(on.map((s) => s.id));
       for (const s of on) {
         if (s.glow === false || this.glows.has(s.id)) continue;
-        const sprite = new THREE.Sprite(
-          // (bright enough to drive the bloom: the soft, steady sprite makes the lamp's halo, not the
-          // few pixels of the fixture next to the light)
-          new THREE.SpriteMaterial({ map: glowMap(), color: new THREE.Color(s.color).multiplyScalar(GLOW), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
-        );
-        sprite.position.copy(s.pos);
-        sprite.scale.setScalar((0.18 + Math.sqrt(s.intensity) * 0.024) * 1.7);
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+        glowAt(sprite, s);
         this.group.add(sprite);
         this.glows.set(s.id, sprite);
       }
@@ -195,12 +214,7 @@ export class LightManager {
           if (!free) break;
           free.source = src;
           free.target = strength(src);
-          free.light.position.copy(src.pos);
-          // a street light sits a little up inside its head: the diffuser under the bulb faces away from
-          // it instead of being lit from centimetres away (a blown-out sliver that made the halo blink)
-          if (src.distance > 15) free.light.position.y += STREET_LIFT;
-          free.light.color.set(src.color);
-          free.light.distance = src.distance;
+          lightAt(free.light, src);
         }
       };
       // (only room-sized lamps: a street light's shadow cube would cover half the street – too costly)
