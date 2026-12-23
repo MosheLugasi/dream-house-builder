@@ -122,27 +122,34 @@ export class SignalLamps {
         z = Math.max(z, p.z * sign);
       });
       if (!n) continue;
-      for (const s of [0, 1]) {
-        if (two) this.put(s, end, Math.max(0.17, out + 0.07), y / n, (z - 0.05) * sign, true);
-        else this.put(s, end, Math.max(0.2, out - STRIP * 0.6), y / n, (z - 0.012) * sign, false);
-      }
+      const x = two ? Math.max(0.17, out + 0.07) : Math.max(0.2, out - STRIP * 0.6);
+      z -= two ? 0.05 : 0.012;
+      // (on the small ones a fairing or a bumper may reach out before the lamps)
+      if (this.def.size.w < 1.4) z = Math.max(z, Math.min(z + 0.25, this.surface(body, x, y / n, sign)));
+      for (const s of [0, 1]) this.put(s, end, x, y / n, z * sign, two);
     }
+  }
+
+  /** how far out the bodywork reaches at (x, y) of the front (1) or the back (−1), m from the middle; −∞ = nothing there */
+  private surface(body: THREE.Object3D, x: number, y: number, sign: number): number {
+    const d = this.def.size.d;
+    ray.ray.origin.copy(this.holder.localToWorld(v.set(x, y, sign * (d / 2 + 1))));
+    ray.ray.direction.set(0, 0, -sign).transformDirection(this.holder.matrixWorld);
+    ray.far = d * 0.4 + 1;
+    const hit = ray.intersectObject(body, true)[0];
+    return hit ? d / 2 + 1 - hit.distance : -Infinity;
   }
 
   /** the lamps of one end where a look along the vehicle meets its bodywork (small procedural models only) */
   private onBody(body: THREE.Object3D, end: number, out: number): void {
-    const { w, d, h } = this.def.size;
+    const { w, h } = this.def.size;
     const sign = end ? -1 : 1;
     let x = w / 2 - 0.14;
     for (let i = 0; i < 6; i++, x -= 0.07) {
       const y = Math.min(h * 0.5, 0.85) - (i % 2) * 0.12;
-      const from = this.holder.localToWorld(v.set(x, y, sign * (d / 2 + 1)));
-      ray.ray.origin.copy(from);
-      ray.ray.direction.set(0, 0, -sign).transformDirection(this.holder.matrixWorld);
-      ray.far = d * 0.4 + 1;
-      const hit = ray.intersectObject(body, true)[0];
-      if (!hit || x < out) continue;
-      for (const s of [0, 1]) this.put(s, end, x, y, sign * (d / 2 + 1 - hit.distance), false);
+      const z = this.surface(body, x, y, sign);
+      if (z === -Infinity || x < out) continue;
+      for (const s of [0, 1]) this.put(s, end, x, y, sign * z, false);
       return;
     }
   }

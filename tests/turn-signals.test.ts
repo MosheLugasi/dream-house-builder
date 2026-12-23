@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { FURNITURE, getFurniture } from '../src/catalog';
+import { FURNITURE, getFurniture, resolveColors } from '../src/catalog';
+import { roadRig } from '../src/catalog/items/_roadDetails';
 import { DriveJudge, FAULTS, SIGNAL_MOST, type CarState, type JudgeEvent } from '../src/game/minigames/driving/judge';
 import { roadLocator } from '../src/game/minigames/driving/locate';
 import { planRoute, type RouteSize } from '../src/game/minigames/driving/route';
@@ -11,6 +12,7 @@ import { roadQuery } from '../src/model/roads/query';
 import { HAZARD, LEFT, RIGHT, TurnSignal, type Signal } from '../src/physics/turnSignal';
 import { hasSignals, vehicleClass } from '../src/physics/vehicleParams';
 import { signalLamps } from '../src/render3d/drive/signalLamps';
+import { fakeCanvas } from './helpers/roadDrive';
 import { drive } from './helpers/simDriver';
 
 /** drive pieces of [meters, radians turned to the right] at 7 m/s; how far the lever stayed on */
@@ -199,6 +201,35 @@ describe('turn signals: vehicles and traffic', () => {
       if (d.vehicle?.aircraft) expect(hasSignals(d), d.id).toBe(false);
       if (!d.vehicle || d.vehicle.aircraft || hasSignals(d)) continue;
       expect([null, 'kart', 'race']).toContain(vehicleClass(d));
+    }
+  });
+
+  it('whoever drives before or behind sees the lamps of every vehicle: nothing of its own hides them', () => {
+    fakeCanvas();
+    const ray = new THREE.Raycaster();
+    const from = [[0, 0], [0.25, 0.1], [-0.25, 0.1], [0, 0.2], [0.5, 0.15], [-0.5, 0.15]];
+    for (const def of FURNITURE) {
+      if (!def.vehicle || !hasSignals(def)) continue;
+      const body = def.build({ colors: resolveColors(def) });
+      if (roadRig(body)) continue; // (lamps of its own)
+      const holder = new THREE.Group();
+      holder.add(body);
+      holder.userData.body = body;
+      const lamps = signalLamps(holder, def);
+      lamps.show(HAZARD);
+      holder.updateMatrixWorld(true);
+      for (const end of [0, 1] as const)
+        for (const side of [0, 1] as const) {
+          const p = lamps.at(side, end).clone();
+          let seen = 0;
+          for (const [x, y] of from) {
+            const dir = new THREE.Vector3(x, y, end ? -1 : 1).normalize();
+            ray.set(p.clone().addScaledVector(dir, 9), dir.negate());
+            const first = ray.intersectObject(body, true)[0];
+            if (!first || first.distance > 8.95) seen++;
+          }
+          expect(seen, `${def.id} ${end ? 'rear' : 'front'}`).toBeGreaterThanOrEqual(4);
+        }
     }
   });
 
