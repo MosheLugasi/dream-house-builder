@@ -41,3 +41,21 @@
   margin: 10px 0 14px;
   border-color: var(--accent);
 }
+
+/* the chips of a tour stay in one row, clear of the clock under them … */
+@media (max-width: 1400px) {
+  .festive-chip .chip-label {
+    display: none;
+  }
+}
+/* … and when a party adds two more, they stop where the clock begins (as on small screens) */
+@media (min-width: 1241px) and (max-width: 1640px) {
+  .mode-walk:has(.party-chip) .view-controls {
+    inset-inline-end: 292px;
+  }
+  .mode-walk:has(.party-chip) .time-control {
+    top: 12px;
+    right: auto;
+    left: 12px;
+  }
+}

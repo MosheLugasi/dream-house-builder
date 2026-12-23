@@ -23,7 +23,7 @@ export function FestiveChip({ engine }: { engine: Host | null }) {
   const worn = !now ? { icon: '🏠', name: 'בלי קישוטים' } : now.holiday ? holidayInfo(now.holiday) : SEASONS[now.season];
   return (
     <>
-      <button className={`chip ${now?.holiday ? 'on' : ''}`} onClick={() => setOpen(true)} title="חגים, עונות ומסיבה" aria-label={`קישוטים: ${worn.name}`}>
+      <button className={`chip festive-chip ${now?.holiday ? 'on' : ''}`} onClick={() => setOpen(true)} title="חגים, עונות ומסיבה" aria-label={`קישוטים: ${worn.name}`}>
         {worn.icon} <span className="chip-label">{worn.name}</span>
       </button>
       {party.phase === 'on' && !party.cake && (
@@ -32,7 +32,7 @@ export function FestiveChip({ engine }: { engine: Host | null }) {
         </button>
       )}
       {party.phase === 'on' && (
-        <button className="chip" onClick={() => engine?.endParty()} title="השכנים הולכים הביתה">
+        <button className="chip party-chip" onClick={() => engine?.endParty()} title="השכנים הולכים הביתה">
           👋 לסיים את המסיבה
         </button>
       )}
