@@ -7,15 +7,16 @@ import { report } from '../../progress';
 import { RoundKit } from '../gkit';
 import { useMiniGame } from '../store';
 import type { MiniGameContext, MiniGameSession } from '../types';
-import { DRIVE_CARS, encodeChallenge, MAX_SEED } from './challenge';
+import { DRIVE_CARS, encodeChallenge, MAX_SEED, RULES_NOW } from './challenge';
 import { RouteGuide } from './guide';
 import { hitOf } from './free';
 import { DriveJudge, type CarState, type JudgeEvent } from './judge';
 import { roadLocator, type RoadLocator } from './locate';
 import { routeMap } from './map';
 import { drivingBook, keepDrive, raiseLicence, recordKey, rememberNames } from './records';
-import { lineAt, networkFingerprint, planRoute, project, wayBack, type Line, type RoutePlan, type RouteStep } from './route';
+import { lineAt, networkFingerprint, planRoute, project, wayBack, type Line, type RoutePlan, type RouteStep, type SignalCue } from './route';
 import { DriveTally, FAULT_TEXT, licenceFor, MEDALS, PRAISE_TEXT } from './score';
+import { unseenSigns } from './sight';
 import { useDrivingGame, type DrivingLive, type DrivingSetup } from './store';
 
 /**
@@ -47,7 +48,7 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
   let judge: DriveJudge | null = null;
   let tally = new DriveTally();
   /** the line being followed: the route, or the way back to it */
-  let line: (Line & { steps: RouteStep[] }) | null = null;
+  let line: (Line & { steps: RouteStep[]; cues: SignalCue[] }) | null = null;
   /** place on the route where the way back reaches it */
   let join = 0;
   let s = 0;
@@ -122,7 +123,7 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
   const startTurn = (): void => {
     if (!plan || !loc || !streets) return;
     const { setup } = state();
-    tally = new DriveTally();
+    tally = new DriveTally(rulesNow() > 1);
     judge = null;
     time = waited = s = done = skipped = offT = hudT = 0;
     onRoute = true;
@@ -146,6 +147,12 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
     phase = 'wait';
   };
 
+  /** the rules of the challenge that is being answered, or today's */
+  const rulesNow = (): 1 | 2 => {
+    const { challenge, mismatch } = state();
+    return challenge && !mismatch ? challenge.rules : RULES_NOW;
+  };
+
   const linesNow = (): string[] => {
     const { turns, turn, challenge } = state();
     const out: string[] = [];
@@ -164,7 +171,9 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
     if (!loc || !plan || !streets) return;
     phase = 'drive';
     roadClock.t = plan.phase;
-    judge = new DriveJudge(loc, streets.life(0), onEvent);
+    // (a challenge from before the turn signals is answered without them; the short course is the learners')
+    const rules = rulesNow() === 1 ? 'off' : plan.size === 'short' ? 'gentle' : 'full';
+    judge = new DriveJudge(loc, streets.life(0), onEvent, rules, unseenSigns(loc, ctx.project()));
     judge.jump();
     listen();
     ctx.sfx('whoosh', 0.5);
@@ -182,9 +191,11 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
   const onEvent = (e: JudgeEvent): void => {
     tally.add(e);
     if (e.kind === 'fault') {
-      ctx.ui.popup(`${e.points ? `−${e.points} · ` : ''}${FAULT_TEXT[e.code].now}`, '#ff8a7a');
-      ctx.note(50, 0.7);
-      ctx.note(45, 0.6);
+      ctx.ui.popup(`${e.points ? `−${e.points} · ` : ''}${FAULT_TEXT[e.code].now}`, e.points ? '#ff8a7a' : '#ffe08a');
+      if (e.points) {
+        ctx.note(50, 0.7);
+        ctx.note(45, 0.6);
+      } else ctx.note(64, 0.5);
     } else {
       ctx.ui.popup(`${e.points ? '⭐ ' : ''}${PRAISE_TEXT[e.code]}`, '#a8f0a0');
       ctx.note(79, 0.5);
@@ -212,7 +223,7 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
     const medal = MEDALS.findIndex((m) => m.medal === result.medal);
     useMiniGame.getState().record('driving', result.score, medal < 0 ? 0 : 3 - medal, false, arrived);
     if (result.medal === 'gold') report('minigame-gold');
-    const code = encodeChallenge({ net: networkFingerprint(loc.q), size: plan.size, seed: setup.seed, car: setup.car, name, score: result.score, praise: result.praise, time: result.time });
+    const code = encodeChallenge({ net: networkFingerprint(loc.q), size: plan.size, seed: setup.seed, car: setup.car, name, score: result.score, praise: result.praise, time: result.time, rules: rulesNow() });
     set({ stage: 'result', turns: next, live: null, news: { best: kept.best && arrived, before: kept.before, licence }, licence: drivingBook().licence, code });
     ctx.sfx(result.medal === 'gold' ? 'fanfare' : result.medal ? 'success' : 'click', 0.9);
     if (result.medal && car) ctx.emit('confetti', new THREE.Vector3(me.x, me.z + 2.5, me.y), 40, 2);
@@ -316,12 +327,16 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
       if (a.kind === 'signal') coach = { kind: signalState(a.group, roadClock.t), meters };
       else if (a.kind !== 'free') coach = { kind: a.kind, meters };
     }
+    // the arrow to press: a turn is near, and the other side (or nothing) blinks
+    const now = walk.signalling;
+    const cue = state().setup.coach && now !== null ? line.cues.find((c) => s > c.from && s < c.to - 3) : undefined;
+    const signal = cue && now !== cue.side ? cue.side : 0;
     const meters = Math.max(0, Math.round((step.s - s) / 5) * 5);
     const lost = offT > 2.5 ? 'off' : onRoute ? null : 'way';
     const old = state().live;
     // (nothing new to read: no render)
-    if (!old || old.text !== step.text || old.meters !== meters || old.lost !== lost || old.coach?.kind !== coach?.kind || old.coach?.meters !== coach?.meters)
-      set({ live: { icon: step.icon, exit: step.exit, text: step.text, meters, coach, lost } });
+    if (!old || old.text !== step.text || old.meters !== meters || old.lost !== lost || old.coach?.kind !== coach?.kind || old.coach?.meters !== coach?.meters || old.signal !== signal)
+      set({ live: { icon: step.icon, exit: step.exit, text: step.text, meters, coach, lost, signal } });
     ctx.ui.set({ timer: time, bar: { value: done, color: '#35b6ff' } });
   };
 
@@ -387,6 +402,7 @@ export function startDriving(ctx: MiniGameContext): MiniGameSession {
       me.z = walk.y;
       me.heading = h.rotation.y;
       me.speed = walk.vehicleSpeed;
+      me.signal = walk.signalling;
       if (phase === 'wait') {
         hold();
         waited += dt;

@@ -41,6 +41,8 @@ export interface DrivingLive {
   coach: { kind: 'stop' | 'yield' | 'green' | 'yellow' | 'red'; meters: number } | null;
   /** away from the route: 'way' = the arrows lead back to it, 'off' = no way from here */
   lost: 'off' | 'way' | null;
+  /** the turn signal that should be on and is not: 1 = left, 2 = right */
+  signal: 0 | 1 | 2;
 }
 
 export interface RouteInfo {

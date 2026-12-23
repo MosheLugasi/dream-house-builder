@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { topSpeedOf } from '../physics/vehicleParams';
 import type { Engine } from '../render3d/Engine';
 import { Gauge, gaugeScale } from './Gauge';
+import { SignalArrows } from './SignalArrows';
 import { SpeedLimit } from './SpeedLimit';
+import type { Signal } from '../physics/turnSignal';
 import { useDrivingGame } from '../game/minigames/driving/store';
 import { useMiniGame } from '../game/minigames/store';
 
@@ -17,6 +19,9 @@ interface Dash {
   tach?: number;
   red?: number;
   gear?: string;
+  /** turn signals (null = none) and whether their lamps are lit right now */
+  signal: Signal | null;
+  lit: boolean;
 }
 
 function read(engine: Engine | null): Dash | null {
@@ -26,12 +31,14 @@ function read(engine: Engine | null): Dash | null {
   const kmh = Math.abs(walk.vehicleSpeed) * 3.6;
   const scale = gaugeScale(topSpeedOf(v.def) * 3.6);
   const motor = walk.motorDriver;
-  if (!motor) return { kmh, scale };
+  const signal = walk.signalling;
+  const lit = signal !== null && walk.indicator.lit;
+  if (!motor) return { kmh, scale, signal, lit };
   const p = motor.p;
   const sim = motor.sim;
   const tach = Math.ceil(p.redline / 1000 + 0.3);
   const gear = sim.gear < 0 ? 'R' : p.transmission === 'gears' ? String(sim.gear) : 'D';
-  return { kmh, scale, rpm: sim.rpm / 1000, tach, red: (p.redline * 0.9) / 1000, gear };
+  return { kmh, scale, rpm: sim.rpm / 1000, tach, red: (p.redline * 0.9) / 1000, gear, signal, lit };
 }
 
 /** whether the player drives (polled: the walk controller is not a store) */
@@ -74,7 +81,7 @@ export function DriveGauges({ engine }: { engine: Engine | null }) {
     const t = setInterval(() => {
       const next = read(engine);
       setDash((prev) =>
-        prev && next && Math.abs(prev.kmh - next.kmh) < 0.3 && Math.abs((prev.rpm ?? 0) - (next.rpm ?? 0)) < 0.05 && prev.gear === next.gear && prev.scale === next.scale
+        prev && next && Math.abs(prev.kmh - next.kmh) < 0.3 && Math.abs((prev.rpm ?? 0) - (next.rpm ?? 0)) < 0.05 && prev.gear === next.gear && prev.scale === next.scale && prev.signal === next.signal && prev.lit === next.lit
           ? prev
           : next,
       );
@@ -98,6 +105,7 @@ export function DriveGauges({ engine }: { engine: Engine | null }) {
           title="סיבובי מנוע והילוך"
         />
       )}
+      {dash.signal !== null && <SignalArrows engine={engine} on={dash.signal} lit={dash.lit} />}
       <Gauge className="speedo" value={dash.kmh} max={dash.scale} unit="קמ״ש" size={motor ? 150 : 124} title="מהירות" />
       <SpeedLimit engine={engine} />
       {motor && <ExamButton engine={engine} />}

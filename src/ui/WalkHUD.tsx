@@ -276,7 +276,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
             מעלית: <kbd>E</kbd> ליד הדלת – להזמין · בפנים <kbd>0</kbd>–<kbd>9</kbd> – לבחור קומה
           </div>
           <div>
-            <kbd>B</kbd> – לבחור כלי רכב · ברכב: <kbd>רווח</kbd> – בלם יד · <kbd>H</kbd> – צופר · <kbd>Q</kbd> – סירנה / מנגינה · <kbd>X</kbd> – תיקון · <kbd>E</kbd> – לרדת
+            <kbd>B</kbd> – לבחור כלי רכב · ברכב: <kbd>רווח</kbd> – בלם יד · <kbd>ת</kbd> / <kbd>ץ</kbd> – איתות · <kbd>H</kbd> – צופר · <kbd>Q</kbd> – סירנה / מנגינה · <kbd>X</kbd> – תיקון · <kbd>E</kbd> – לרדת
           </div>
           <div>
             בטיסה: <kbd>1</kbd>–<kbd>5</kbd> – מנוע (<kbd>0</kbd> – סרק) · <kbd>↓</kbd> – אף למעלה · <kbd>↑</kbd> – אף למטה · <kbd>←</kbd> <kbd>→</kbd> – הטיה · <kbd>Z</kbd> <kbd>X</kbd> – הגה כיוון · <kbd>R</kbd> – ליישר · <kbd>E</kbd> – נחיתה / לרדת

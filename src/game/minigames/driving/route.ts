@@ -28,6 +28,13 @@ export interface RouteStep {
   exit?: number;
 }
 
+/** Where on the way the driver should be signalling, m along the route: 1 = left, 2 = right (physics/turnSignal.ts). */
+export interface SignalCue {
+  from: number;
+  to: number;
+  side: 1 | 2;
+}
+
 export interface RoutePlan {
   size: RouteSize;
   seed: number;
@@ -41,6 +48,7 @@ export interface RoutePlan {
   of: number[];
   len: number;
   steps: RouteStep[];
+  cues: SignalCue[];
   /** what a tidy driver needs, s */
   par: number;
   /** what is met on the way */
@@ -277,7 +285,7 @@ const into = (e: EdgeGeom | undefined): string => (e?.name ? ` ל${e.name.replac
 const EXITS = ['', 'ראשונה', 'שנייה', 'שלישית', 'רביעית', 'חמישית', 'שישית'];
 
 /** The driving line of the legs, with smooth lane changes, and the instructions along it. */
-function trace(net: Net, legs: Leg[], end: number): Pick<RoutePlan, 'pts' | 'cum' | 'of' | 'len' | 'steps' | 'legs' | 'end'> {
+function trace(net: Net, legs: Leg[], end: number): Pick<RoutePlan, 'pts' | 'cum' | 'of' | 'len' | 'steps' | 'cues' | 'legs' | 'end'> {
   const pts: number[] = [];
   const cum: number[] = [];
   const of: number[] = [];
@@ -296,6 +304,8 @@ function trace(net: Net, legs: Leg[], end: number): Pick<RoutePlan, 'pts' | 'cum
     of.push(leg);
   };
   const begins: number[] = [];
+  /** where the driver moves over to the lane of this leg, and to which side */
+  const over: Array<{ s: number; side: 1 | 2 } | undefined> = [];
   for (let i = 0; i < legs.length; i++) {
     const { lane, from } = legs[i];
     begins.push(len);
@@ -315,15 +325,22 @@ function trace(net: Net, legs: Leg[], end: number): Pick<RoutePlan, 'pts' | 'cum
         laneAt(before.lane, near.s, o);
         const f = Math.max(0, (s - c0) / CHANGE_LEN);
         const w = f * f * (3 - 2 * f);
+        if (f > 0) over[i] ??= { s: len, side: (p.x - o.x) * -o.hy + (p.y - o.y) * o.hx > 0 ? 2 : 1 };
         push(o.x + (p.x - o.x) * w, o.y + (p.y - o.y) * w, p.z, i);
       } else push(p.x, p.y, p.z, i);
     }
   }
   // ---- instructions
   const steps: RouteStep[] = [];
+  const cues: SignalCue[] = [];
   const g = net.g;
   for (let i = 0; i < legs.length; i++) {
     const { lane } = legs[i];
+    const change = over[i];
+    if (change) {
+      steps.push({ s: change.s, to: change.s + CHANGE_LEN, icon: 'merge', text: change.side === 2 ? 'עברו לנתיב הימני' : 'עברו לנתיב השמאלי' });
+      cues.push({ from: change.s - 30, to: change.s + CHANGE_LEN / 2, side: change.side });
+    }
     if (lane.kind !== 'link') continue;
     const j = lane.node ? g.junctionById.get(lane.node) : undefined;
     if (!j) continue;
@@ -339,8 +356,13 @@ function trace(net: Net, legs: Leg[], end: number): Pick<RoutePlan, 'pts' | 'cum
     const to = begins[k];
     if (j.kind === 'roundabout') {
       exits = Math.max(1, exits);
+      // (signalling right after the exit before ours; for the first one, before the roundabout)
+      const leave = begins[k - 1];
+      cues.push({ from: exits > 1 ? Math.max(s, leave - 13) : Math.max(s - 25, leave - 22), to: leave + 4, side: 2 });
       steps.push({ s, to, icon: 'ring', exit: exits, text: `בכיכר – יציאה ${EXITS[exits] ?? exits}${into(road)}` });
     } else if (j.kind === 'taper') {
+      const side = lane.turn === 1 ? 2 : lane.turn === -1 ? 1 : legs[i - 1]?.lane.edge && g.edgeById.get(legs[i - 1].lane.edge!)?.kind === 'ramp' ? 1 : 0;
+      if (side) cues.push({ from: s - 50, to: s + 6, side });
       if (lane.turn === 1) steps.push({ s, to, icon: 'exit', text: `צאו ימינה${into(road)}` });
       else steps.push({ s, to, icon: 'merge', text: `השתלבו${road?.name ? ` ב${road.name.replace(/^ה(?=[א-ת])/, '')}` : ' בכביש'}` });
     } else if (j.ends.length >= 3) {
@@ -348,12 +370,15 @@ function trace(net: Net, legs: Leg[], end: number): Pick<RoutePlan, 'pts' | 'cum
       // (headings are atan2(dx, dy): turning right makes them smaller)
       const icon: StepIcon = lane.turn === 1 ? 'right' : lane.turn === -1 ? 'left' : Math.abs(turn) < 0.6 ? 'straight' : turn < 0 ? 'right' : 'left';
       const text = icon === 'straight' ? 'המשיכו ישר בצומת' : `פנו ${icon === 'right' ? 'ימינה' : 'שמאלה'}${into(road)}`;
+      if (icon !== 'straight') cues.push({ from: s - 45, to: s + 3, side: icon === 'right' ? 2 : 1 });
       steps.push({ s, to, icon, text });
     }
     i = k - 1;
   }
+  // (one thing at a time: no signal for the next turn before this one is driven)
+  for (let i = 1; i < cues.length; i++) cues[i].from = Math.min(cues[i].to - 6, Math.max(cues[i].from, cues[i - 1].to + 3));
   steps.push({ s: len, to: len, icon: 'finish', text: 'קו הסיום' });
-  return { pts, cum, of, len, steps, legs: legs.map((l) => ({ lane: l.lane.id, from: l.from, change: l.change })), end };
+  return { pts, cum, of, len, steps, cues, legs: legs.map((l) => ({ lane: l.lane.id, from: l.from, change: l.change })), end };
 }
 
 /** What a tidy driver needs: the limits, slower turns, the stops and an average wait at the lights. */
@@ -446,7 +471,7 @@ export function planRoute(loc: RoadLocator, size: RouteSize, seed: number, near?
  * and the rest of the route from there (`join` = the place on the route, m, where it is reached). Null when no way
  * leads back.
  */
-export function wayBack(loc: RoadLocator, plan: Pick<RoutePlan, 'legs' | 'end' | 'of' | 'cum'>, at: { x: number; y: number; z: number; heading: number }, done: number): (Line & Pick<RoutePlan, 'of' | 'steps' | 'legs' | 'end'> & { join: number }) | null {
+export function wayBack(loc: RoadLocator, plan: Pick<RoutePlan, 'legs' | 'end' | 'of' | 'cum'>, at: { x: number; y: number; z: number; heading: number }, done: number): (Line & Pick<RoutePlan, 'of' | 'steps' | 'cues' | 'legs' | 'end'> & { join: number }) | null {
   const net = netOf(loc);
   const hx = Math.sin(at.heading);
   const hy = Math.cos(at.heading);

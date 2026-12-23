@@ -22,6 +22,9 @@ export interface Place {
   /** lateral place, meters right of the centre line (a → b), and the driver's direction along it (0 = across) */
   off: number;
   dir: -1 | 0 | 1;
+  /** which way the street runs here, the driver's way (unit vector; only with an `edge`) */
+  hx: number;
+  hy: number;
   /** meters along the street since its start / to its end, the way the driver goes */
   since: number;
   left: number;
@@ -32,7 +35,11 @@ export interface Place {
   limit: number;
 }
 
-export const newPlace = (): Place => ({ surface: null, edge: null, off: 0, dir: 0, since: 0, left: 0, junction: null, against: 0, limit: 0 });
+/** the "no entry" where a one-way street comes out, in the set of `sight.ts#unseenSigns` */
+export const NO_ENTRY = 'no-entry|';
+export const noEntryId = (edge: string, end: 'a' | 'b'): string => `${NO_ENTRY}${edge}|${end}`;
+
+export const newPlace = (): Place => ({ surface: null, edge: null, off: 0, dir: 0, hx: 0, hy: 1, since: 0, left: 0, junction: null, against: 0, limit: 0 });
 
 type Entry = { e: EdgeGeom; k: number; j: null } | { e: null; k: number; j: JunctionGeom };
 
@@ -320,6 +327,8 @@ export class RoadLocator {
         out.edge = e;
         out.off = off;
         out.dir = dir;
+        out.hx = dir < 0 ? -this.tx : this.tx;
+        out.hy = dir < 0 ? -this.ty : this.ty;
         out.against = against;
         out.since = dir < 0 ? s1 - this.s : this.s - s0;
         out.left = dir < 0 ? this.s - s0 : s1 - this.s;

@@ -2,11 +2,14 @@ import type { ImpactEvent } from '../../../physics/types';
 import { roadClock } from '../../../model/roads/signals';
 import type { WalkController, WalkVehicle } from '../../../render3d/WalkController';
 import { useMiniGame } from '../store';
+import type { Project } from '../../../model/types';
 import type { StreetAccess } from '../types';
 import { DriveJudge, type CarState, type Hit, type JudgeEvent } from './judge';
 import { roadLocator } from './locate';
 import type { RoadQuery } from '../../../model/roads/query';
+import { drivingBook } from './records';
 import { FAULT_TEXT, PRAISE_TEXT } from './score';
+import { unseenSigns } from './sight';
 import { useDrivingGame } from './store';
 
 /** meters of good driving that win a point back */
@@ -28,6 +31,7 @@ export class FreeExam {
   constructor(
     private walk: WalkController,
     private streets: StreetAccess,
+    private project: () => Project,
   ) {
     useDrivingGame.setState({ free: 100 });
   }
@@ -46,7 +50,9 @@ export class FreeExam {
       this.q = q;
       this.me.hl = v.def.size.d / 2;
       this.me.hw = v.def.size.w / 2;
-      this.judge = new DriveJudge(roadLocator(q), this.streets.life(0), this.onEvent);
+      // (whoever has no licence yet is only reminded of the signals at first)
+      const loc = roadLocator(q);
+      this.judge = new DriveJudge(loc, this.streets.life(0), this.onEvent, drivingBook().licence ? 'full' : 'gentle', unseenSigns(loc, this.project()));
       this.judge.jump();
       this.paid = 0;
     }
@@ -63,6 +69,7 @@ export class FreeExam {
     me.z = this.walk.y;
     me.heading = h.rotation.y;
     me.speed = this.walk.vehicleSpeed;
+    me.signal = this.walk.signalling;
     this.streets.life(dt);
     this.judge.tick(dt, me, roadClock.t);
     if (this.judge.streak < this.paid) this.paid = 0;
@@ -83,7 +90,7 @@ export class FreeExam {
     // (away from the streets nobody is examined)
     if (e.kind === 'fault' && this.judge && !this.judge.place.surface && !this.judge.limit) return;
     const popup = useMiniGame.getState().popup;
-    if (e.kind === 'fault') popup(`−${e.points} · ${FAULT_TEXT[e.code].now}`, '#ff8a7a');
+    if (e.kind === 'fault') popup(`${e.points ? `−${e.points} · ` : ''}${FAULT_TEXT[e.code].now}`, e.points ? '#ff8a7a' : '#ffe08a');
     else popup(`${e.points ? '⭐ ' : ''}${PRAISE_TEXT[e.code]}`, '#a8f0a0');
     this.change(e.kind === 'fault' ? -e.points : e.points);
   };
@@ -116,7 +123,8 @@ export function hitOf(e: ImpactEvent, holder: { position: { x: number; y: number
   hit.other = e.otherKind === 'traffic' ? 'traffic' : 'thing';
   hit.forward = dx * s + dy * c;
   hit.side = dx * c - dy * s;
-  hit.heading = undefined;
+  hit.heading = hit.speed = undefined;
+  hit.waits = false;
   hit.low = e.otherKind === 'static' && e.y < holder.position.y + KERB_TOP;
   hit.astray = e.otherKind === 'prop' && streets.query().onAsphalt(e.x, e.z);
   if (hit.other === 'traffic') {
@@ -128,6 +136,9 @@ export function hitOf(e: ImpactEvent, holder: { position: { x: number; y: number
       if (d < near) {
         near = d;
         hit.heading = life.cars[i].heading;
+        // (as he was before the hit, or a moment after it)
+        hit.waits = Math.abs(life.cars[i].speed) < 1.5;
+        hit.speed = life.cars[i].speed;
       }
     }
   }

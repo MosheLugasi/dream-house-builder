@@ -16,6 +16,9 @@ const SIZES: Array<{ id: RouteSize; name: string }> = [
 ];
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
+/** the button the Enter key presses; a panel higher than the screen still opens at its top */
+const first = (b: HTMLButtonElement | null) => b?.focus({ preventScroll: true });
+
 /** a panel over the game; unlike the app's dialogs a click beside it does not close it */
 function Panel({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   return (
@@ -76,7 +79,7 @@ function Setup() {
         <p className={`dv-invite ${mismatch ? 'warn' : ''}`}>
           {mismatch ? (
             <>
-              🎯 הגיעה הזמנה לתחרות מאת {challenge.name}, אבל המסלול שלה עובר ברחובות של שכונה אחרת. אפשר לנסוע כאן מסלול משלכם, או לפתוח ב״הפרויקטים שלי״ את ״שכונה לדוגמה״ וללחוץ שוב על הקישור.
+              🎯 הגיעה הזמנה לתחרות מאת {challenge.name}, אבל המסלול שלה עובר ברחובות של שכונה אחרת, או שהרחובות השתנו מאז. אפשר לנסוע כאן מסלול משלכם, או לפתוח ב״הפרויקטים שלי״ את ״שכונה לדוגמה״ וללחוץ שוב על הקישור.
             </>
           ) : (
             <>
@@ -150,7 +153,7 @@ function Setup() {
       </div>
       <label className="dv-check">
         <input type="checkbox" checked={setup.coach} onChange={(e) => actions.change({ coach: e.target.checked })} />
-        להזכיר לפני תמרורים ורמזורים
+        להזכיר לפני תמרורים, רמזורים ואיתות
       </label>
       <button className="btn primary dv-go" onClick={actions.begin}>
         ▶ יוצאים לדרך
@@ -169,7 +172,7 @@ function TurnCard() {
       <h2 className="dv-center">התור של {turns[turn]?.name}</h2>
       <p className="dv-center note">אותו מסלול, אותו רכב ואותם רמזורים לכולם</p>
       {driven.length > 0 && <Table />}
-      <button className="btn primary dv-go" autoFocus onClick={actions.next}>
+      <button className="btn primary dv-go" ref={first} onClick={actions.next}>
         ▶ מוכנים!
       </button>
     </Panel>
@@ -288,12 +291,12 @@ function Result() {
       )}
       <div className="row">
         {many ? (
-          <button className="btn primary" autoFocus onClick={actions.next}>
+          <button className="btn primary" ref={first} onClick={actions.next}>
             {last ? '🏆 לטבלת המנצחים' : `▶ הבאים בתור: ${turns[turn + 1].name}`}
           </button>
         ) : (
           <>
-            <button className="btn primary" autoFocus onClick={actions.again}>
+            <button className="btn primary" ref={first} onClick={actions.again}>
               🔁 עוד פעם
             </button>
             <button className="btn" onClick={actions.back}>
@@ -342,7 +345,7 @@ function Podium() {
       </div>
       <Table />
       <div className="row">
-        <button className="btn primary" autoFocus onClick={actions.again}>
+        <button className="btn primary" ref={first} onClick={actions.again}>
           🔁 סיבוב נוסף
         </button>
         <button className="btn" onClick={actions.back}>
@@ -417,6 +420,11 @@ function Guidance({ live }: { live: DrivingLive }) {
         <span>{live.text}</span>
         {live.lost && <small>החיצים מחזירים אתכם למסלול</small>}
       </div>
+      {live.signal > 0 && (
+        <div className="dv-coach signal">
+          {live.signal === 1 ? '◀' : '▶'} לאותת <kbd>{live.signal === 1 ? 'ת' : 'ץ'}</kbd>
+        </div>
+      )}
       {c && (
         <div className={`dv-coach ${c.kind}`}>
           {c.kind === 'stop' ? '🛑 עצירה מלאה' : c.kind === 'yield' ? '🔻 זכות קדימה' : c.kind === 'green' ? '🟢 ירוק' : c.kind === 'yellow' ? '🟡 להתכונן לעצור' : '🔴 לעצור לפני הקו'}

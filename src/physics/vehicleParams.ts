@@ -134,6 +134,12 @@ export function vehicleClass(def: PerfDef): VehicleClass | null {
   return 'car';
 }
 
+/** Has it turn signals? Every motor vehicle for the road: all but karts and race cars (and aircraft). */
+export function hasSignals(def: PerfDef): boolean {
+  const c = def.vehicle?.aircraft ? null : vehicleClass(def);
+  return c !== null && c !== 'kart' && c !== 'race';
+}
+
 export interface ClassTune {
   mass: number;
   drive: Drivetrain;

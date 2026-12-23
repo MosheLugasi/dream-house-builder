@@ -36,6 +36,8 @@ export interface DriveScore {
 
 /** good driving gives back at most this much */
 export const MAX_BACK = 10;
+/** … and only for slips: from the third time on the same mistake is a habit, and its points stay lost */
+export const SLIPS = 2;
 export const MEDALS: ReadonlyArray<{ medal: Medal; from: number }> = [
   { medal: 'gold', from: 90 },
   { medal: 'silver', from: 75 },
@@ -45,7 +47,7 @@ export const medalFor = (score: number): Medal | null => MEDALS.find((m) => scor
 
 export const TOPIC_NAME: Readonly<Record<Topic, { icon: string; name: string }>> = {
   speed: { icon: '⏱️', name: 'מהירות' },
-  lane: { icon: '🛣️', name: 'נתיב' },
+  lane: { icon: '🛣️', name: 'נתיב ואיתות' },
   signs: { icon: '🛑', name: 'תמרורים' },
   lights: { icon: '🚦', name: 'רמזורים' },
   safety: { icon: '🛡️', name: 'בטיחות' },
@@ -77,6 +79,9 @@ export const FAULT_TEXT: Readonly<Record<FaultCode, { now: string; tip: string }
   gap: { now: 'קרוב מדי לרכב שלפניכם', tip: 'שמרו מרחק: ספרו שתי שניות אחרי הרכב שלפניכם.' },
   brake: { now: 'בלימה חזקה', tip: 'שחררו את הגז מוקדם, ואז מספיקה בלימה קלה.' },
   swerve: { now: 'פנייה חדה מדי', tip: 'האטו לפני הפנייה, לא באמצע שלה.' },
+  'no-signal': { now: 'שכחתם לאותת לפני הפנייה', tip: 'לפני כל פנייה מאותתים: בחצים שליד מד המהירות, או במקשים ת (שמאלה) ו־ץ (ימינה).' },
+  'ring-signal': { now: 'יוצאים מהכיכר? מאותתים ימינה', tip: 'לפני שיוצאים מכיכר מאותתים ימינה, כך כולם יודעים לאן אתם נוסעים.' },
+  'lane-signal': { now: 'עוברים נתיב? קודם מאותתים', tip: 'לפני שעוברים לנתיב אחר מאותתים לצד שאליו עוברים.' },
 };
 export const PRAISE_TEXT: Readonly<Record<PraiseCode, string>> = {
   stop: 'עצירה מצוינת',
@@ -94,13 +99,23 @@ export class DriveTally {
   praise = 0;
   private lost = 0;
   private given = 0;
+  /** the part of `lost` that good driving can win back */
+  private slips = 0;
+
+  /** `habits`: repeated mistakes stay lost (false = as it was for challenges with the rules of 1) */
+  constructor(private habits = true) {}
 
   add(e: JudgeEvent): void {
-    if (e.kind === 'fault') {
+    if (e.kind === 'fault' && !e.points) {
+      // (only a reminder; it is worth a tip at the end)
+      this.codes[e.code] = this.codes[e.code] ?? 0;
+    } else if (e.kind === 'fault') {
       this.points[e.topic] += e.points;
       this.faults[e.topic]++;
-      this.codes[e.code] = (this.codes[e.code] ?? 0) + 1;
+      const times = (this.codes[e.code] ?? 0) + 1;
+      this.codes[e.code] = times;
       this.lost += e.points;
+      if (!this.habits || times <= SLIPS) this.slips += e.points;
     } else if (e.points) {
       this.praise++;
       this.given += e.points;
@@ -108,7 +123,7 @@ export class DriveTally {
   }
 
   get back(): number {
-    return Math.min(MAX_BACK, this.given, this.lost);
+    return Math.min(MAX_BACK, this.given, this.slips);
   }
   /** the score so far */
   get score(): number {

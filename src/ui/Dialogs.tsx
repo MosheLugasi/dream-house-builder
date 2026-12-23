@@ -117,7 +117,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
           <kbd>A</kbd>
           <kbd>S</kbd>
           <kbd>D</kbd> (<kbd>Shift</kbd> – ריצה), קופצים עם <kbd>רווח</kbd> ועולים במדרגות. ליד אופניים, קורקינט או מכונית לוחצים{' '}
-          <kbd>E</kbd> כדי לעלות: <kbd>W</kbd> גז, <kbd>S</kbd> בלם, <kbd>A</kbd>/<kbd>D</kbd> הגה, <kbd>H</kbd> צופר. בלילה הפנסים נדלקים לבד.
+          <kbd>E</kbd> כדי לעלות: <kbd>W</kbd> גז, <kbd>S</kbd> בלם, <kbd>A</kbd>/<kbd>D</kbd> הגה, <kbd>ת</kbd>/<kbd>ץ</kbd> איתות, <kbd>H</kbd> צופר. בלילה הפנסים נדלקים לבד.
         </p>
         <h4>6. משחקים עם הבית והשכונה</h4>
         <p>

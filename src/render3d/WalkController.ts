@@ -20,7 +20,8 @@ import { driveRoom, findExitSpot, floorAt, hornOf, leans, pedalled, riderRig, sp
 import type { FlightHooks } from './flight/FlightSystem';
 import { MotorDriver, type DriveAssist } from './drive/MotorDriver';
 import type { Mover } from './drive/dodge';
-import { simplePerf, type GroundKind } from '../physics/vehicleParams';
+import { hasSignals, simplePerf, type GroundKind } from '../physics/vehicleParams';
+import { HAZARD, LEFT, RIGHT, TurnSignal, type Signal } from '../physics/turnSignal';
 import { boatParams, newBoatState, stepBoat, type BoatParams, type BoatState, type BoatWater } from '../physics/boat';
 import type { BoatSpec } from '../catalog/types';
 import { OccluderCull } from './occluders';
@@ -429,7 +430,11 @@ export class WalkController {
   private animateCabin(dt: number): void {
     const v = this.vehicle;
     const rig = roadRig(v?.holder);
+    if (v && this.motor) this.indicator.update(dt, v.holder.rotation.y, this.vSpeed);
     if (!v || !rig) return;
+    // (the lenses and the instruments of the detailed cars follow the lever)
+    rig.signal = this.indicator.on;
+    rig.clock = this.indicator.clock - dt;
     const p = this.passage;
     if (p && p.rig === rig) {
       p.elapsed += dt;
@@ -723,6 +728,19 @@ export class WalkController {
 
   get specialActive(): boolean {
     return this.specialOn;
+  }
+
+  /** the turn signals of the vehicle being driven (keys , . / and the arrows beside the speedometer) */
+  readonly indicator = new TurnSignal();
+
+  /** what it blinks: 0 nothing, 1 left, 2 right, 3 both; null = it has no turn signals */
+  get signalling(): Signal | null {
+    return this.vehicle && this.motor && hasSignals(this.vehicle.def) ? this.indicator.on : null;
+  }
+
+  /** The lever of the turn signals: the same side again switches them off. */
+  indicate(side: Signal): void {
+    if (this.signalling !== null) this.indicator.press(side);
   }
 
   /** Q: switch the siren and the flashing lights (or the ice-cream tune) on / off */
@@ -1133,6 +1151,7 @@ export class WalkController {
     this.motor?.restore();
     this.motor = MotorDriver.for(v.def);
     this.motor?.reset(0, heading);
+    this.indicator.reset();
     if (this.physics?.ensureVehicle(v)) this.physics.setDriven(v.id);
     const rig = roadRig(v.holder);
     if (rig) this.passage = { rig, elapsed: 0, exit: false };
@@ -1143,6 +1162,7 @@ export class WalkController {
     const v = this.vehicle;
     if (!v) return;
     this.passage = undefined;
+    this.indicator.reset();
     roadRig(v.holder)?.reset();
     this.toggleSpecial(false);
     if (this.flight?.active) this.flight.dismount();
@@ -1806,6 +1826,11 @@ export class WalkController {
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     // a dialog is open over the game (album, projects, character…): its keys are not for the walker
     if (document.querySelector('.modal-backdrop')) return;
+    const side = e.code === 'Comma' ? LEFT : e.code === 'Period' ? RIGHT : e.code === 'Slash' ? HAZARD : 0;
+    if (side && this.signalling !== null) {
+      if (!e.repeat) this.indicate(side);
+      return e.preventDefault();
+    }
     sound.unlock();
     audio.unlock();
     if (this.press(e.code, e.repeat)) e.preventDefault();
@@ -2379,7 +2404,7 @@ export class WalkController {
       const hand = this.motor?.handbrake ? (this.motor.p.twoWheels ? ' · רווח בלם אחורי' : ' · רווח בלם יד') : '';
       // (the repair is offered as an action button: "🔧 תיקון", also X)
       const extra = roadRig(this.vehicle.holder)?.hint;
-      hint = `W/S גז ובלם · A/D היגוי${hand} · H צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q מנגינה' : ' · Q סירנה') : ''}${extra ? ' · ' + extra : ''} · R ייצוב · E לרדת`;
+      hint = `W/S גז ובלם · A/D היגוי${hand}${this.signalling === null ? '' : ' · ת/ץ איתות'} · H צופר${this.hasSpecial ? (this.vehicle.def.vehicle!.special === 'ice-cream' ? ' · Q מנגינה' : ' · Q סירנה') : ''}${extra ? ' · ' + extra : ''} · R ייצוב · E לרדת`;
     }
     else if (this.seat) hint = 'לחצו E כדי לקום';
     else {

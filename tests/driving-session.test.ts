@@ -44,6 +44,7 @@ function round(q: RoadQuery) {
     walk,
     groundAt: () => 0.04,
     world: () => ({ vehicles: [] }),
+    project: () => ({ site: { props: [] }, buildings: [] }),
     random: () => 0.42,
     sfx: () => {},
     note: () => {},
@@ -185,7 +186,7 @@ describe('driving contest: a round', () => {
   });
 
   it('an invitation: the same route and car – or, on other streets, an honest word', () => {
-    const invite = { net: networkFingerprint(q), size: 'medium' as const, seed: 77, car: 'car-taxi', name: 'נ', score: 80, praise: 1, time: 200 };
+    const invite = { net: networkFingerprint(q), size: 'medium' as const, seed: 77, car: 'car-taxi', name: 'נ', score: 80, praise: 1, time: 200, rules: 2 as const };
     useDrivingGame.setState({ challenge: invite });
     const r = round(q);
     expect(useDrivingGame.getState()).toMatchObject({ mismatch: false, setup: { size: 'medium', seed: 77, car: 'car-taxi' } });
@@ -203,7 +204,7 @@ describe('driving around freely with a score', () => {
     const holder = new THREE.Group();
     const vehicle = { id: 'v', def: getFurniture('car-family')!, holder };
     const walk = { y: 0.04, vehicleSpeed: 0, currentVehicle: vehicle as unknown, physics: null };
-    const exam = new FreeExam(walk as never, { query: () => q, life: () => newStreetLife() } as never);
+    const exam = new FreeExam(walk as never, { query: () => q, life: () => newStreetLife() } as never, () => ({ site: { props: [] }, buildings: [] }) as never);
     const score = () => useDrivingGame.getState().free;
     expect(score()).toBe(100);
     holder.position.set(20, 0.04, 6.6);
