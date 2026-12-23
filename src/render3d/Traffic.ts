@@ -52,6 +52,8 @@ interface Car {
   stopped: number;
   /** physics: seconds left standing still after being hit (hazard lights blink) */
   crashed: number;
+  /** … and how long it has been in the way since it was hit, s */
+  stood?: number;
   lamps: SignalLamps;
   intent: DriveIntent;
   /** the neighbor at the wheel (null while the player has the car) */
@@ -122,6 +124,8 @@ const SIGNAL_SEEN = 120;
 const PATIENCE = 5;
 /** … and before it gives up on a street two cars have closed for each other, s */
 const WEDGED = 24;
+/** a car that was hit is towed away after this long (whoever keeps pushing it could never go on), s */
+const TOWED = 12;
 /** half width of the vehicles that keep out of the alleys (vans, pickups), m */
 const WIDE = 1.1;
 
@@ -515,7 +519,7 @@ export class Traffic {
     car.passing = false;
     car.speed = 0;
     car.stopped = 0;
-    car.jam = car.wedged = 0;
+    car.jam = car.wedged = car.stood = 0;
     car.holder.rotation.set(0, car.heading, 0);
     this.place(car, 0, 0);
     this.physics?.place(car.id, car.pos.x, this.rideY(car), car.pos.y, car.heading, 0);
@@ -687,7 +691,7 @@ export class Traffic {
     for (const c of cars) if (!c.offstage) c.pos = { x: 1e5, y: 1e5 };
     cars.forEach((c, i) => {
       if (c.offstage) return;
-      c.crashed = c.idle = c.retry = c.waited = c.honked = c.jam = c.wedged = 0;
+      c.crashed = c.idle = c.retry = c.waited = c.honked = c.jam = c.wedged = c.stood = 0;
       c.lamps.show(0);
       const along = ((i + 0.37) / this.cars.length) * this.roadLength;
       const spot = this.spawnSpot(along, near, c.box.hw > WIDE) ?? this.spawnSpot(along, null, c.box.hw > WIDE);
@@ -1048,10 +1052,20 @@ export class Traffic {
         car.crashed -= dt;
         phys.drive(car.id, null, this.rideY(car));
         car.lamps.show(car.crashed > 0 && this.blink(car) ? HAZARD : 0);
+        // (only while it stands: pushed along or still rolling it is not in the way yet)
+        if (Math.abs(car.speed) < 0.5) car.stood = (car.stood ?? 0) + dt;
+        const spot = (car.stood ?? 0) > TOWED && this.spawnSpot(this.random() * this.roadLength, me, car.box.hw > WIDE);
+        if (spot) {
+          car.crashed = 0;
+          car.lamps.show(0);
+          this.putOn(car, spot.lane, spot.s);
+          continue;
+        }
         if (car.crashed <= 0) this.recover(car, me);
         this.place(car, 0, dt);
         continue;
       }
+      if (car.speed > 2) car.stood = 0;
       // far behind the player in a big city: it turns up again on a street nearer to them
       // (no street in reach – the player flies over the open country –: the search, up to 40 tries over
       // every lane, waits a moment before the next look instead of running for every car on every tick)
