@@ -91,7 +91,10 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
 - Holidays and seasons: `model/calendar/` (pure: Hebrew calendar, which holiday, `porch.ts` = the front door as a place to decorate),
   choice in `store/festive.ts` (localStorage `dhb.festive`), 3D `render3d/holidays/` (tours only, lazy; one still mesh per 90 m of
   neighborhood with vertex colours, `decor.ts` holds what each holiday looks like). Nothing of it is in the project; no decoration on fasts or
-  days of remembrance.
+  days of remembrance. Fires and candles are `LampSource`s for the pool of `LightManager`, never lights of their own.
+- Neighbours' party (started from the same dialog): `render3d/holidays/Party.ts` (lazy), guests from `game/residents/guests.ts`, open ground
+  from `model/calendar/ground.ts#partySpot`, state for the HUD in `store/party.ts`. Play state only: it ends with the tour, when a mini-game
+  starts or when the player walks away.
 - Tracing a real plan: picture in IndexedDB (`io/pictures.ts`, never in the project or the backup), `store/trace.ts` hooks into the plan
   view through `editor2d/underlay.ts`; walls are read out of the picture by the pure `model/trace/detect.ts`.
 - Panels at the bottom of the stage set the CSS variable `--dock` (their height) on `.stage`; the viewport ends above it (`ui/home.css`).
