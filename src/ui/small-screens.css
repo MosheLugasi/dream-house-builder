@@ -185,6 +185,13 @@
   bottom: 80px;
 }
 
+/* the tools of the plan end where the family's sign begins (home.css) */
+@media (min-width: 761px) and (max-width: 900px) {
+  .mode-plan .view-controls {
+    inset-inline-end: 170px;
+  }
+}
+
 /* the panel of a game and the map under it */
 .app:not(:has(.touch-stick)):has(> .mg-hud) .miniAtlas {
   top: clamp(246px, 40%, 300px);
@@ -327,6 +334,14 @@
   .app:has(.touch-stick) > .mg-choices ~ .mg-hint {
     bottom: 290px;
   }
+  /* (the longest panel, and the longest choice under the longest card) */
+  .app:has(.touch-stick):has(> .mg-hud[data-game='amusement']) > .mg-nav {
+    top: 264px;
+  }
+  .app:has(.touch-stick):has(> .mg-hud[data-game='rally']):has(> .mg-info-card) > .mg-choices {
+    top: 336px;
+    bottom: auto;
+  }
   .app:has(.touch-stick) > :is(.ms-prompt, .ms-dialog) {
     bottom: 220px;
   }
@@ -364,6 +379,10 @@
   }
   .app:has(.touch-stick):has(> .mg-hud) .miniAtlas {
     bottom: auto;
+  }
+  /* (between the panel of the game and the map) */
+  .app:has(.touch-stick):has(> .mg-hud:not([data-game='driving'])) > :is(.mg-nav, .mg-hint) {
+    left: calc(50% + 72px);
   }
   .app:has(.touch-stick) > .mg-nav {
     top: 64px;
