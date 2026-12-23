@@ -4,11 +4,12 @@
  * the neighborhood, and one for its little lamps. They are made again only when the calendar or a house changes.
  */
 import * as THREE from 'three';
-import { porchOf, rightOf, type Porch } from '../../model/calendar/porch';
+import { porchOf, porchPoint, rightOf, type Porch } from '../../model/calendar/porch';
 import type { RoadQuery } from '../../model/roads/query';
 import type { Building, Project, Site } from '../../model/types';
 import type { Festive } from '../../store/festive';
 import { hash01 } from '../facadeDetails';
+import type { LampSource } from '../LightManager';
 import { decorate } from './decor';
 import { Paint } from './Paint';
 
@@ -53,6 +54,8 @@ export class Decorations {
   private doors = '';
   /** the look at the houses that is going on (a newer one makes an older one pointless) */
   private look = 0;
+  /** the light of the fires and candles: sources for the pool of lights there is (LightManager), no lights of their own */
+  lamps: LampSource[] = [];
 
   constructor(
     scene: THREE.Object3D,
@@ -60,6 +63,8 @@ export class Decorations {
     private hold: (o: THREE.Object3D) => void,
     /** runs a small piece of work (about a millisecond) within the frame's budget */
     private soon: (fn: () => void) => void = (fn) => fn(),
+    /** `lamps` is another list now */
+    private relit: () => void = () => {},
   ) {
     this.group.name = 'decorations';
     scene.add(this.group);
@@ -75,8 +80,11 @@ export class Decorations {
       this.site = p.site;
       this.findDoors(p, roads);
     }
-    if (what !== this.what) this.clear();
-    this.what = what;
+    if (what !== this.what) {
+      this.clear();
+      this.what = what;
+      this.light();
+    }
     if (!what) return;
     let next: Piece | null = null;
     let nearest = FAR;
@@ -117,8 +125,10 @@ export class Decorations {
       if (look !== this.look) return;
       const porches = p.buildings.flatMap((b) => this.porches.get(b.id)?.porch ?? []);
       const doors = JSON.stringify(porches);
-      if (doors !== this.doors) this.layOut(porches);
+      if (doors === this.doors) return;
       this.doors = doors;
+      this.layOut(porches);
+      this.light();
     };
     for (const b of p.buildings) {
       const had = this.porches.get(b.id);
@@ -144,6 +154,22 @@ export class Decorations {
       c.r = Math.max(...c.doors.map((d) => Math.hypot(d.at.x - c.at.x, d.at.y - c.at.z)));
     }
     this.pieces = [...pieces.values()];
+  }
+
+  private light(): void {
+    const had = this.lamps.length;
+    const w = this.what;
+    const fire = w?.holiday === 'lag-baomer';
+    this.lamps = [];
+    if (w && (fire || w.holiday === 'hanukkah'))
+      for (const { doors } of this.pieces)
+        for (const d of doors) {
+          const spot = fire ? d.yard : (d.beside[0] ?? d.yard);
+          if (!spot) continue;
+          const p = porchPoint(d, spot.x, spot.y);
+          this.lamps.push({ id: `decor:${d.building}`, pos: new THREE.Vector3(p.x, fire ? 0.75 : 1.15, p.y), color: fire ? '#ff9a4a' : '#ffc27a', intensity: fire ? 60 : 18, distance: fire ? 11 : 5, glow: false });
+        }
+    if (had || this.lamps.length) this.relit();
   }
 
   private makings = 0;

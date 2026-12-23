@@ -131,6 +131,25 @@ describe('decorations', () => {
     expect([1, 2, 5, 8].map((n) => Math.round(lamps(n) - none))).toEqual([1, 2, 5, 8]);
   });
 
+  it('fires and candles shine by themselves being sources, and only then', () => {
+    let relit = 0;
+    const d = new Decorations(new THREE.Scene(), () => {}, (fn) => fn(), () => relit++);
+    const show = (holiday: 'hanukkah' | 'lag-baomer' | 'purim' | null) => {
+      d.update(sample, roadQuery(sample.site), holiday && { holiday, candles: 8, season: 'winter' }, new THREE.Vector3(), true);
+      return d.lamps.length;
+    };
+    expect(show('purim')).toBe(0);
+    expect(relit).toBe(0);
+    expect(show('hanukkah')).toBeGreaterThanOrEqual(10);
+    expect(new Set(d.lamps.map((l) => l.id)).size).toBe(d.lamps.length);
+    expect(relit).toBe(1);
+    const fires = show('lag-baomer');
+    expect(fires).toBeGreaterThan(3);
+    expect(show('lag-baomer')).toBe(fires);
+    expect(show(null)).toBe(0);
+    expect(relit).toBeGreaterThanOrEqual(3);
+  });
+
   it('follow the calendar, a choice, or nothing', () => {
     const day = new Date(2026, 11, 6, 20);
     expect(festiveOf('auto', day)).toEqual({ holiday: 'hanukkah', candles: 3, season: 'winter' });

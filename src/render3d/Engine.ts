@@ -1591,7 +1591,7 @@ export class Engine {
     this.decorationsLoading = true;
     void loadPart(() => import('./holidays/Decorations')).then(({ Decorations }) => {
       if (!this.decorationsLoading) return;
-      this.decorations = new Decorations(this.scene, (o) => this.warm.hold(o), applySoon);
+      this.decorations = new Decorations(this.scene, (o) => this.warm.hold(o), applySoon, this.relight);
       const holiday = wishToday();
       if (holiday) useProgress.getState().setFlash(`${holiday.icon} ${holiday.greeting}`);
     }, () => setTimeout(() => (this.decorationsLoading = false), 60_000));
@@ -1622,6 +1622,7 @@ export class Engine {
         now.look,
         (x, y) => !this.waterOf(x, y),
       );
+      if (this.party) this.relight();
       say(this.party ? '🎈 השכנים בדרך! המסיבה בחוץ, ליד הדגלים והבלונים' : 'אין כאן מספיק מקום פתוח. נסו ליד גינה או מדשאה');
     }, () => {
       useParty.setState({ phase: 'off' });
@@ -1637,17 +1638,21 @@ export class Engine {
     this.party?.end();
   }
 
+  private relight = (): void => this.lights.setSources(this.collectLamps());
+
   private updateParty(dt: number): void {
     if (!this.party) return;
     // (a game has its own music and its own people)
     if (useMiniGame.getState().active) this.party.end();
     this.party.update(dt);
-    if (this.party.over) this.party = null;
+    if (this.party.over) this.dropParty();
   }
 
   private dropParty(): void {
-    this.party?.dispose();
+    if (!this.party) return;
+    this.party.dispose();
     this.party = null;
+    this.relight();
   }
 
   /** Interiors are only furnished for buildings close to the walker. */
@@ -1973,6 +1978,10 @@ export class Engine {
         if (!layer) return;
         for (const entry of layer.entries.values()) add(entry.item, b, levelElevation(b, i), lvl.height - 2.7, entry.holder);
       });
+    }
+    if (this.mode === 'walk') {
+      if (this.party) out.push(this.party.lamp);
+      if (this.decorations) out.push(...this.decorations.lamps);
     }
     for (const l of this.roadView.lamps) if (!this.brokenLamps.has(l.id.slice(0,l.id.lastIndexOf(':')))) out.push(l);
     return out;
@@ -2304,7 +2313,10 @@ export class Engine {
   private applyMode(): void {
     this.stars.group.visible = this.mode === 'walk';
     this.traffic.group.visible = this.mode === 'walk';
-    if (this.decorations) this.decorations.group.visible = this.mode === 'walk';
+    if (this.decorations) {
+      this.decorations.group.visible = this.mode === 'walk';
+      if (this.decorations.lamps.length) this.relight();
+    }
     this.farDirty = true;
     // a new scene: automatic quality measures in short windows for a while
     this.governor.quickStart(performance.now());

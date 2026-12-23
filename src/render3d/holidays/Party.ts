@@ -13,6 +13,7 @@ import type { Project, Vec2 } from '../../model/types';
 import { useParty } from '../../store/party';
 import { Character } from '../Character';
 import type { Activity, CharacterLook, Prop } from '../characterTypes';
+import type { LampSource } from '../LightManager';
 import { budget } from '../render/budget';
 import type { WalkBox, WalkController } from '../WalkController';
 import { partyGround } from './decor';
@@ -77,6 +78,8 @@ export function startParty(host: PartyHost, p: Pick<Project, 'site' | 'buildings
 
 export class Party {
   over = false;
+  /** the light under the strings of lamps, from the pool of lights there is (LightManager) */
+  readonly lamp: LampSource;
   private group = new THREE.Group();
   private guests: Guest[] = [];
   private meshes: THREE.Mesh[] = [];
@@ -107,6 +110,7 @@ export class Party {
       host.hold(m);
       this.group.add(m);
     }
+    this.lamp = { id: 'party', pos: new THREE.Vector3(x, this.y + 2.5, y), color: '#ffd9a0', intensity: 95, distance: 13, glow: false };
     this.box = { id: 'party-table', x, y, hw: 0.68, hd: 0.4, rotation: 0, y0: this.y, y1: this.y + 0.8 };
     members.forEach((m, i) => {
       // (in a ring around the table, not on its narrow sides and not where the poles stand)

@@ -63,7 +63,8 @@ const onTheTable: FurnitureDef = {
     const f = new Kit();
     // (a tall one stands straighter: its top stays over its foot)
     const tilt = Math.min(0.2, Math.atan((d - 0.026) / h));
-    picture(f, { w, h: h / Math.cos(tilt), depth: 0.014, frame: 'metal', frameColor: c.frame, fw: 0.009, mat: 0.014, matColor: c.mat, zBack: 0, art: () => M.matte('#ffffff'), put: (aw, ah, x, y, z) => photo(f, aw, ah, x, y, z) });
+    // (thinner than 16 mm the photo would lie inside the board behind it)
+    picture(f, { w, h: h / Math.cos(tilt), depth: 0.018, frame: 'metal', frameColor: c.frame, fw: 0.009, mat: 0.014, matColor: c.mat, zBack: 0, art: () => M.matte('#ffffff'), put: (aw, ah, x, y, z) => photo(f, aw, ah, x, y, z) });
     // the frame leans back on its leg
     const lean = k.sub(f, 0, 0.003, d / 2 - 0.018);
     lean.rotation.x = -tilt;

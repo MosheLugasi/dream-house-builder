@@ -1,6 +1,7 @@
+import * as THREE from 'three';
 import { beforeEach, describe, expect, it } from 'vitest';
 import '../src/catalog';
-import { getFurniture } from '../src/catalog';
+import { getFurniture, resolveColors } from '../src/catalog';
 import { packHouse, readHouse } from '../src/io/houseFile';
 import { emptyProject } from '../src/model/defaults';
 import { FRAME_EDGE, frameSize, isPhotoFrame, PHOTO_FRAME } from '../src/model/frames';
@@ -77,6 +78,20 @@ describe('frames', () => {
       const s = frameSize(w, h);
       expect((s.w - 2 * FRAME_EDGE) / (s.h - 2 * FRAME_EDGE)).toBeCloseTo(w / h, 1);
       expect(Math.max(s.w, s.h)).toBeLessThan(1.05);
+    }
+  });
+
+  it('show the photo in front, not the board behind it, whatever their size', () => {
+    for (const id of [PHOTO_FRAME, `${PHOTO_FRAME}-desk`]) {
+      const def = getFurniture(id)!;
+      const { w, h } = def.resize as { w: [number, number]; h: [number, number] };
+      for (const size of [def.size, { ...def.size, w: w[0], h: h[0] }, { ...def.size, w: w[1], h: h[1] }, { ...def.size, w: w[0], h: h[1] }]) {
+        const o = def.build({ colors: resolveColors(def), size });
+        o.updateMatrixWorld(true);
+        const ray = new THREE.Raycaster(new THREE.Vector3(0, size.h / 2, 2), new THREE.Vector3(0, 0, -1));
+        const first = ray.intersectObject(o, true)[0];
+        expect(first?.object.parent?.userData.part, `${id} ${size.w}x${size.h}`).toBe('photo');
+      }
     }
   });
 
