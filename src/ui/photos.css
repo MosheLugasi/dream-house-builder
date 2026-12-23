@@ -200,17 +200,21 @@
 
 @media (max-height: 480px) {
   .photo-card {
-    bottom: 66px;
-    width: 196px;
+    bottom: 78px;
+    width: 226px;
+  }
+  .photo-card-acts button {
+    padding: 0 5px;
+    font-size: 12.5px;
   }
   .photo-print img {
     max-height: 104px;
   }
   .photo-hand {
-    bottom: 66px;
+    bottom: 78px;
   }
   .album-large {
-    max-height: calc(100vh - 168px);
-    max-height: calc(100dvh - 168px);
+    max-height: calc(100vh - 208px);
+    max-height: calc(100dvh - 208px);
   }
 }
