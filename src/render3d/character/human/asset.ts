@@ -5,7 +5,7 @@
  * background and the first character that needs it starts the download (or `preloadHumans` in idle time).
  */
 import * as THREE from 'three';
-import { assetTier, fetchAsset, hasDom, loadTexture } from '../../../assets/loader';
+import { assetTier, FEW_TRIES, fetchAsset, hasDom, loadTexture } from '../../../assets/loader';
 import { HumanData } from './data';
 import { HairData, type HairProxyName } from './hairData';
 
@@ -104,7 +104,7 @@ export function preloadHumans(): Promise<HumanData | null> {
     try {
       const texs = Promise.all(
         TEX.map(([key, path, srgb]) =>
-          loadTexture(peoplePath(path), { srgb, anisotropy: 4 })
+          loadTexture(peoplePath(path), { srgb, anisotropy: 4, tries: FEW_TRIES })
             .then((t) => {
               t.wrapS = t.wrapT = key === 'pores' || key === 'knit' || key === 'denim' || key === 'fleece' ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
               t.needsUpdate = true;
@@ -115,12 +115,12 @@ export function preloadHumans(): Promise<HumanData | null> {
       );
       // the hair cards are optional: without them the procedural hair is used
       // (through the download queue: the player's own body comes first on a slow line)
-      const hair = fetchAsset('people/hair.bin')
+      const hair = fetchAsset('people/hair.bin', undefined, FEW_TRIES)
         .then(async (buf) => new HairData(await gunzip(buf)))
         .catch(() => null);
       const hairTexs = Promise.all(
         HAIR_STYLES.map((name) =>
-          loadTexture(peoplePath(`people/hair-${name}.webp`), { srgb: true, anisotropy: 4 })
+          loadTexture(peoplePath(`people/hair-${name}.webp`), { srgb: true, anisotropy: 4, tries: FEW_TRIES })
             .then((t) => {
               t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
               t.needsUpdate = true;

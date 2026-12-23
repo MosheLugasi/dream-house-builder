@@ -60,7 +60,8 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
   `render3d/render/AdaptiveQuality.ts` (resolution first); the idle editor draws less often. Downloads follow the network tier
   (`src/assets/tiers.ts`): every new texture needs a `*-lo.webp` half-size copy (`loader.ts#tieredPath`).
 - Streaming: fetch assets via `loader.ts` (queue in `assets/downloads.ts`; preloads `PRIORITY.ahead`), swap models in with
-  `applySoon(fn, placeOf(root))`, never straight from a promise. Offline / installable: `src/pwa/` (build writes `sw.js`).
+  `applySoon(fn, placeOf(root))`, never straight from a promise. Lost requests are asked for again until they arrive
+  (`assets/lost.ts`; a promise may stay pending for minutes): pass `tries` for a piece others wait for but can do without. Offline / installable: `src/pwa/` (build writes `sw.js`).
 - Terrain (optional `Site.terrain`, `model/terrain/`): only features are stored (hills, ridges, flats, lakes, streams, paths,
   patches, forests); heights, surfaces, water and trees are derived by `TerrainField` (`makeTerrainField(site, geom)`, memoised).
   The city, roads and areas stay level (`wildness` 0). 3D `render3d/terrain/`, 2D `editor2d/terrainMap.ts`, Rapier heightfields

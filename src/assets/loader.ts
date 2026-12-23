@@ -21,6 +21,8 @@ import type { DeviceTier } from '../render3d/render/deviceTier';
 import { estimateThroughput, isPhone, parkAhead, pickAssetTier, readDownloads, readNetInfo, tieredPath as tierPath, ASSET_TIERS, type AssetTier, type Download } from './tiers';
 import { DOWNLOAD_LIMIT, DownloadQueue, PRIORITY, defaultPriority, type Priority } from './downloads';
 import { ApplyQueue } from './apply';
+import { loadPart } from './loadPart';
+import { fetchWhole, untilThere } from './lost';
 
 /** true in a browser page (false in the Node test runner and in workers). */
 export const hasDom = typeof window !== 'undefined' && typeof document !== 'undefined';
@@ -155,7 +157,14 @@ export function prioritizeAssets(paths: Iterable<string>, prio: Priority = 0): v
     want.add(p);
     want.add(tieredPath(p));
   }
-  if (want.size) queue.prioritize((k) => want.has(k), prio);
+  if (want.size) moveForward((k) => want.has(k), prio);
+}
+
+/** files that are being fetched, and how urgently (one that got lost waits outside the queue for its next try) */
+const asked = new Map<string, { prio: Priority }>();
+function moveForward(match: (key: string) => boolean, prio: Priority): void {
+  for (const [key, a] of asked) if (prio < a.prio && match(key)) a.prio = prio;
+  queue.prioritize(match, prio);
 }
 
 /** Downloads waiting or running, applies waiting (diagnostics, the offline button). */
@@ -226,23 +235,33 @@ function record(url: string, res: Response, start: number, end: number, bytes: n
   }
 }
 
+/** a download that has been silent for this long is lost (ms; twice as long with every further try: some lines are just slow) */
+const QUIET = 45_000;
+/** tries for a file that something is better shown without than not at all */
+export const FEW_TRIES = 5;
+
 /**
  * Download a file under `assets/` through the queue (the tier's variant, decided when the download
- * starts). Resolves with its bytes.
+ * starts). Resolves with its bytes. What the line loses is asked for again until it is there, or `tries`
+ * times; a missing file rejects.
  */
-export function fetchAsset(path: string, prio: Priority = defaultPriority(path)): Promise<ArrayBuffer> {
+export function fetchAsset(path: string, prio: Priority = defaultPriority(path), tries = Infinity): Promise<ArrayBuffer> {
   if (!hasDom) return Promise.reject(new Error('no DOM'));
-  return queue.add(path, prio, async () => {
-    // (the tier may have dropped to light files while this one waited)
-    const file = tieredPath(path);
-    const url = assetUrl(file);
-    const t0 = performance.now();
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${file}: ${res.status}`);
-    const buf = await res.arrayBuffer();
-    record(url, res, t0, performance.now(), buf.byteLength);
-    return buf;
-  });
+  const me = asked.get(path) ?? { prio };
+  me.prio = Math.min(me.prio, prio);
+  asked.set(path, me);
+  return untilThere(
+    (lost) =>
+      queue.add(path, me.prio, async () => {
+        // (the tier may have dropped to light files while this one waited)
+        const url = assetUrl(tieredPath(path));
+        const t0 = performance.now();
+        const { res, buf } = await fetchWhole(url, QUIET * 2 ** Math.min(lost, 3));
+        record(url, res, t0, performance.now(), buf.byteLength);
+        return buf;
+      }),
+    tries,
+  ).finally(() => asked.delete(path));
 }
 
 // ---- applying (see apply.ts) ---------------------------------------------------------------------
@@ -326,7 +345,8 @@ function scheduleIdleDrain(): void {
 
 let gltfLoader: Promise<GLTFLoader> | null = null;
 function getLoader(): Promise<GLTFLoader> {
-  gltfLoader ??= Promise.all([import('three/examples/jsm/loaders/GLTFLoader.js'), import('three/examples/jsm/libs/meshopt_decoder.module.js')]).then(
+  // (without it there is not one model: lost on the way, it is asked for again for a good while, and by the next model)
+  gltfLoader ??= loadPart(() => Promise.all([import('three/examples/jsm/loaders/GLTFLoader.js'), import('three/examples/jsm/libs/meshopt_decoder.module.js')]), [500, 1500, 4000, 10_000, 30_000, 60_000]).then(
     ([{ GLTFLoader: Loader }, { MeshoptDecoder }]) => {
       // decompress geometry on worker threads, not in the middle of a frame
       try {
@@ -340,6 +360,7 @@ function getLoader(): Promise<GLTFLoader> {
       return l;
     },
   );
+  gltfLoader.catch(() => (gltfLoader = null));
   return gltfLoader;
 }
 
@@ -362,10 +383,11 @@ export function loadGLB(path: string, prio: Priority = defaultPriority(path)): P
   const key = tieredPath(path);
   let p = glbs.get(key);
   // (asked for again by someone who needs it: a download queued ahead of need moves forward)
-  if (p) queue.prioritize((k) => k === key, prio);
+  if (p) moveForward((k) => k === key, prio);
   else {
     p = hasDom
-      ? Promise.all([getLoader(), fetchAsset(key, prio)]).then(async ([l, buf]) => {
+      ? // (the light far model beside a full one is a bonus: the full one does not wait for it for ever)
+        Promise.all([getLoader(), fetchAsset(key, prio, path.endsWith('-lo.glb') ? FEW_TRIES : undefined)]).then(async ([l, buf]) => {
           const gltf = await l.parseAsync(buf, '');
           // upload its textures within a frame's budget before anyone shows it
           await new Promise<void>((resolve) =>
@@ -394,6 +416,8 @@ export interface TextureOpts {
   srgb?: boolean;
   /** anisotropic filtering samples (default 8) */
   anisotropy?: number;
+  /** give up after so many lost downloads (default: never) */
+  tries?: number;
 }
 
 /** createImageBitmap decodes off the main thread; old Safari / Firefox get it wrong (as GLTFLoader decides) */
@@ -406,8 +430,8 @@ const bitmaps = ((): boolean => {
   return !(safari && sv < 17) && !(ff >= 0 && ff < 98);
 })();
 
-async function decodeTexture(path: string): Promise<THREE.Texture> {
-  const buf = await fetchAsset(path);
+async function decodeTexture(path: string, tries?: number): Promise<THREE.Texture> {
+  const buf = await fetchAsset(path, undefined, tries);
   const type = path.endsWith('.png') ? 'image/png' : path.endsWith('.jpg') ? 'image/jpeg' : 'image/webp';
   const blob = new Blob([buf], { type });
   if (bitmaps) {
@@ -440,7 +464,7 @@ export function loadTexture(path: string, opts: TextureOpts = {}): Promise<THREE
   let p = pending.get(key);
   if (!p) {
     p = hasDom
-      ? decodeTexture(path).then(
+      ? decodeTexture(path, opts.tries).then(
           (t) =>
             new Promise<THREE.Texture>((resolve) => {
               t.wrapS = t.wrapT = THREE.RepeatWrapping;
