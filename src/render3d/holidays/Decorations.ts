@@ -167,7 +167,8 @@ export class Decorations {
           const spot = fire ? d.yard : (d.beside[0] ?? d.yard);
           if (!spot) continue;
           const p = porchPoint(d, spot.x, spot.y);
-          this.lamps.push({ id: `decor:${d.building}`, pos: new THREE.Vector3(p.x, fire ? 0.75 : 1.15, p.y), color: fire ? '#ff9a4a' : '#ffc27a', intensity: fire ? 60 : 18, distance: fire ? 11 : 5, glow: false });
+          // (the place is part of the id: a light of the pool stays where it is as long as its source keeps its id)
+          this.lamps.push({ id: `decor:${p.x.toFixed(1)}:${p.y.toFixed(1)}`, pos: new THREE.Vector3(p.x, fire ? 0.75 : 1.15, p.y), color: fire ? '#ff9a4a' : '#ffc27a', intensity: fire ? 60 : 18, distance: fire ? 11 : 5, glow: false });
         }
     if (had || this.lamps.length) this.relit();
   }

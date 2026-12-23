@@ -143,8 +143,11 @@ describe('decorations', () => {
     expect(show('hanukkah')).toBeGreaterThanOrEqual(10);
     expect(new Set(d.lamps.map((l) => l.id)).size).toBe(d.lamps.length);
     expect(relit).toBe(1);
+    const candles = new Set(d.lamps.map((l) => l.id));
     const fires = show('lag-baomer');
     expect(fires).toBeGreaterThan(3);
+    // (LightManager leaves a light where it is while its source keeps the id: another place needs another id)
+    expect(d.lamps.filter((l) => candles.has(l.id))).toEqual([]);
     expect(show('lag-baomer')).toBe(fires);
     expect(show(null)).toBe(0);
     expect(relit).toBeGreaterThanOrEqual(3);

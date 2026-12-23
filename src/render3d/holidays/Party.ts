@@ -110,7 +110,7 @@ export class Party {
       host.hold(m);
       this.group.add(m);
     }
-    this.lamp = { id: 'party', pos: new THREE.Vector3(x, this.y + 2.5, y), color: '#ffd9a0', intensity: 95, distance: 13, glow: false };
+    this.lamp = { id: 'party', pos: new THREE.Vector3(x, this.y + 2.5, y), color: '#ffd9a0', intensity: 260, distance: 14, glow: false };
     this.box = { id: 'party-table', x, y, hw: 0.68, hd: 0.4, rotation: 0, y0: this.y, y1: this.y + 0.8 };
     members.forEach((m, i) => {
       // (in a ring around the table, not on its narrow sides and not where the poles stand)
