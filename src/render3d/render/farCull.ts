@@ -78,9 +78,14 @@ export const PROXY_FACTOR = 5;
 /** … and always beyond this distance at full view budget (m) */
 export const PROXY_MAX = 240;
 
-/** Distance from which an object with a stand-in shows it instead of its own meshes (pure). */
+/**
+ * Distance from which an object with a stand-in shows it instead of its own meshes (pure). The farthest one
+ * shrinks fast on the steps for weak computers: the eight rides of the amusement park alone were 200 of the
+ * 800 draw calls of a kitchen whose window looks towards it, 130–170 m away.
+ */
 export function proxyLimit(r: number, theta: number, view: number, minDist = 0): number {
-  return Math.min(PROXY_MAX * Math.max(0.4, Math.min(1, view)), Math.max(minDist, r / Math.max(1e-6, theta * PROXY_FACTOR)));
+  const v = Math.max(0.4, Math.min(1, view));
+  return Math.min(Math.max(60, PROXY_MAX * v * v), Math.max(minDist, r / Math.max(1e-6, theta * PROXY_FACTOR)));
 }
 
 /** Keeps a list of objects and hides / shows them (or their stand-ins) by distance, a slice per frame. */
