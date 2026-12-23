@@ -30,6 +30,18 @@ describe('flushFaces', () => {
     expect(by[12 + 5]).toBeCloseTo(by[6 + 5] * 2, 6);
     expect(by[6 + 2]).toBe(0);
   });
+
+  it('keeps a thin layer above the part that came out from under it', () => {
+    // a table's slab in the plane of its frame, the cloth half a millimetre above
+    const by = flushFaces([
+      { box: box(0, 0, 0, 1, 1, 1.0005), material: new THREE.MeshStandardMaterial() },
+      { box: box(0, 0, 0, 1, 1, 1), material: a },
+      { box: box(0, 0, 0, 1, 1, 1), material: b },
+    ])!;
+    const slab = 1 + by[12 + 5];
+    expect(slab).toBeGreaterThan(1.0004);
+    expect(1.0005 + by[5]).toBeGreaterThan(slab + 0.0003);
+  });
 });
 
 describe('bake', () => {

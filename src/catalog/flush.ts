@@ -35,43 +35,47 @@ export function flushFaces(parts: readonly Part[]): Float32Array | null {
   const size = whole.max.distanceTo(whole.min);
   // (a ride is looked at from farther away than a chair)
   const step = Math.min(0.004, Math.max(0.0006, size / 4000));
-  const level = new Uint8Array(n * 6);
+  const most = DEEPEST * step;
+  const out = new Float32Array(n * 6);
   let any = false;
+  const at = new Float64Array(n);
   const order = Array.from({ length: n }, (_, i) => i);
   for (let f = 0; f < 6; f++) {
-    // sorted by where the face lies: those in one plane are neighbours
-    order.sort((p, q) => b[p * 6 + f] - b[q * 6 + f] || p - q);
+    // from the inside out; those in one plane in the order they were added
+    const sign = f < 3 ? -1 : 1;
+    for (let i = 0; i < n; i++) at[i] = b[i * 6 + f] * sign;
+    order.sort((p, q) => at[p] - at[q] || p - q);
+    for (let from = 0, to = 1; from < n; from = to++) {
+      while (to < n && at[order[to]] - at[order[to - 1]] < SAME) to++;
+      if (to - from > 1) order.splice(from, to - from, ...order.slice(from, to).sort((p, q) => p - q));
+    }
     const axis = f % 3;
     const u = (axis + 1) % 3;
     const v = (axis + 2) % 3;
-    for (let from = 0; from < n; ) {
-      let to = from + 1;
-      while (to < n && b[order[to] * 6 + f] - b[order[to - 1] * 6 + f] < SAME) to++;
-      if (to - from > 1) {
-        const flat = order.slice(from, to).sort((p, q) => p - q);
-        for (let k = 1; k < flat.length; k++) {
-          const i = flat[k] * 6;
-          let up = 0;
-          for (let l = 0; l < k; l++) {
-            const j = flat[l] * 6;
-            if (level[j + f] < up || parts[flat[k]].material === parts[flat[l]].material) continue;
-            if (Math.min(b[i + 3 + u], b[j + 3 + u]) - Math.max(b[i + u], b[j + u]) < 1e-3) continue;
-            if (Math.min(b[i + 3 + v], b[j + 3 + v]) - Math.max(b[i + v], b[j + v]) < 1e-3) continue;
-            up = level[j + f] + 1;
-          }
-          if (up) {
-            level[i + f] = Math.min(DEEPEST, up);
-            any = true;
-          }
-        }
+    for (let k = 1; k < n; k++) {
+      const i = order[k];
+      const o = i * 6;
+      let by = 0;
+      for (let l = k - 1; l >= 0; l--) {
+        const j = order[l];
+        const gap = at[i] - at[j];
+        if (gap > most + SAME) break;
+        const p = j * 6;
+        const flat = gap < SAME;
+        // (something close above a part that came out stays above it)
+        const need = out[p + f] - gap + (flat ? step : Math.min(step, gap));
+        if (need <= by + 1e-7 || (!flat && !out[p + f]) || parts[i].material === parts[j].material) continue;
+        if (Math.min(b[o + 3 + u], b[p + 3 + u]) - Math.max(b[o + u], b[p + u]) < 1e-3) continue;
+        if (Math.min(b[o + 3 + v], b[p + 3 + v]) - Math.max(b[o + v], b[p + v]) < 1e-3) continue;
+        by = need;
       }
-      from = to;
+      if (by) {
+        out[o + f] = Math.min(most, by);
+        any = true;
+      }
     }
   }
-  if (!any) return null;
-  const out = new Float32Array(n * 6);
-  for (let i = 0; i < out.length; i++) out[i] = level[i] * step;
-  return out;
+  return any ? out : null;
 }
 
 /** Note what is known about a new geometry without looking at its vertices: its half sizes around the origin. */
