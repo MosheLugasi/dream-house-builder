@@ -28,6 +28,7 @@ import { GAME_ITEMS_E } from './items/gameItemsE';
 import { GAME_ITEMS_G } from './items/gameItemsG';
 import { TEXTILES } from './items/textiles';
 import { PLANTS } from './items/plants';
+import { PHOTO_FRAMES } from './items/photoFrames';
 import { WALL_DECOR } from './items/walldecor';
 import { ACCESSORIES } from './items/accessories';
 import { APPLIANCES } from './items/appliances';
@@ -214,6 +215,7 @@ const RAW: FurnitureDef[] = [
   ...MODERN_LIGHTS,
   ...DECOR,
   ...PLANTS,
+  ...PHOTO_FRAMES,
   ...WALL_DECOR,
   ...TEXTILES,
   ...ACCESSORIES,

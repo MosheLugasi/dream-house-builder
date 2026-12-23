@@ -131,7 +131,9 @@ export type ActionKind =
   /** pool / ping-pong / foosball / board games: the character plays a round */
   | 'play'
   /** start sign of a neighborhood mini-game: `variant` = the game id (src/game/minigames/meta.ts) */
-  | 'minigame';
+  | 'minigame'
+  /** a frame for the player's own photos: the photo goes on part 'photo' (render3d/photos/FramePhotos.ts) */
+  | 'photo';
 
 export interface ActionSpec {
   kind: ActionKind;

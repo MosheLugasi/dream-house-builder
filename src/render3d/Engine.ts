@@ -83,6 +83,11 @@ import { itemEvents } from './ItemLayer';
 import { PlotEdges } from './plotEdges';
 import { sound } from '../audio/sound';
 import { useWalk } from '../store/walk';
+import type { Standing } from '../store/hangPhoto';
+import { refreshFestive, wishToday } from '../store/festive';
+import { useParty } from '../store/party';
+import { snap, usePhotos } from '../store/photos';
+import { FramePhotos } from './photos/FramePhotos';
 import { Character, normalizeLook, type Activity } from './Character';
 
 import { DAY_MOMENTS, momentOf, type TimeOfDay } from './dayMoments';
@@ -486,13 +491,18 @@ export class Engine {
         const def = getFurniture(entry.item.catalogId);
         if (def) this.interactions.register(entry.item, def, entry.holder, (entry.holder.userData.body as THREE.Object3D) ?? entry.holder, null);
         if (def?.lift) this.lifts.register(entry.item, def, entry.holder);
+        this.framePhotos.add(entry.item, entry.holder);
       },
       move: (entry) => this.interactions.updateItem(entry.item),
       remove: (id) => {
         this.interactions.unregister(id);
         this.lifts.unregister(id);
+        this.framePhotos.remove(id);
       },
     };
+    // the player's own photos in the frames of the houses (render3d/photos/, store/photos.ts)
+    this.framePhotos = new FramePhotos(renderer, device.mobile || this.deviceTier === 'low' ? 384 : 512, this.wake);
+    this.interactions.onPhotoFrame = (id) => usePhotos.setState({ album: { frame: id } });
 
     const el = renderer.domElement;
     el.addEventListener('pointerdown', this.onPointerDown);
@@ -551,6 +561,9 @@ export class Engine {
     this.games.dispose();
     this.residentsLoading = false;
     this.residents?.dispose();
+    this.decorationsLoading = false;
+    this.decorations?.dispose();
+    this.dropParty();
     this.drive.dispose();
     this.stop();
     this.unsub();
@@ -559,6 +572,7 @@ export class Engine {
     this.walk.disable();
     this.stopPhysics();
     if (itemEvents.current) itemEvents.current = null;
+    this.framePhotos.dispose();
     const el = this.renderer.domElement;
     el.removeEventListener('pointerdown', this.onPointerDown);
     el.removeEventListener('pointermove', this.onPointerMove);
@@ -845,6 +859,7 @@ export class Engine {
       if (this.nearTimer <= 0) {
         this.nearTimer = 0.5;
         this.updateNearBuildings();
+        this.updateDecorations();
       }
     }
     let big = false;
@@ -904,6 +919,7 @@ export class Engine {
       this.updateHeadlight();
       ts = stamp();
       this.updateResidents(ticks.n * ticks.h);
+      this.updateParty(ticks.n * ticks.h);
       ts = lap('residents', ts);
     } else this.controls.update();
     ts = lap('controls', ts);
@@ -1257,22 +1273,15 @@ export class Engine {
   private savePhoto(): void {
     try {
       // supersampled at a higher resolution when the quality preset allows it, else the canvas as shown
-      const canvas = this.realism.photo() ?? this.renderer.domElement;
-      const d = new Date();
-      const name = `בית-החלומות-${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}-${d.getHours()}${d.getMinutes()}${d.getSeconds()}.png`;
-      const download = (href: string, revoke: boolean) => {
-        const a = document.createElement('a');
-        a.download = name;
-        a.href = href;
-        a.click();
-        if (revoke) setTimeout(() => URL.revokeObjectURL(href), 10000);
-        useWalk.getState().toast('📸 התמונה נשמרה');
-      };
-      if (canvas === this.renderer.domElement) download(canvas.toDataURL('image/png'), false);
-      else canvas.toBlob((blob) => blob && download(URL.createObjectURL(blob), true), 'image/png');
+      void snap(this.realism.photo() ?? this.renderer.domElement);
     } catch (err) {
       console.warn('photo failed', err);
     }
+  }
+
+  /** Where the player stands and looks (site coordinates). */
+  standing(): Standing {
+    return { at: { x: this.walk.pos.x, y: this.walk.pos.y }, floor: this.walk.y, look: this.walk.forward() };
   }
 
   private shortcut(code: string): boolean {
@@ -1568,6 +1577,8 @@ export class Engine {
   private sunShadowKey = '';
   private sunShadowAge = 0;
 
+  private framePhotos!: FramePhotos;
+
   /** The families at home (render3d/residents/): loaded when a project first has one. */
   private residents: import('./residents/Residents').Residents | null = null;
   private residentsLoading = false;
@@ -1592,6 +1603,84 @@ export class Engine {
         emit: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
       });
     }, () => setTimeout(() => (this.residentsLoading = false), 30_000)); // (no connection: ask again later)
+  }
+
+  /** Holiday and season decorations at the front doors (render3d/holidays/): loaded by the first tour that wants them. */
+  private decorations: import('./holidays/Decorations').Decorations | null = null;
+  private decorationsLoading = false;
+
+  private updateDecorations(): void {
+    const what = refreshFestive();
+    if (this.decorations) {
+      this.decorations.update(useStore.getState().project, this.rq, what, this.camera.position, this.atmosphere.night > 0.2);
+      return;
+    }
+    if (this.decorationsLoading || !what || this.preparing) return;
+    this.decorationsLoading = true;
+    void loadPart(() => import('./holidays/Decorations')).then(({ Decorations }) => {
+      if (!this.decorationsLoading) return;
+      this.decorations = new Decorations(this.scene, (o) => this.warm.hold(o), applySoon, this.relight);
+      const holiday = wishToday();
+      if (holiday) useProgress.getState().setFlash(`${holiday.icon} ${holiday.greeting}`);
+    }, () => setTimeout(() => (this.decorationsLoading = false), 60_000));
+  }
+
+  /** The neighbours' party (render3d/holidays/Party.ts), when the player asks for one. */
+  private party: import('./holidays/Party').Party | null = null;
+
+  startParty(): void {
+    if (this.mode !== 'walk' || useParty.getState().phase !== 'off') return;
+    const say = (text: string) => useProgress.getState().setFlash(text);
+    useParty.setState({ phase: 'starting' });
+    void loadPart(() => import('./holidays/Party')).then(({ startParty }) => {
+      useParty.setState({ phase: 'off' });
+      if (this.mode !== 'walk') return;
+      const now = this.standing();
+      this.party = startParty(
+        {
+          scene: this.scene,
+          walk: this.walk,
+          groundAt: (x, y) => this.rq.groundAt(x, y),
+          hold: (o) => this.warm.hold(o),
+          emit: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
+        },
+        useStore.getState().project,
+        this.rq,
+        now.at,
+        now.look,
+        (x, y) => !this.waterOf(x, y),
+      );
+      if (this.party) this.relight();
+      say(this.party ? '🎈 השכנים בדרך! המסיבה בחוץ, ליד הדגלים והבלונים' : 'אין כאן מספיק מקום פתוח. נסו ליד גינה או מדשאה');
+    }, () => {
+      useParty.setState({ phase: 'off' });
+      say('המסיבה לא נטענה – אולי אין חיבור לאינטרנט. נסו שוב');
+    });
+  }
+
+  cutCake(): void {
+    this.party?.cutCake();
+  }
+
+  endParty(): void {
+    this.party?.end();
+  }
+
+  private relight = (): void => this.lights.setSources(this.collectLamps());
+
+  private updateParty(dt: number): void {
+    if (!this.party) return;
+    // (a game has its own music and its own people)
+    if (useMiniGame.getState().active) this.party.end();
+    this.party.update(dt);
+    if (this.party.over) this.dropParty();
+  }
+
+  private dropParty(): void {
+    if (!this.party) return;
+    this.party.dispose();
+    this.party = null;
+    this.relight();
   }
 
   /** Interiors are only furnished for buildings close to the walker. */
@@ -1917,6 +2006,10 @@ export class Engine {
         if (!layer) return;
         for (const entry of layer.entries.values()) add(entry.item, b, levelElevation(b, i), lvl.height - 2.7, entry.holder);
       });
+    }
+    if (this.mode === 'walk') {
+      if (this.party) out.push(this.party.lamp);
+      if (this.decorations) out.push(...this.decorations.lamps);
     }
     for (const l of this.roadView.lamps) if (!this.brokenLamps.has(l.id.slice(0,l.id.lastIndexOf(':')))) out.push(l);
     return out;
@@ -2255,6 +2348,10 @@ export class Engine {
   private applyMode(): void {
     this.stars.group.visible = this.mode === 'walk';
     this.traffic.group.visible = this.mode === 'walk';
+    if (this.decorations) {
+      this.decorations.group.visible = this.mode === 'walk';
+      if (this.decorations.lamps.length) this.relight();
+    }
     this.farDirty = true;
     // a new scene: automatic quality measures in short windows for a while
     this.governor.quickStart(performance.now());
@@ -2312,6 +2409,7 @@ export class Engine {
       if (this.mode === 'view3d') this.resume = null;
       this.games.stop();
       this.residents?.stop();
+      this.dropParty();
       this.drive.reset();
       this.interactions.exitWalk();
       this.lifts.exitWalk();

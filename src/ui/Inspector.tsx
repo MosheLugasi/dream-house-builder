@@ -26,6 +26,7 @@ import { currentBuilding, currentLevel, useStore } from '../store/store';
 import { GiveHouse } from './GiftHouse';
 import { Icon } from './icons';
 import { ItemEditor } from './ItemEditor';
+import { FramePhoto } from './PhotoHud';
 import { BalconyInspector } from './BalconyPanel';
 import { StreetInspector } from './StreetPanel';
 import { getBalconyStyle } from '../model/balcony';
@@ -168,6 +169,7 @@ export function Inspector() {
       body = (
         <>
           {def.lift && !isProp && <LiftFields item={item} levelIndex={levelIndex} levels={building.levels} onChange={(patch) => updateFurniture(item.id, patch)} />}
+          <FramePhoto item={item} />
           <ItemEditor item={item} walls={isProp ? undefined : lvl.walls} onChange={(patch, transient) => updateFurniture(item.id, patch, transient)} />
           <div className="row">
             <button className="btn" onClick={() => updateFurniture(item.id, { rotation: item.rotation - Math.PI / 4 })}>

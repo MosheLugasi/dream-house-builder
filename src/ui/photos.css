@@ -1,0 +1,220 @@
+/* the photo album: the photo just taken, the photo in the hand, the album (PhotoHud.tsx, PhotoAlbum.tsx) */
+.photo-card {
+  position: fixed;
+  z-index: 30;
+  bottom: 84px;
+  inset-inline-start: 16px;
+  width: 232px;
+  padding: 10px 10px 8px;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
+  transform: rotate(-2deg);
+  animation: photo-in 0.45s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+@keyframes photo-in {
+  from {
+    opacity: 0;
+    transform: translateY(50px) rotate(9deg) scale(0.8);
+  }
+}
+.photo-card p {
+  margin: 8px 2px 0;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.photo-print {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.photo-print img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 210px;
+  object-fit: cover;
+  border-radius: 2px;
+  background: #ddd;
+}
+.photo-card-acts {
+  display: flex;
+  gap: 5px;
+  margin-top: 8px;
+}
+.photo-card-acts button,
+.photo-hand button {
+  flex: 1 1 auto;
+  min-height: 36px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.photo-card-acts .primary,
+.photo-hand .primary {
+  background: var(--accent);
+  color: #fff;
+}
+.photo-x {
+  position: absolute;
+  top: -12px;
+  inset-inline-end: -12px;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: #33363b;
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.photo-hand {
+  position: fixed;
+  z-index: 30;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.3);
+  font-weight: 600;
+}
+.photo-hand img {
+  width: 58px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.photo-hand button {
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 12px;
+  margin: 14px 0 10px;
+}
+.album-thumb {
+  padding: 7px 7px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: #fff;
+  color: var(--text);
+  box-shadow: 0 2px 9px rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+.album-thumb:hover,
+.album-thumb:focus-visible {
+  transform: scale(1.04) rotate(-1deg);
+}
+.album-thumb.on {
+  outline: 3px solid var(--accent);
+}
+.album-thumb img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 2px;
+  background: #ddd;
+}
+.album-thumb small {
+  display: block;
+  padding-top: 3px;
+  font-size: 12px;
+}
+.album-large {
+  max-width: 100%;
+  max-height: calc(100vh - 220px);
+  max-height: calc(100dvh - 220px);
+  margin: 12px auto 0;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #ddd;
+}
+.album-large img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.album-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.album-steps {
+  display: flex;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.album-steps .btn {
+  min-width: 44px;
+  font-size: 20px;
+}
+.album-sure {
+  font-weight: 600;
+}
+.album-empty {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 22px 8px;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.album-empty > span {
+  font-size: 46px;
+}
+.frame-photo {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.frame-photo img {
+  width: 100%;
+  max-height: 150px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+@media (max-height: 480px) {
+  .photo-card {
+    bottom: 78px;
+    width: 226px;
+  }
+  .photo-card-acts button {
+    padding: 0 5px;
+    font-size: 12.5px;
+  }
+  .photo-print img {
+    max-height: 104px;
+  }
+  .photo-hand {
+    bottom: 78px;
+  }
+  .album-large {
+    max-height: calc(100vh - 208px);
+    max-height: calc(100dvh - 208px);
+  }
+}

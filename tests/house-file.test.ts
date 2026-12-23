@@ -68,6 +68,27 @@ describe('a house as a file for a friend', () => {
     expect(plainRoomName({})).toBeUndefined();
   });
 
+  it('a name that says nothing becomes what the furniture says', () => {
+    const b = TEMPLATES.map((t) => buildTemplate(t.id)!).find((t) => t.levels[0] && getGraph(t.levels[0].walls).rooms.length > 2)!;
+    b.levels.splice(1);
+    const l = b.levels[0];
+    const rooms = getGraph(l.walls).rooms;
+    l.furniture = [];
+    l.roomStyles = rooms.map((r, i) => ({ id: `rs${i}`, point: r.labelPoint, name: `הממלכה של פלונית ${i}`, ...(i === 2 ? { floor: 'oak-planks' } : {}) }));
+    const put = (i: number, catalogId: string) => l.furniture.push({ id: newId('f'), catalogId, x: rooms[i].labelPoint.x, y: rooms[i].labelPoint.y, rotation: 0, elevation: 0 });
+    put(0, 'bunk-bed');
+    put(2, 'toilet');
+    const raw = packHouse(b, { ...sample, buildings: [b] });
+    expect(raw).not.toContain('פלונית');
+    const m = readHouse(raw).building.levels[0];
+    const nameAt = (i: number) => m.roomStyles.find((s) => roomAt(getGraph(m.walls), s.point) === getGraph(m.walls).rooms[i])?.name;
+    expect([0, 1, 2].map(nameAt)).toEqual(['חדר ילדים', undefined, 'אמבטיה']);
+    expect(m.roomStyles.find((s) => s.name === 'אמבטיה')?.floor).toBe('oak-planks');
+    // a bed and a kitchen in one room: nobody knows
+    put(0, FURNITURE.find((d) => /^kset-/.test(d.id))!.id);
+    expect(readHouse(packHouse(b, { ...sample, buildings: [b] })).building.levels[0].roomStyles.map((s) => s.name)).toEqual(['אמבטיה']);
+  });
+
   it('takes the garden along, but not the street, the neighbours or the games', () => {
     const b = buildTemplate('house-small')!;
     const other = buildTemplate('house-small')!;

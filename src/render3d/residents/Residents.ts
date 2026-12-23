@@ -16,8 +16,10 @@ import { NavGrid, stairPath, type NavFloorInput, type NavStep } from '../../game
 import { useFamily } from '../../game/residents/store';
 import { happiness, type Happiness } from '../../game/residents/wishes';
 import { pointInPolygon } from '../../model/geom';
+import { holidayInfo } from '../../model/calendar/holidays';
 import { houseFacts, type HouseFacts, type ItemFact } from '../../model/home/facts';
 import { levelElevation, toLocal, toSite, type Building, type Vec2 } from '../../model/types';
+import { useFestive } from '../../store/festive';
 import { useStore } from '../../store/store';
 import type { RideRuntime } from '../../catalog/types';
 import { Character } from '../Character';
@@ -708,7 +710,8 @@ export class Residents {
     if (p.greeted <= 0 && p.state !== 'greet' && p.doing !== 'sleep' && this.near(p, 3.2)) {
       p.greeted = 150;
       if (!this.people.some((q) => q.bubble)) {
-        this.say(p, HELLOS[Math.floor(Math.random() * HELLOS.length)], 2.2);
+        const holiday = useFestive.getState().now?.holiday;
+        this.say(p, holiday ? `${holidayInfo(holiday).greeting} ${holidayInfo(holiday).icon}` : HELLOS[Math.floor(Math.random() * HELLOS.length)], 2.2);
         p.ch.gesture('wave');
       }
     }

@@ -6,6 +6,9 @@ import { DAY_MOMENTS, momentOf } from '../render3d/dayMoments';
 import { audio } from '../audio';
 import { DriveGauges, useDriving } from './DriveGauges';
 import { WalkExtras } from './GameHud';
+import { usePhotos } from '../store/photos';
+import { openAlbum } from './PhotoHud';
+import { FestiveChip } from './FestiveChip';
 import { MiniGamesButton } from './MiniGameHud';
 import { VehiclesButton } from './VehiclePicker';
 import { FlightHud } from './FlightHud';
@@ -157,6 +160,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
   const view = useStore((s) => s.view);
   const setView = useStore((s) => s.setView);
   const setMode = useStore((s) => s.setMode);
+  const photos = usePhotos((s) => s.any);
   const [helpOpen, setHelpOpen] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
   const driving = useDriving(engine);
@@ -177,6 +181,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
         <MiniGamesButton />
         <VehiclesButton />
         <TimeOfDayChips />
+        <FestiveChip engine={engine} />
         <label className={`chip toggle ${view.firstPerson ? 'on' : ''}`}>
           <input type="checkbox" checked={view.firstPerson} onChange={(e) => setView({ firstPerson: e.target.checked })} />
           מבט מהעיניים
@@ -230,6 +235,11 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
             <span>📸</span>
             <kbd>P</kbd>
           </button>
+          {photos && (
+            <button title="אלבום התמונות" onClick={openAlbum}>
+              <span>📖</span>
+            </button>
+          )}
         </div>
       )}
 

@@ -7,6 +7,8 @@ import { hasAvatarCreator } from './GameHud';
 import { MiniGamesButton } from './MiniGameHud';
 import { Icon } from './icons';
 import { OfflineControls } from './OfflinePanel';
+import { usePhotos } from '../store/photos';
+import { openAlbum } from './PhotoHud';
 
 const MODES: { mode: Mode; label: string; icon: string }[] = [
   { mode: 'site', label: 'שכונה', icon: 'map' },
@@ -27,6 +29,7 @@ export function TopBar({
   onAvatar: () => void;
 }) {
   const stickers = useProgress((s) => s.done.length);
+  const photos = usePhotos((s) => s.any);
   const mode = useStore((s) => s.mode);
   const setMode = useStore((s) => s.setMode);
   const name = useStore((s) => s.project.name);
@@ -96,6 +99,11 @@ export function TopBar({
         {hasAvatarCreator && (
           <button className="text-btn" onClick={onAvatar} title="עיצוב הדמות">
             👤
+          </button>
+        )}
+        {photos && (
+          <button className="text-btn" onClick={openAlbum} title="אלבום התמונות שצילמתם">
+            📷
           </button>
         )}
         <button className="text-btn" onClick={onProjects} title="הפרויקטים שלי">

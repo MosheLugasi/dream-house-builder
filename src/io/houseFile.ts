@@ -11,10 +11,10 @@ import { OPENINGS } from '../catalog/openings';
 import { finishes } from '../materials/finishes';
 import { BALCONY_STYLES, COVER_LABELS, RAILING_LABELS } from '../model/balcony';
 import { frontSide, freePlot, wallBox, type Box } from '../model/freePlot';
-import { getGraph } from '../model/graph';
+import { getGraph, roomAt } from '../model/graph';
 import { claimIds, projectIds } from '../model/ids';
 import { roadQuery } from '../model/roads/query';
-import { kindsFromName, ROOM_KINDS, roomKindInfo } from '../model/home/roomKind';
+import { kindsFromItems, kindsFromName, ROOM_KINDS, roomKindInfo } from '../model/home/roomKind';
 import { TEMPLATES } from '../model/templates';
 import { houseFacts } from '../model/home/facts';
 import {
@@ -256,6 +256,26 @@ function gardenOf(b: Building, p: Pick<Project, 'site' | 'buildings'>): Furnitur
 /** Walls that cross each other thousands of times would keep every visitor's computer busy. */
 const tooBig = (h: House): boolean => h.building.levels.reduce((n, l) => n + getGraph(l.walls).edges.length, 0) > MOST.pieces;
 
+/** "הממלכה של דני" is not a name for a file; when the furniture says what the room is for, that is its name there. */
+function nameByFurniture(from: Level[], to: Level[]): void {
+  from.forEach((l, i) => {
+    const m = to[i];
+    for (const s of l.roomStyles) {
+      if (!s.name || plainRoomName(s.name)) continue;
+      const graph = getGraph(m.walls);
+      const room = roomAt(graph, s.point);
+      if (!room) continue;
+      const kinds = kindsFromItems(m.furniture.filter((f) => roomAt(graph, f) === room));
+      if (kinds.length !== 1) continue;
+      const name = roomKindInfo(kinds[0]).name;
+      const at = { x: round(s.point.x), y: round(s.point.y) };
+      const style = m.roomStyles.find((q) => q.point.x === at.x && q.point.y === at.y);
+      if (style) style.name = name;
+      else m.roomStyles.push({ id: `rn${i}-${m.roomStyles.length}`, point: at, name });
+    }
+  });
+}
+
 /** The text of the file (no names, no family, no place, no ids that tell when things were made). */
 export function packHouse(b: Building, p: Pick<Project, 'site' | 'buildings'>): string {
   let n = 0;
@@ -264,6 +284,7 @@ export function packHouse(b: Building, p: Pick<Project, 'site' | 'buildings'>): 
   // (never half a house)
   const most = Math.max(...b.levels.flatMap((l) => [l.walls.length / MOST.walls, l.openings.length / MOST.openings, l.furniture.length / MOST.furniture]));
   if (b.levels.length > MOST.levels || most > 1 || tooBig(house)) throw new Error('הבית הזה גדול מדי בשביל קובץ מתנה. אפשר לשמור את כל השכונה ב״גיבוי לקובץ״');
+  nameByFurniture(b.levels, house.building.levels);
   return JSON.stringify({ format: HOUSE_FORMAT, version: 1, ...house });
 }
 

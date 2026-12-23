@@ -13,6 +13,7 @@ import { View3D } from './View3D';
 import { MiniGameHud } from './MiniGameHud';
 import { VehiclePicker } from './VehiclePicker';
 import { HomeDock } from './HomeDock';
+import { PhotoHud } from './PhotoHud';
 
 const TOOL_HINTS: Record<Tool['type'], string> = {
   select: 'לחצו על קיר, רהיט, דלת או חדר כדי לבחור · גררו כדי להזיז · גלגלת העכבר – זום',
@@ -102,6 +103,7 @@ export function App() {
       <Toasts />
       <MiniGameHud />
       <VehiclePicker />
+      <PhotoHud />
     </div>
   );
 }

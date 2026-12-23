@@ -147,7 +147,7 @@ export function usesOf(def: FurnitureDef): Set<ItemUse> {
   if (has(def, 'run') || has(def, 'pedal') || has(def, 'row') || has(def, 'workout')) out.add('workout');
   if (/^fireplace-(mantel|linear|wood)/.test(id)) out.add('fireplace');
   if (/^plant-/.test(id)) out.add('plant');
-  if (/^(art-|wall-painting)/.test(id)) out.add('art');
+  if (/^(art-|wall-painting|photo-frame$)/.test(id)) out.add('art');
   if (/^rug/.test(id) && !/bath-mat|outdoor/.test(id)) out.add('rug');
   if (def.light) out.add(def.mount === 'ceiling' ? 'ceiling-lamp' : 'lamp');
   if (/^curtain/.test(id)) out.add('curtain');

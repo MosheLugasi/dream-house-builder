@@ -16,7 +16,7 @@ function settle(g: THREE.Group): THREE.Group {
 const elev = (h: number, center = 1.5): number => Math.round((center - h / 2) * 100) / 100;
 
 /** Vertical plane facing +Z, w × h, centred on x, bottom at y = 0; UVs in meters centred on the plane, offset by `u0`. */
-function artGeo(w: number, h: number, u0 = 0, segX = 1, segY = 1): THREE.BufferGeometry {
+export function artGeo(w: number, h: number, u0 = 0, segX = 1, segY = 1): THREE.BufferGeometry {
   const g = new THREE.PlaneGeometry(w, h, segX, segY);
   const uv = g.getAttribute('uv') as THREE.BufferAttribute;
   const p = g.getAttribute('position') as THREE.BufferAttribute;
@@ -63,6 +63,8 @@ interface PicOpts {
   x?: number;
   y?: number;
   zBack: number;
+  /** the picture itself: added here instead of as `artGeo` (photo frames: a part of its own) */
+  put?: (aw: number, ah: number, x: number, y: number, z: number) => void;
 }
 
 function frameMat(kind: FrameKind, color: string): THREE.Material {
@@ -80,7 +82,7 @@ function frameMat(kind: FrameKind, color: string): THREE.Material {
 }
 
 /** A framed (or gallery-wrapped) picture whose back is flush at `zBack`, bottom at `y`. */
-function picture(k: Kit, o: PicOpts): void {
+export function picture(k: Kit, o: PicOpts): void {
   const x = o.x ?? 0;
   const y = o.y ?? 0;
   const { w, h } = o;
@@ -136,7 +138,8 @@ function picture(k: Kit, o: PicOpts): void {
     k.geo(rectRing(iw - 2 * mat + 0.006, ih - 2 * mat + 0.006, 0.003, 0.003), M.matte('#ffffff'), x, iy + mat - 0.003, zf - 0.0025);
     const aw = iw - 2 * mat;
     const ah = ih - 2 * mat;
-    k.geo(artGeo(aw, ah), o.art(aw, ah), x, iy + mat, zf - 0.0042).castShadow = false;
+    if (o.put) o.put(aw, ah, x, iy + mat, zf - 0.0042);
+    else k.geo(artGeo(aw, ah), o.art(aw, ah), x, iy + mat, zf - 0.0042).castShadow = false;
   } else {
     k.geo(artGeo(iw, ih), o.art(iw, ih), x, iy, zf - 0.001).castShadow = false;
   }
