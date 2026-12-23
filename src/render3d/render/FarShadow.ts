@@ -296,6 +296,11 @@ export class FarShadow {
     return true;
   }
 
+  /** The graphics card lost the map: draw it again. */
+  restore(): void {
+    this.drawn = null;
+  }
+
   dispose(): void {
     this.setQuality(0, false);
     for (const list of this.meshes.values()) for (const m of list) m.dispose();

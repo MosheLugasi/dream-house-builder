@@ -346,7 +346,13 @@ export class Engine {
     // (a new batch waits hidden until its shader is ready, like any other new object)
     this.batches.onCreate = (bm) => this.warm.hold(bm);
     this.batches.gl = gl as WebGL2RenderingContext;
-    renderer.domElement.addEventListener('webglcontextrestored', () => this.batches.restore());
+    // the browser took the graphics card away (a driver reset, a phone short of memory) and gave it back:
+    // three uploads models and pictures again, what exists on the card only has to be made again
+    renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.batches.restore();
+      this.atmosphere.restore();
+      this.farShadows.map.restore();
+    });
     this.scene.add(this.batches.group, this.farGlass.group);
     this.scene.onBeforeRender = (_r, _s, camera) => {
       // (inside a house: what its walls hide – for the walker's camera alone)
