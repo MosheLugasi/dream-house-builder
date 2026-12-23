@@ -194,6 +194,11 @@ describe('far stand-ins', () => {
     const theta = cullTheta({ quality: 'high', view: 1, height: 2, speed: 0 });
     const pLim = proxyLimit(2.5, theta, 1, 45);
     expect(pLim).toBeLessThanOrEqual(PROXY_MAX);
+    // a big ride: in full as far as the preset allows on a good computer, much less far on a weak one's steps
+    expect(proxyLimit(20, theta, 1, 45)).toBe(PROXY_MAX);
+    expect(proxyLimit(20, theta, 0.9, 45)).toBeGreaterThan(180);
+    expect(proxyLimit(20, cullTheta({ quality: 'low', view: 0.75, height: 0, speed: 0 }), 0.75, 45)).toBeLessThan(140);
+    expect(proxyLimit(20, theta, 0.4, 45)).toBe(60);
     expect(pLim).toBeGreaterThan(45);
     const eye = new THREE.Vector3(pLim * 1.2, 0, 0);
     c.update(eye, theta, 1, 1);

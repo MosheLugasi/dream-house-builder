@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bodyShadows } from '../character/bodyShadows';
 
 /** a WebGLProgram as three keeps it (`renderer.info.programs`) */
 interface Program {
@@ -67,6 +68,10 @@ const renderable = (o: THREE.Object3D): boolean =>
  *  - objects that appear later (furniture of a house one walks up to, a game's props, a model that has
  *    just loaded) wait on a hidden layer and pop in a few frames later instead of stopping the frame.
  *
+ * The shadow maps' own shaders (one per way of drawing: batched, instanced or skinned, side, with a texture
+ * or not) are prepared the same way: the renderer makes them the first time such a thing casts a shadow,
+ * which was a hitch each time the first palm, pine or neighbour came near (`compileDepth`).
+ *
  * Only what the frame would draw is compiled: visible objects (the hidden originals of batched meshes
  * would compile programs that are never used), into the render target the scene is drawn into (the
  * canvas and an off-screen target need different programs).
@@ -134,6 +139,15 @@ export class ShaderWarmup {
     }
   };
 
+  /** ways of drawing whose shadow shaders were prepared (per light state) → the materials that keep them */
+  private readonly depthMade = new Map<string, THREE.Material>();
+  /** the programs made for them */
+  private readonly depthIds: number[] = [];
+  private readonly depthScene = new THREE.Scene();
+  /** stands for the scene in its other light states */
+  private readonly stage = new THREE.Scene();
+  private depthTarget: THREE.WebGLRenderTarget | null = null;
+
   constructor(private renderer: THREE.WebGLRenderer) {
     // (enabling the extension is what lets `isReady()` ask without blocking)
     this.parallel = !!renderer.extensions.get('KHR_parallel_shader_compile');
@@ -143,6 +157,7 @@ export class ShaderWarmup {
       for (const o of this.list) cb(o);
     };
     this.proxy.traverseVisible = () => {};
+    this.depthScene.traverseVisible = this.visibleLights;
   }
 
   /** How many objects wait hidden for their shaders. */
@@ -270,6 +285,7 @@ export class ShaderWarmup {
 
   /** `first`: ahead of everything queued so far (the pass in progress resumes afterwards) */
   private addGroup(objects: THREE.Object3D[], wait: boolean, first = false): Group {
+    for (const o of objects) onePass(o);
     const g: Group = { objects, jobs: 1, wait, compiled: [] };
     this.groups.push(g);
     const job: Job = { group: g, next: 0 };
@@ -286,6 +302,7 @@ export class ShaderWarmup {
    */
   prepare(objects: THREE.Object3D[]): void {
     const list = objects.filter(renderable);
+    for (const o of list) onePass(o);
     if (!list.length) return;
     this.idle.push({ objects: list, next: 0, variant: null });
     for (const v of this.variants) this.idle.push({ objects: list, next: 0, variant: v });
@@ -386,23 +403,90 @@ export class ShaderWarmup {
     const prev = r.getRenderTarget();
     r.setRenderTarget(target);
     // (the scene's lights from the list, not from a walk over the whole scene: see `lights`)
-    const own = Object.prototype.hasOwnProperty.call(scene, 'traverseVisible');
-    const walk = scene.traverseVisible;
     if (this.lightsOf !== scene) this.sweepLights(scene, Infinity);
     this.lightScene = scene;
-    scene.traverseVisible = this.visibleLights;
+    // Another light state is compiled for a stand-in of the scene: in the scene's own name the renderer took
+    // the lights for changed, twice, and checked the shader of every material on screen again in that frame.
+    const as = variant ? this.stage : scene;
+    if (variant) {
+      as.fog = scene.fog;
+      as.environment = scene.environment;
+      as.environmentRotation = scene.environmentRotation;
+    }
+    const own = Object.prototype.hasOwnProperty.call(scene, 'traverseVisible');
+    const walk = scene.traverseVisible;
+    as.traverseVisible = this.visibleLights;
     try {
-      r.compile(this.proxy, camera, scene);
+      r.compile(this.proxy, camera, as);
+      if (variant) this.recheck(this.list);
+      this.compileDepth(camera);
     } catch (err) {
       console.warn('shader warm-up failed', err);
     } finally {
-      if (own) scene.traverseVisible = walk;
-      else delete (scene as Partial<THREE.Object3D>).traverseVisible;
+      if (!variant) {
+        if (own) scene.traverseVisible = walk;
+        else delete (scene as Partial<THREE.Object3D>).traverseVisible;
+      }
       this.lightScene = null;
     }
     r.setRenderTarget(prev);
     undo?.();
     for (const p of programs(r)) if (p.id > before) out.push(p);
+  }
+
+  /** The next draw of these materials picks its shader anew (they hold the one of another light state). */
+  private recheck(list: readonly THREE.Object3D[]): void {
+    for (const o of list) {
+      const mats = (o as THREE.Mesh).material;
+      for (const m of Array.isArray(mats) ? mats : [mats]) {
+        const props = this.renderer.properties?.get(m) as { lightsStateVersion?: number } | undefined;
+        if (props?.lightsStateVersion !== undefined) props.lightsStateVersion = -1;
+      }
+    }
+  }
+
+  /** … and those with which `this.list` casts shadows, in the same light state */
+  private compileDepth(camera: THREE.Camera): void {
+    const r = this.renderer;
+    if (!r.shadowMap?.enabled) return;
+    let state = '';
+    let points = false;
+    this.visibleLights((o) => {
+      const l = o as THREE.PointLight;
+      state += `${l.type[0]}${l.castShadow ? 1 : 0}`;
+      points ||= !!l.isPointLight && l.castShadow;
+    });
+    const stand: THREE.Object3D[] = [];
+    for (const o of this.list) {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.castShadow || m.customDepthMaterial) continue;
+      const mats = bodyShadows.materials(m);
+      for (const mat of Array.isArray(mats) ? mats : [mats]) {
+        for (const point of points ? [false, true] : [false]) {
+          const key = `${state}|${point ? 1 : 0}${depthLook(m, mat)}`;
+          if (this.depthMade.has(key)) continue;
+          const d = depthMaterial(mat as THREE.MeshStandardMaterial, point);
+          this.depthMade.set(key, d);
+          // (the object itself, seen with that material – batches leave their colours out: `CulledBatch.uncoloured`)
+          stand.push(Object.create(m, { material: { value: d }, _colorsTexture: { value: null } }) as THREE.Object3D);
+        }
+      }
+    }
+    if (!stand.length) return;
+    const list = this.list;
+    const before = maxId(r);
+    this.list = stand;
+    // (a shadow map is always off screen, and never in the haze)
+    this.depthTarget ??= new THREE.WebGLRenderTarget(1, 1);
+    r.setRenderTarget(this.depthTarget);
+    r.compile(this.proxy, camera, this.depthScene);
+    this.list = list;
+    for (const p of programs(r)) if (p.id > before) this.depthIds.push(p.id);
+    // (what is left of them is their program: not somebody's textures)
+    for (const o of stand) {
+      const d = (o as THREE.Mesh).material as THREE.MeshDepthMaterial;
+      d.map = d.alphaMap = null;
+    }
   }
 
   /** a light a scan passed (visible): known at once, not only after the next sweep */
@@ -484,6 +568,7 @@ export class ShaderWarmup {
   /** The programs its material was prepared with (in every light state) are ready. */
   private compiled(o: THREE.Object3D, compiling: Set<number>): boolean {
     if (!compiling.size) return true;
+    if (o.castShadow && this.depthIds.some((id) => compiling.has(id))) return false;
     const mats = (o as THREE.Mesh).material;
     for (const m of Array.isArray(mats) ? mats : [mats]) {
       const props = this.renderer.properties.get(m) as { currentProgram?: Program; programs?: Map<string, Program> };
@@ -539,6 +624,43 @@ export class ShaderWarmup {
     this.lightSet.clear();
     this.release();
   }
+}
+
+/**
+ * Two-sided glass is drawn in two passes by three (the far faces, then the near ones), each with a check of
+ * all the parameters of its shader: twice the draw calls, a fifth of all in town. Where nothing is written to
+ * the depth buffer both faces are blended in one pass just as well; which of two panes of one tint comes
+ * first does not show.
+ */
+export function onePass(o: THREE.Object3D): void {
+  const mats = (o as THREE.Mesh).material;
+  for (const m of Array.isArray(mats) ? mats : [mats]) {
+    if (!m?.transparent || m.side !== THREE.DoubleSide || m.depthWrite || m.forceSinglePass) continue;
+    m.forceSinglePass = true;
+    m.needsUpdate = true;
+  }
+}
+
+const SHADOW_SIDE: Record<number, THREE.Side> = { [THREE.FrontSide]: THREE.BackSide, [THREE.BackSide]: THREE.FrontSide, [THREE.DoubleSide]: THREE.DoubleSide };
+
+/** All that the shader of a mesh's shadow depends on (three: WebGLShadowMap `getDepthMaterial`, WebGLPrograms). */
+export function depthLook(o: THREE.Mesh, material: THREE.Material): string {
+  const m = material as THREE.MeshStandardMaterial;
+  const b = o as unknown as { isBatchedMesh?: boolean; isInstancedMesh?: boolean; instanceColor?: unknown; morphTexture?: unknown; isSkinnedMesh?: boolean };
+  const how = b.isBatchedMesh ? 'B' : b.isInstancedMesh ? `I${b.instanceColor ? 'c' : ''}${b.morphTexture ? 'm' : ''}` : b.isSkinnedMesh ? 'S' : 'M';
+  const g = o.geometry;
+  const morph = g.morphAttributes;
+  return [how, m.shadowSide ?? SHADOW_SIDE[m.side], m.map ? m.map.channel : '-', m.alphaMap ? m.alphaMap.channel : '-', m.alphaTest > 0 || m.alphaToCoverage ? 1 : 0, g.attributes.normal ? 1 : 0, morph?.position ? `${morph.position.length}${morph.normal ? 'n' : ''}${morph.color ? 'c' : ''}` : ''].join();
+}
+
+/** A material whose shader is the one the shadow maps use for `m`. */
+function depthMaterial(m: THREE.MeshStandardMaterial, point: boolean): THREE.Material {
+  const d = point ? new THREE.MeshDistanceMaterial() : new THREE.MeshDepthMaterial();
+  d.side = m.shadowSide ?? SHADOW_SIDE[m.side];
+  d.map = m.map;
+  d.alphaMap = m.alphaMap;
+  d.alphaTest = m.alphaToCoverage ? 0.5 : m.alphaTest;
+  return d;
 }
 
 /** the scene's lights are collected again this often (ms) while there is something to compile … */

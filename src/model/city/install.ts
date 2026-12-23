@@ -36,7 +36,7 @@ export function installCity(p: Project): boolean {
     busy.push([b.x, b.y, r]);
   }
   for (const a of p.site.areas) busy.push([(a.x0 + a.x1) / 2, (a.y0 + a.y1) / 2, Math.hypot(a.x1 - a.x0, a.y1 - a.y0) / 2]);
-  const free = (x: number, y: number, r: number) => !busy.some(([bx, by, br]) => Math.hypot(bx - x, by - y) < br + r);
+  const free = (x: number, y: number, r: number) => !busy.some(([bx, by, br]) => (bx - x) ** 2 + (by - y) ** 2 < (br + r) ** 2);
   const ids = new Set<string>([...p.site.props.map((f) => f.id), ...p.buildings.map((b) => b.id), ...p.site.areas.map((a) => a.id)]);
 
   const geom = buildRoadGeometry(p.site);

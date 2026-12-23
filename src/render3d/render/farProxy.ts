@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
  * A far stand-in for an object drawn mesh by mesh (a parked car, a ride, an aircraft on the apron): all its
@@ -13,7 +12,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
  */
 const _inv = new THREE.Matrix4();
 const _m = new THREE.Matrix4();
-const _c = new THREE.Color();
+const _n = new THREE.Matrix3();
+const _v = new THREE.Vector3();
 const _box = new THREE.Box3();
 
 /** the shared material of every far stand-in */
@@ -21,11 +21,18 @@ export const farProxyMaterial = new THREE.MeshStandardMaterial({ vertexColors: t
 farProxyMaterial.name = 'far-proxy';
 
 interface Part {
-  geometry: THREE.BufferGeometry;
+  src: THREE.BufferGeometry;
+  /** into the object's space */
+  m: THREE.Matrix4;
+  color: THREE.Color;
+  /** the range of the index (or of the vertices) that is drawn */
+  from: number;
+  to: number;
   tris: number;
   size: number;
 }
 
+/** What the object draws, as it stands: only looked at, nothing is copied yet (most of a big ride is left out again). */
 function partsOf(root: THREE.Object3D): Part[] {
   root.updateWorldMatrix(true, true);
   _inv.copy(root.matrixWorld).invert();
@@ -40,19 +47,26 @@ function partsOf(root: THREE.Object3D): Part[] {
     const mesh = o as THREE.Mesh;
     if (mesh.isMesh && !(mesh as THREE.SkinnedMesh).isSkinnedMesh && !(mesh as unknown as THREE.BatchedMesh).isBatchedMesh) {
       const mat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial | undefined;
-      const g = mesh.geometry;
-      if (mat && mat.visible !== false && g?.attributes.position) {
-        const inst = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh) : null;
-        const copies = inst ? Math.min(inst.count, 64) : 1;
-        for (let k = 0; k < copies; k++) {
-          _m.multiplyMatrices(_inv, mesh.matrixWorld);
-          if (inst) {
-            const im = new THREE.Matrix4();
-            inst.getMatrixAt(k, im);
-            _m.multiply(im);
+      const src = mesh.geometry;
+      if (mat && mat.visible !== false && src?.attributes.position) {
+        const r = src.drawRange;
+        const n = src.index ? src.index.count : src.attributes.position.count;
+        const from = Math.max(0, r.start);
+        const to = Math.min(n, r.count === Infinity ? n : r.start + r.count);
+        if (to - from >= 3) {
+          if (!src.boundingBox) src.computeBoundingBox();
+          const color = colorOf(mat);
+          const inst = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh) : null;
+          const copies = inst ? Math.min(inst.count, 64) : 1;
+          for (let k = 0; k < copies; k++) {
+            const m = new THREE.Matrix4().multiplyMatrices(_inv, mesh.matrixWorld);
+            if (inst) {
+              inst.getMatrixAt(k, _m);
+              m.multiply(_m);
+            }
+            const size = _box.copy(src.boundingBox!).applyMatrix4(m).getSize(_v).length();
+            parts.push({ src, m, color, from, to, tris: Math.floor((to - from) / 3), size });
           }
-          const part = toPart(g, _m, mat);
-          if (part) parts.push(part);
         }
       }
     }
@@ -62,77 +76,28 @@ function partsOf(root: THREE.Object3D): Part[] {
   return parts;
 }
 
-/** A float copy of a vertex attribute (quantized, normalized or interleaved ones included). */
-function floats(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, from: number, to: number): THREE.BufferAttribute {
-  const n = to - from;
+function colorOf(mat: THREE.MeshStandardMaterial): THREE.Color {
+  const c = mat.color ? mat.color.clone() : new THREE.Color(1, 1, 1);
+  // (glass: dark and opaque from afar, so that a car is not hollow)
+  if (mat.transparent && mat.opacity < 0.9) c.multiplyScalar(0.3);
+  // (a textured surface is darker on average than its tint)
+  if (mat.map) c.multiplyScalar(0.75);
+  // (lamps keep a little of their glow)
+  if (mat.emissive && mat.emissiveIntensity > 0) c.lerp(mat.emissive, Math.min(0.5, mat.emissiveIntensity * 0.3));
+  return c;
+}
+
+/** The plain numbers of an attribute (x, y, z, …): its own array when it holds just those. */
+function numbers(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): { array: ArrayLike<number>; stride: number } {
+  if (!(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && !a.normalized && a.itemSize >= 3) return { array: a.array, stride: a.itemSize };
+  const n = a.count;
   const out = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
-    out[i * 3] = a.getX(from + i);
-    out[i * 3 + 1] = a.getY(from + i);
-    out[i * 3 + 2] = a.getZ(from + i);
+    out[i * 3] = a.getX(i);
+    out[i * 3 + 1] = a.getY(i);
+    out[i * 3 + 2] = a.getZ(i);
   }
-  return new THREE.BufferAttribute(out, 3);
-}
-
-function toPart(src: THREE.BufferGeometry, m: THREE.Matrix4, mat: THREE.MeshStandardMaterial): Part | null {
-  const pos = src.attributes.position;
-  const nor = src.attributes.normal;
-  const r = src.drawRange;
-  const g = new THREE.BufferGeometry();
-  if (src.index) {
-    const all = src.index.array;
-    const a = Math.max(0, r.start);
-    const b = Math.min(all.length, r.count === Infinity ? all.length : r.start + r.count);
-    if (b - a < 3) return null;
-    g.setAttribute('position', floats(pos, 0, pos.count));
-    if (nor) g.setAttribute('normal', floats(nor, 0, nor.count));
-    g.setIndex(new THREE.BufferAttribute(all.length > 65535 ? Uint32Array.from(all.slice(a, b)) : Uint16Array.from(all.slice(a, b)), 1));
-  } else {
-    const a = Math.max(0, r.start);
-    const b = Math.min(pos.count, r.count === Infinity ? pos.count : r.start + r.count);
-    if (b - a < 3) return null;
-    g.setAttribute('position', floats(pos, a, b));
-    if (nor) g.setAttribute('normal', floats(nor, a, b));
-    withIndex(g);
-  }
-  if (!g.attributes.normal) g.computeVertexNormals();
-  g.applyMatrix4(m);
-  if (m.determinant() < 0) {
-    // a mirrored part: keep its triangles facing out
-    const idx = g.index!.array as Uint16Array | Uint32Array;
-    for (let i = 0; i + 2 < idx.length; i += 3) {
-      const t = idx[i + 1];
-      idx[i + 1] = idx[i + 2];
-      idx[i + 2] = t;
-    }
-  }
-  const n = g.attributes.position.count;
-  const col = new Float32Array(n * 3);
-  if (mat.color) _c.copy(mat.color);
-  else _c.setRGB(1, 1, 1);
-  // (glass: dark and opaque from afar, so that a car is not hollow)
-  if (mat.transparent && mat.opacity < 0.9) _c.multiplyScalar(0.3);
-  // (a textured surface is darker on average than its tint)
-  if (mat.map) _c.multiplyScalar(0.75);
-  // (lamps keep a little of their glow)
-  if (mat.emissive && mat.emissiveIntensity > 0) _c.lerp(mat.emissive, Math.min(0.5, mat.emissiveIntensity * 0.3));
-  for (let i = 0; i < n; i++) {
-    col[i * 3] = _c.r;
-    col[i * 3 + 1] = _c.g;
-    col[i * 3 + 2] = _c.b;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  g.computeBoundingBox();
-  const size = g.boundingBox!.getSize(new THREE.Vector3()).length();
-  return { geometry: g, tris: g.index!.count / 3, size };
-}
-
-function withIndex(g: THREE.BufferGeometry): THREE.BufferGeometry {
-  const n = g.attributes.position.count;
-  const idx = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
-  for (let i = 0; i < n; i++) idx[i] = i;
-  g.setIndex(new THREE.BufferAttribute(idx, 1));
-  return g;
+  return { array: out, stride: 3 };
 }
 
 /** The merged stand-in geometry of `root` (null: nothing to merge, or too heavy even without small parts). */
@@ -153,16 +118,83 @@ export function buildFarProxy(root: THREE.Object3D, maxTriangles = 12_000): THRE
     parts = keep;
     if (!parts.length) return null;
   }
-  const merged = mergeGeometries(
-    parts.map((p) => p.geometry),
-    false,
-  );
-  for (const p of parts) p.geometry.dispose();
-  if (!merged) return null;
+  // (only the vertices the drawn range uses)
+  let verts = 0;
+  for (const p of parts) verts += p.src.index ? p.src.attributes.position.count : p.to - p.from;
+  const pos = new Float32Array(verts * 3);
+  const nor = new Float32Array(verts * 3);
+  const col = new Float32Array(verts * 3);
+  const index = verts > 65535 ? new Uint32Array(tris * 3) : new Uint16Array(tris * 3);
+  const read = new Map<THREE.BufferGeometry, { p: ReturnType<typeof numbers>; n: ReturnType<typeof numbers> }>();
+  let v = 0;
+  let k = 0;
+  for (const part of parts) {
+    const { src, from, to } = part;
+    let a = read.get(src);
+    if (!a) {
+      const normal = src.attributes.normal ?? normalsOf(src);
+      read.set(src, (a = { p: numbers(src.attributes.position), n: numbers(normal) }));
+    }
+    const first = src.index ? 0 : from;
+    const count = src.index ? src.attributes.position.count : to - from;
+    const e = part.m.elements;
+    const q = _n.getNormalMatrix(part.m).elements;
+    const { r, g, b } = part.color;
+    for (let i = 0; i < count; i++) {
+      let j = (first + i) * a.p.stride;
+      const x = a.p.array[j];
+      const y = a.p.array[j + 1];
+      const z = a.p.array[j + 2];
+      j = (first + i) * a.n.stride;
+      const nx = a.n.array[j];
+      const ny = a.n.array[j + 1];
+      const nz = a.n.array[j + 2];
+      const o = (v + i) * 3;
+      pos[o] = e[0] * x + e[4] * y + e[8] * z + e[12];
+      pos[o + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+      pos[o + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      const ax = q[0] * nx + q[3] * ny + q[6] * nz;
+      const ay = q[1] * nx + q[4] * ny + q[7] * nz;
+      const az = q[2] * nx + q[5] * ny + q[8] * nz;
+      const l = Math.sqrt(ax * ax + ay * ay + az * az) || 1;
+      nor[o] = ax / l;
+      nor[o + 1] = ay / l;
+      nor[o + 2] = az / l;
+      col[o] = r;
+      col[o + 1] = g;
+      col[o + 2] = b;
+    }
+    // (a mirrored part: its triangles keep facing out)
+    const mirrored = part.m.determinant() < 0;
+    const idx = src.index;
+    for (let i = 0; i < part.tris * 3; i += 3) {
+      const at = idx ? from + i : i;
+      const i0 = idx ? idx.getX(at) : at;
+      const i1 = idx ? idx.getX(at + 1) : at + 1;
+      const i2 = idx ? idx.getX(at + 2) : at + 2;
+      index[k++] = v + i0;
+      index[k++] = v + (mirrored ? i2 : i1);
+      index[k++] = v + (mirrored ? i1 : i2);
+    }
+    v += count;
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  merged.setIndex(new THREE.BufferAttribute(index, 1));
   merged.computeBoundingSphere();
-  _box.setFromBufferAttribute(merged.attributes.position as THREE.BufferAttribute);
-  merged.boundingBox = _box.clone();
+  merged.computeBoundingBox();
   return merged;
+}
+
+/** normals for a geometry that has none (the geometry itself stays as it is) */
+function normalsOf(src: THREE.BufferGeometry): THREE.BufferAttribute {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', src.attributes.position);
+  g.setIndex(src.index);
+  g.computeVertexNormals();
+  return g.attributes.normal as THREE.BufferAttribute;
 }
 
 const cache = new Map<string, THREE.BufferGeometry | null>();

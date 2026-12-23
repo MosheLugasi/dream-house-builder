@@ -68,6 +68,13 @@ export class Realism {
     /** the ceilings' fake bounce light in walk mode by day / by night (1 = as in the editor) */
     ceilingDay: 0.35,
     ceilingNight: 0.8,
+    /**
+     * What is left of the light in a corner that sees nothing but its own walls (linear colour, × the surface's
+     * own): light is thrown to and fro between them, in a room with pale walls and warm floors far more than in
+     * the street. Black corners looked like dirt on white walls.
+     */
+    bounceRoom: [0.36, 0.31, 0.25] as [number, number, number],
+    bounceStreet: [0.1, 0.1, 0.11] as [number, number, number],
     contrast: 0.24,
     /** … plus this much inside by day (the room's light falls off: deeper shadows) */
     indoorContrast: 0.12,
@@ -76,6 +83,8 @@ export class Realism {
   };
   /** eye adaptation: exposure multiplier, follows the walker in and out of buildings */
   private adapt = 1;
+  /** how much the bounced light in corners is a room's (0 = the street's; eased) */
+  private roomy = 0;
   /** current multiplier of the sky light inside rooms (eased) */
   private indoorDiffuse = 1;
   private indoorSpecular = 1;
@@ -233,6 +242,17 @@ export class Realism {
       g.vignette = t.vignette;
       const warm = inside * t.indoorWarmth;
       g.white.setRGB(1 + 0.03 * dusk - 0.04 * night + 0.035 * warm, 1, 1 - 0.04 * dusk + 0.05 * night - 0.06 * warm);
+    }
+
+    // (the editor looks into the rooms from outside)
+    const ao = this.pipeline.ao;
+    if (ao) {
+      this.roomy += ((f.walking ? (f.indoors ? 1 : 0) : 0.6) - this.roomy) * Math.min(1, dt * 2);
+      const a = t.bounceStreet;
+      const b = t.bounceRoom;
+      const k = this.roomy;
+      // (the pass takes the colour as an sRGB one)
+      ao.configuration.color.setRGB(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k).convertLinearToSRGB();
     }
 
     // accumulation: only in the editor. Walking, people, pets, cars and foliage move all the time: a short

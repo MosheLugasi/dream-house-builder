@@ -18,17 +18,46 @@ export type V3 = [number, number, number];
 
 export type LodLevel = 'near' | 'far' | 'both';
 
+/** A list of numbers that grows in place (thousands of pieces per building: plain arrays were half of their building time). */
+export class Numbers {
+  a = new Float64Array(384);
+  length = 0;
+
+  /** Make room for `n` more and return where they go. */
+  take(n: number): number {
+    const at = this.length;
+    this.length += n;
+    if (this.length > this.a.length) {
+      const more = new Float64Array(Math.max(this.length, this.a.length * 2));
+      more.set(this.a);
+      this.a = more;
+    }
+    return at;
+  }
+
+  push3(x: number, y: number, z: number): void {
+    const i = this.take(3);
+    this.a[i] = x;
+    this.a[i + 1] = y;
+    this.a[i + 2] = z;
+  }
+
+  get used(): Float64Array {
+    return this.a.subarray(0, this.length);
+  }
+}
+
 export interface Bucket {
   key: string;
   mat: THREE.Material;
   cast: boolean;
   lod: LodLevel;
-  pos: number[];
-  nrm: number[];
-  uv: number[];
-  idx: number[];
+  pos: Numbers;
+  nrm: Numbers;
+  uv: Numbers;
+  idx: Numbers;
   /** extra per-vertex attributes (name → item size, data) */
-  extra: Map<string, { size: number; data: number[] }>;
+  extra: Map<string, { size: number; data: Numbers }>;
   /** values of the extra attributes for vertices that do not give their own */
   fill: Record<string, number[]>;
 }
@@ -96,21 +125,24 @@ export class CityMesh {
     const key = `${mat.uuid}|${lod}|${cast ? 1 : 0}|${opts.tag ?? ''}`;
     let b = this.buckets.get(key);
     if (!b) {
-      b = { key, mat, cast, lod, pos: [], nrm: [], uv: [], idx: [], extra: new Map(), fill: opts.fill ?? {} };
-      for (const [name, size] of Object.entries(opts.attrs ?? {})) b.extra.set(name, { size, data: [] });
+      b = { key, mat, cast, lod, pos: new Numbers(), nrm: new Numbers(), uv: new Numbers(), idx: new Numbers(), extra: new Map(), fill: opts.fill ?? {} };
+      for (const [name, size] of Object.entries(opts.attrs ?? {})) b.extra.set(name, { size, data: new Numbers() });
       this.buckets.set(key, b);
     }
     return b;
   }
 
-  private vert(b: Bucket, p: V3, n: V3, u: number, v: number, extra?: Record<string, number[]>): number {
+  private vert(b: Bucket, x: number, y: number, z: number, n: V3, u: number, v: number, extra?: Record<string, number[]>): number {
     const i = b.pos.length / 3;
-    b.pos.push(p[0], p[1], p[2]);
-    b.nrm.push(n[0], n[1], n[2]);
-    b.uv.push(u, v);
+    b.pos.push3(x, y, z);
+    b.nrm.push3(n[0], n[1], n[2]);
+    const t = b.uv.take(2);
+    b.uv.a[t] = u;
+    b.uv.a[t + 1] = v;
     for (const [name, at] of b.extra) {
       const val = extra?.[name] ?? b.fill[name];
-      for (let k = 0; k < at.size; k++) at.data.push(val ? (val[k] ?? 0) : 0);
+      const o = at.data.take(at.size);
+      if (val) for (let k = 0; k < at.size; k++) at.data.a[o + k] = val[k] ?? 0;
     }
     return i;
   }
@@ -120,14 +152,27 @@ export class CityMesh {
    * that the front side faces `n`.
    */
   quad(b: Bucket, a: V3, bb: V3, c: V3, d: V3, n: V3, uvs: [number, number][], extra?: Record<string, number[]>): void {
-    const fn = vcross(vsub(bb, a), vsub(c, a));
-    const flip = vdot(fn, n) < 0;
-    const i0 = this.vert(b, a, n, uvs[0][0], uvs[0][1], extra);
-    const i1 = this.vert(b, bb, n, uvs[1][0], uvs[1][1], extra);
-    const i2 = this.vert(b, c, n, uvs[2][0], uvs[2][1], extra);
-    const i3 = this.vert(b, d, n, uvs[3][0], uvs[3][1], extra);
-    if (flip) b.idx.push(i0, i2, i1, i0, i3, i2);
-    else b.idx.push(i0, i1, i2, i0, i2, i3);
+    // (n · (bb − a) × (c − a))
+    const x1 = bb[0] - a[0];
+    const y1 = bb[1] - a[1];
+    const z1 = bb[2] - a[2];
+    const x2 = c[0] - a[0];
+    const y2 = c[1] - a[1];
+    const z2 = c[2] - a[2];
+    const flip = (y1 * z2 - z1 * y2) * n[0] + (z1 * x2 - x1 * z2) * n[1] + (x1 * y2 - y1 * x2) * n[2] < 0;
+    const i = this.vert(b, a[0], a[1], a[2], n, uvs[0][0], uvs[0][1], extra);
+    this.vert(b, bb[0], bb[1], bb[2], n, uvs[1][0], uvs[1][1], extra);
+    this.vert(b, c[0], c[1], c[2], n, uvs[2][0], uvs[2][1], extra);
+    this.vert(b, d[0], d[1], d[2], n, uvs[3][0], uvs[3][1], extra);
+    this.corners(b, i, flip);
+  }
+
+  /** the two triangles of the quad whose corners start at `i` */
+  private corners(b: Bucket, i: number, flip: boolean): void {
+    const [p, q] = flip ? [2, 1] : [1, 2];
+    b.idx.push3(i, i + p, i + q);
+    if (flip) b.idx.push3(i, i + 3, i + 2);
+    else b.idx.push3(i, i + 2, i + 3);
   }
 
   /** A rectangle on a side's plane: x0..x1 along it, y0..y1 up, `depth` out of the face. UVs in meters. */
@@ -186,19 +231,19 @@ export class CityMesh {
     if (caps) {
       for (const [yy, ny, rr] of [[y + h, 1, rTop], [y, -1, r]] as const) {
         if (rr <= 0) continue;
-        const center = this.vert(b, [cx, yy, cz], [0, ny, 0], cx, -cz);
+        const center = this.vert(b, cx, yy, cz, [0, ny, 0], cx, -cz);
         const ring: number[] = [];
         for (let i = 0; i < seg; i++) {
           const a = (i / seg) * Math.PI * 2;
           const px = cx + Math.cos(a) * rr;
           const pz = cz + Math.sin(a) * rr;
-          ring.push(this.vert(b, [px, yy, pz], [0, ny, 0], px, -pz));
+          ring.push(this.vert(b, px, yy, pz, [0, ny, 0], px, -pz));
         }
         for (let i = 0; i < seg; i++) {
           const a = ring[i];
           const c = ring[(i + 1) % seg];
-          if (ny > 0) b.idx.push(center, c, a);
-          else b.idx.push(center, a, c);
+          if (ny > 0) b.idx.push3(center, c, a);
+          else b.idx.push3(center, a, c);
         }
       }
     }
@@ -216,17 +261,17 @@ export class CityMesh {
       this.quad(b, p(a0, x0), p(a1, x0), p(a1, x1), p(a0, x1), [0, Math.cos(am), Math.sin(am)], [[x0, a0 * r], [x0, a1 * r], [x1, a1 * r], [x1, a0 * r]]);
     }
     for (const [x, nx] of [[x0, -1], [x1, 1]] as const) {
-      const c = this.vert(b, [x, cy, cz], [nx, 0, 0], cz, cy);
+      const c = this.vert(b, x, cy, cz, [nx, 0, 0], cz, cy);
       const ring: number[] = [];
       for (let i = 0; i < seg; i++) {
         const a = (i / seg) * Math.PI * 2;
-        ring.push(this.vert(b, [x, cy + Math.cos(a) * r, cz + Math.sin(a) * r], [nx, 0, 0], cz + Math.sin(a) * r, cy + Math.cos(a) * r));
+        ring.push(this.vert(b, x, cy + Math.cos(a) * r, cz + Math.sin(a) * r, [nx, 0, 0], cz + Math.sin(a) * r, cy + Math.cos(a) * r));
       }
       for (let i = 0; i < seg; i++) {
         const a = ring[i];
         const d = ring[(i + 1) % seg];
-        if (nx > 0) b.idx.push(c, a, d);
-        else b.idx.push(c, d, a);
+        if (nx > 0) b.idx.push3(c, a, d);
+        else b.idx.push3(c, d, a);
       }
     }
   }
@@ -258,11 +303,11 @@ export class CityMesh {
     this.quad(b, [x1, y, z0], [x0, y, z0], [x0, y + rise, zm], [x1, y + rise, zm], nb, [[-x1, 0], [-x0, 0], [-x0, slope], [-x1, slope]]);
     const g = gableMat ?? b;
     for (const [x, nx] of [[x0, -1], [x1, 1]] as const) {
-      const i0 = this.vert(g, [x, y, z0], [nx, 0, 0], nx > 0 ? -z0 : z0, y);
-      const i1 = this.vert(g, [x, y, z1], [nx, 0, 0], nx > 0 ? -z1 : z1, y);
-      const i2 = this.vert(g, [x, y + rise, zm], [nx, 0, 0], nx > 0 ? -zm : zm, y + rise);
-      if (nx > 0) g.idx.push(i0, i2, i1);
-      else g.idx.push(i0, i1, i2);
+      const i0 = this.vert(g, x, y, z0, [nx, 0, 0], nx > 0 ? -z0 : z0, y);
+      const i1 = this.vert(g, x, y, z1, [nx, 0, 0], nx > 0 ? -z1 : z1, y);
+      const i2 = this.vert(g, x, y + rise, zm, [nx, 0, 0], nx > 0 ? -zm : zm, y + rise);
+      if (nx > 0) g.idx.push3(i0, i2, i1);
+      else g.idx.push3(i0, i1, i2);
     }
   }
 
@@ -283,12 +328,12 @@ export class CityMesh {
     this.quad(b, [x1, y, z0], [x0, y, z0], ridge0, ridge1, vnorm([0, inset, -rise]), [[-x1, 0], [-x0, 0], [-ridge0[0], sl], [-ridge1[0], sl]]);
     // side triangles
     const tri = (a: V3, c: V3, e: V3, n: V3) => {
-      const i0 = this.vert(b, a, n, a[2], 0);
-      const i1 = this.vert(b, c, n, c[2], 0);
-      const i2 = this.vert(b, e, n, e[2], sl);
+      const i0 = this.vert(b, a[0], a[1], a[2], n, a[2], 0);
+      const i1 = this.vert(b, c[0], c[1], c[2], n, c[2], 0);
+      const i2 = this.vert(b, e[0], e[1], e[2], n, e[2], sl);
       const fn = vcross(vsub(c, a), vsub(e, a));
-      if (vdot(fn, n) >= 0) b.idx.push(i0, i1, i2);
-      else b.idx.push(i0, i2, i1);
+      if (vdot(fn, n) >= 0) b.idx.push3(i0, i1, i2);
+      else b.idx.push3(i0, i2, i1);
     };
     tri([x0, y, z0], [x0, y, z1], ridge0, vnorm([-rise, inset, 0]));
     tri([x1, y, z1], [x1, y, z0], ridge1, vnorm([rise, inset, 0]));
@@ -299,8 +344,8 @@ export class CityMesh {
     if (!dx && !dz) return;
     for (const b of this.buckets.values()) {
       for (let i = 0; i < b.pos.length; i += 3) {
-        b.pos[i] += dx;
-        b.pos[i + 2] += dz;
+        b.pos.a[i] += dx;
+        b.pos.a[i + 2] += dz;
       }
     }
     for (const bx of this.boxes) {
@@ -322,12 +367,12 @@ export class CityMesh {
     for (const b of this.buckets.values()) {
       if (!b.idx.length) continue;
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
-      g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nrm, 3));
-      g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
-      for (const [name, at] of b.extra) g.setAttribute(name, new THREE.Float32BufferAttribute(at.data, at.size));
+      g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos.used, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nrm.used, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv.used, 2));
+      for (const [name, at] of b.extra) g.setAttribute(name, new THREE.Float32BufferAttribute(at.data.used, at.size));
       const n = b.pos.length / 3;
-      g.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(b.idx, 1) : new THREE.Uint16BufferAttribute(b.idx, 1));
+      g.setIndex(n > 65535 ? new THREE.Uint32BufferAttribute(b.idx.used, 1) : new THREE.Uint16BufferAttribute(b.idx.used, 1));
       g.computeBoundingBox();
       g.computeBoundingSphere();
       const mk = (parent: THREE.Group) => {

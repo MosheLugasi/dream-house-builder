@@ -14,6 +14,7 @@ import { addTime, endFrame, lap, stamp, systemTimes } from './render/frameStats'
 import { PerfMonitor, type PerfSnapshot } from './render/perfMonitor';
 import { GpuTimer } from './render/gpuTimer';
 import { cullTheta, FarCuller, type CullEntry } from './render/farCull';
+import { indoorView, Offstage } from './render/indoorView';
 import { FarGlass } from './render/FarGlass';
 import { farProxyFor, farProxyMaterial } from './render/farProxy';
 import { shadowEvery, sunShadowBias, viewWide } from './render/viewRange';
@@ -49,7 +50,7 @@ import {
 } from '../store/actions';
 import { currentBuilding, currentLevel, useStore, type Mode, type ViewOptions } from '../store/store';
 import { Atmosphere } from './Atmosphere';
-import { BuildingView } from './BuildingView';
+import { BuildingView, wayUp } from './BuildingView';
 import { buildSite, DEPTH_LAYER, roadSet, setDepthLayer, SIDEWALK_HEIGHT } from './buildSite';
 import { cellPieces } from '../model/roads/cells';
 import { roadQuery, siteReach, type RoadQuery } from '../model/roads/query';
@@ -89,6 +90,7 @@ import { useParty } from '../store/party';
 import { snap, usePhotos } from '../store/photos';
 import { FramePhotos } from './photos/FramePhotos';
 import { Character, normalizeLook, type Activity } from './Character';
+import { bodyShadows } from './character/bodyShadows';
 
 import { DAY_MOMENTS, momentOf, type TimeOfDay } from './dayMoments';
 import { DriveSystem, isRepairSpot } from './drive/DriveSystem';
@@ -241,6 +243,7 @@ export class Engine {
   private gpuTimer: GpuTimer;
   /** placed vehicles, rides, pets and stars far away are not drawn (render/farCull.ts) */
   private farCull = new FarCuller();
+  private offstage = new Offstage();
   private farGlass = new FarGlass();
   private farDirty = true;
   /** the buildings' window panes (null: the buildings changed) */
@@ -347,10 +350,39 @@ export class Engine {
     itemBatches.current = this.batches;
     // (a new batch waits hidden until its shader is ready, like any other new object)
     this.batches.onCreate = (bm) => this.warm.hold(bm);
+    this.batches.gl = gl as WebGL2RenderingContext;
+    // the browser took the graphics card away (a driver reset, a phone short of memory) and gave it back:
+    // three uploads models and pictures again, what exists on the card only has to be made again
+    renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.batches.restore();
+      this.atmosphere.restore();
+      this.farShadows.map.restore();
+    });
     this.scene.add(this.batches.group, this.farGlass.group);
     this.scene.onBeforeRender = (_r, _s, camera) => {
+      // (inside a house: what its walls hide – for the walker's camera alone)
+      indoorView.now = indoorView.listing = indoorView.on && camera === this.camera;
       this.batches.sync(camera);
       this.batches.beginRender();
+      this.terrainView.leaveOut(camera, this.offstage);
+      if (!indoorView.now) return;
+      for (const b of useStore.getState().project.buildings) {
+        const house = this.buildings.get(b.id);
+        if (house && !indoorView.seesHouse(b)) this.offstage.hide(house.group);
+      }
+    };
+    const shadows = renderer.shadowMap.render.bind(renderer.shadowMap);
+    renderer.shadowMap.render = (lights, scene, camera) => {
+      if (scene === this.scene) {
+        indoorView.listing = false;
+        this.offstage.back();
+        this.batches.forShadows();
+      }
+      try {
+        bodyShadows.during(() => shadows(lights, scene, camera));
+      } finally {
+        this.batches.afterShadows();
+      }
     };
     this.scene.onAfterRender = () => this.batches.endRender();
     this.selectionBox.visible = false;
@@ -722,8 +754,13 @@ export class Engine {
     // (walking: the height above the feet / the ground under the aircraft; in the editor the overview keeps its cars)
     const ground = walking && this.flight.active ? (this.flight.state?.groundY ?? 0) : this.walk.y;
     const theta = cullTheta({ quality: this.quality, view: budget.view, height: walking ? cam.y - ground : 0, speed: walking ? this.camSpeed : 0 });
-    this.farCull.update(cam, theta, 0.34, 150, budget.view);
-    this.farGlass.update(cam, theta);
+    const was = indoorView.on;
+    const free = walking && !this.walk.currentVehicle && !this.flight.active;
+    indoorView.look(free ? cam : null, free ? useStore.getState().project.buildings : [], wayUp);
+    // (through the door: everything at once)
+    const share = was !== indoorView.on ? 1 : 0;
+    this.farCull.update(cam, theta, Math.max(0.34, share), 150, budget.view);
+    this.farGlass.update(cam, theta, Math.max(0.25, share));
   }
 
   /** The far-away vehicles, rides, pets (placed props the batches do not draw) and the walk-mode stars. */
@@ -1007,8 +1044,8 @@ export class Engine {
       this.vehiclesWarm = true;
       warmVehicles(this.warm);
     }
-    // (entering walk mode before the editor's idle time built the vehicles: their first builds, up to half a
-    // second each, are part of the preparing – not hitches once driving: prebuild.ts#buildVehicles)
+    // (entering walk mode before the editor's idle time built the vehicles: their first builds are part of
+    // the preparing – not hitches once driving: prebuild.ts#buildVehicles)
     const holding = this.warm.holding || (walking && prebuilder.buildVehicles(40));
     ts = lap('warmup', ts);
     if (holding !== this.preparing) {

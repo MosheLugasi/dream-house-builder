@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CulledBatch } from './render/CulledBatch';
+import { CountingIndex } from './render/GpuGeometry';
 import { Nap, napClock, NapGroup, setNap } from './render/napping';
 
 /**
@@ -200,7 +201,7 @@ export function layout(g: THREE.BufferGeometry): string {
     .join(',');
 }
 
-/** The geometry as a batch takes it: with an index (a trivial one when it has none), shared per source. */
+/** The geometry as a batch takes it: with an index (one that just counts when it has none), shared per source. */
 const indexed = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 export function withIndex(g: THREE.BufferGeometry): THREE.BufferGeometry {
   if (g.index) return g;
@@ -208,10 +209,8 @@ export function withIndex(g: THREE.BufferGeometry): THREE.BufferGeometry {
   if (!w) {
     w = new THREE.BufferGeometry();
     for (const k of Object.keys(g.attributes)) w.setAttribute(k, g.attributes[k]);
-    const n = g.attributes.position.count;
-    const idx = n > 65535 ? new Uint32Array(n) : new Uint16Array(n);
-    for (let i = 0; i < n; i++) idx[i] = i;
-    w.setIndex(new THREE.BufferAttribute(idx, 1));
+    w.boundingSphere = g.boundingSphere;
+    w.setIndex(new CountingIndex(g.attributes.position.count));
     indexed.set(g, w);
   }
   return w;
@@ -341,6 +340,8 @@ export class StaticBatches {
   stats = { meshes: 0, batches: 0, culled: 0, lodFar: 0, merged: 0, followed: 0 };
   /** scales the level-of-detail distances (lower = the far models sooner) */
   lodScale = 1;
+  /** keep the batches' geometry on this graphics card only (null, as in tests: three's own way, with a copy in memory) */
+  gl: WebGL2RenderingContext | null = null;
   /** a new batch was made (the engine prepares its shader before it is drawn: render/ShaderWarmup.ts) */
   onCreate: ((mesh: THREE.BatchedMesh) => void) | null = null;
 
@@ -375,6 +376,37 @@ export class StaticBatches {
   /** Look at everything in the next frame (the project or the view changed: things are shown, hidden, moved). */
   wake(): void {
     napClock.wake = true;
+  }
+
+  /** Batches made elsewhere, of things that are no items (the streets' furniture): sent, culled and kept out of shadow maps like the others. */
+  private guests = new Map<CulledBatch, { sphere: THREE.Sphere; casts: boolean }>();
+
+  addGuest(mesh: CulledBatch): void {
+    mesh.computeBoundingSphere();
+    mesh.frustumCulled = true;
+    this.guests.set(mesh, { sphere: mesh.boundingSphere!.clone(), casts: mesh.castShadow });
+    this.onCreate?.(mesh as unknown as THREE.BatchedMesh);
+  }
+
+  removeGuest(mesh: CulledBatch): void {
+    this.guests.delete(mesh);
+  }
+
+  /** The graphics card lost everything it had (the browser gave its memory to somebody else): send it again. */
+  restore(): void {
+    for (const b of this.batches.values()) b.mesh.forget();
+    for (const m of this.guests.keys()) m.forget();
+  }
+
+  /** bytes of geometry the batches hold on the graphics card, and use (diagnostics) */
+  gpuBytes(): { held: number; used: number } {
+    const sum = { held: 0, used: 0 };
+    for (const mesh of [...[...this.batches.values()].map((b) => b.mesh), ...this.guests.keys()]) {
+      const n = mesh.gpuBytes;
+      sum.held += n.held;
+      sum.used += n.used;
+    }
+    return sum;
   }
 
   /** Give an item's meshes back to normal rendering (and drop its instances). */
@@ -428,6 +460,7 @@ export class StaticBatches {
       const verts = Math.max(1024, g.attributes.position.count * 4);
       const index = Math.max(2048, (g.index ? g.index.count : g.attributes.position.count) * 4);
       const bm = new CulledBatch(16, verts, index, material);
+      if (this.gl) bm.useGpu(this.gl);
       bm.castShadow = mesh.castShadow;
       bm.receiveShadow = mesh.receiveShadow;
       // (instances are culled one by one, the whole batch first by the sphere around them all)
@@ -637,6 +670,11 @@ export class StaticBatches {
       if (b.mesh.castShadow !== cast) b.mesh.castShadow = cast;
       if (cast && b.mesh.visible) n++;
     }
+    for (const [mesh, g] of this.guests) {
+      const cast = g.casts && volumes.some((v) => ('camera' in v ? mesh.sees(v.camera, true) : mesh.near(v.sphere)));
+      if (mesh.castShadow !== cast) mesh.castShadow = cast;
+      if (cast) n++;
+    }
     this.shadowBatches = n;
   }
 
@@ -697,7 +735,7 @@ export class StaticBatches {
     // batches drawn with a member's material: follow a change of that material's colour
     for (const b of this.batches.values()) {
       if (!b.merged) continue;
-      const c = (b.mesh.material as THREE.MeshStandardMaterial).color;
+      const c = (b.mesh.source as THREE.MeshStandardMaterial).color;
       if (c.r !== b.rep.r || c.g !== b.rep.g || c.b !== b.rep.b) {
         if (c.r > 1e-4 && c.g > 1e-4 && c.b > 1e-4) {
           b.rep.copy(c);
@@ -733,13 +771,25 @@ export class StaticBatches {
     }
     napClock.stirred.length = 0;
     let drawn = 0;
+    // (now and then: does one of them hold much more room than it needs, after its items were swapped for others?)
+    let tidy = frame % 16 === 0 ? (frame / 16) % Math.max(1, this.batches.size) : -1;
     for (const b of this.batches.values()) {
+      if (tidy-- === 0) b.mesh.tidy();
+      b.mesh.flush();
       const on = b.shown > 0;
       if (b.mesh.visible !== on) b.mesh.visible = on;
       // (nothing of it in view, and no shadow map wants it: the renderer passes it by. Not `visible`: a new
       // batch behind the camera still gets its shader prepared, see ShaderWarmup)
-      const wanted = on && (b.mesh.castShadow || b.mesh.sees(camera));
+      // (one that only casts a shadow into the picture: found by the shadow maps alone, see `forShadows`)
+      const wanted = on && b.mesh.sees(camera, false, true);
       b.mesh.boundingSphere = wanted ? b.sphere : NOWHERE;
+      if (wanted) drawn++;
+    }
+    for (const [mesh, g] of this.guests) {
+      mesh.flush();
+      mesh.farScale = this.lodScale;
+      const wanted = mesh.sees(camera, false, true);
+      mesh.boundingSphere = wanted ? g.sphere : NOWHERE;
       if (wanted) drawn++;
     }
     st.meshes = this.total.shown;
@@ -747,6 +797,21 @@ export class StaticBatches {
     st.batches = drawn;
     napClock.frame++;
     napClock.wake = false;
+  }
+
+  /** The renderer has listed what the camera sees and turns to the shadow maps: what casts one is found again. */
+  forShadows(): void {
+    for (const b of this.batches.values()) {
+      if (!b.mesh.castShadow || b.shown === 0) continue;
+      b.mesh.boundingSphere = b.sphere;
+      if (b.merged) b.mesh.uncoloured(true);
+    }
+    for (const [mesh, g] of this.guests) if (mesh.castShadow) mesh.boundingSphere = g.sphere;
+  }
+
+  /** The shadow maps are done. */
+  afterShadows(): void {
+    for (const b of this.batches.values()) if (b.merged) b.mesh.uncoloured(false);
   }
 
   /** Before the renderer looks for what to draw: until `endRender` it sees only the items that draw something by themselves. */
@@ -877,7 +942,7 @@ export class StaticBatches {
   private diverged(inst: Inst): boolean {
     const m = inst.material;
     const b = inst.batch;
-    const rep = b.mesh.material as THREE.Material;
+    const rep = b.mesh.source;
     if (m.version === inst.version) {
       if (m === rep) return false;
       let look = b.looks.get(m);

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { layout, withIndex } from '../StaticBatches';
 import { CulledBatch } from './CulledBatch';
 import { farLimit, type CullEntry } from './farCull';
+import { indoorView } from './indoorView';
 
 /**
  * Window glass of the buildings. Every pane is a transparent mesh of its own – sorted, and close by it may
@@ -113,8 +114,10 @@ export class FarGlass {
     for (let i = 0; i < k; i++) {
       if (this.at >= n) this.at = 0;
       const p = this.panes[this.at++];
-      const d = p.center!.distanceTo(eye);
-      if (d > farLimit(p.r, theta, p.minDist) * (p.state === 2 ? 0.92 : 1)) FarGlass.put(p, 2);
+      const c = p.center!;
+      const d = c.distanceTo(eye);
+      if (indoorView.on && !indoorView.sees(c.x, c.y, c.z, p.r)) FarGlass.put(p, 2);
+      else if (d > farLimit(p.r, theta, p.minDist) * (p.state === 2 ? 0.92 : 1)) FarGlass.put(p, 2);
       // (a new batch waits for its shader: the meshes draw themselves until then)
       else if (d > NEAR * (p.state === 0 ? 1 : 0.92) && p.batch.layers.mask >>> 0 !== WAIT_MASK) FarGlass.put(p, 1);
       else FarGlass.put(p, 0);

@@ -65,6 +65,13 @@ export class HdriEnvironment {
     void this.fetch();
   }
 
+  /** The graphics card lost everything: the filtered skies are made again from the photos. */
+  restore(): void {
+    if (!this.ready) return;
+    this.ready = this.loading = false;
+    this.layers = [];
+  }
+
   private async fetch(): Promise<void> {
     let textures: THREE.DataTexture[];
     try {

@@ -1,6 +1,7 @@
 import { getFurniture } from '../../catalog';
 import type { WalkItem } from '../../physics/types';
 import { StreetDetails } from './StreetDetails';
+import { StreetFurniture } from './StreetFurniture';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { canvasMat, crr, galv, type C2D } from '../../catalog/items/_street_shared';
@@ -436,23 +437,8 @@ function place(x: number, y: number, z: number, fx: number, fy: number, sx = 1):
   return _m.compose(_p.set(x, z, y), _q, _s.set(sx, 1, 1));
 }
 
-// Link every visual part to the same slim rigid body without adding a
-// scene node or draw call per street fixture. Only fallen fixtures write matrices.
-type Part = { mesh: THREE.InstancedMesh; index: number; base: THREE.Matrix4 };
-const linked = new WeakMap<THREE.Matrix4, Part[]>();
-function instanced(geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], mats: THREE.Matrix4[], shadow = true): THREE.InstancedMesh | null {
-  if (!mats.length) return null;
-  const m = new THREE.InstancedMesh(geo, mat, mats.length);
-  mats.forEach((x, i) => {
-    m.setMatrixAt(i, x);
-    linked.get(x)?.push({mesh:m,index:i,base:x});
-  });
-  m.instanceMatrix.needsUpdate = true;
-  m.computeBoundingSphere();
-  m.castShadow = shadow;
-  m.receiveShadow = true;
-  return m;
-}
+/** street furniture is left out of the picture from this far (m, at the level's full detail): its posts are a fraction of a pixel wide */
+const SEEN = { lamp: 420, signal: 260, sign: 200 };
 
 export class RoadView {
   readonly group = new THREE.Group();
@@ -469,8 +455,6 @@ export class RoadView {
     const box = this.boxes[this.boxes.length-1];
     const def = getFurniture(catalogId);
     if (!def) return;
-    const parts: Part[] = [];
-    for (const m of matrices) linked.set(m,parts);
     const holder = new THREE.Group();
     holder.position.set(box.x,box.y0,box.y);
     this.anchors.add(holder);
@@ -480,10 +464,8 @@ export class RoadView {
     holder.userData.streetPose = (reset: boolean) => {
       holder.updateMatrix();
       transform.multiplyMatrices(holder.matrix,inverse);
-      for (const part of parts) {
-        part.mesh.setMatrixAt(part.index,reset ? part.base : out.multiplyMatrices(transform,part.base));
-        part.mesh.instanceMatrix.needsUpdate = true;
-      }
+      // (every part of the thing moves with its one slim rigid body; only a fallen one writes matrices)
+      for (const m of matrices) for (const part of this.pieces.parts.get(m) ?? []) StreetFurniture.move(part,reset ? part.base : out.multiplyMatrices(transform,part.base));
       if (reset) Object.assign(box,home);
       if (glowCount && this.glow) {
         const positions = this.glow.geometry.attributes.position;
@@ -500,7 +482,7 @@ export class RoadView {
   private glow: THREE.Points | null = null;
   private owned: THREE.Material[] = [];
   private ownGeoms: THREE.BufferGeometry[] = [];
-  private instances: THREE.InstancedMesh[] = [];
+  private pieces = new StreetFurniture();
   private night = -1;
   private details?: StreetDetails;
 
@@ -569,11 +551,7 @@ export class RoadView {
   private buildFurniture(f: RoadFurniture): void {
     geoms ??= makeGeoms();
     const G = geoms;
-    const add = (m: THREE.InstancedMesh | null) => {
-      if (!m) return;
-      this.instances.push(m);
-      this.group.add(m);
-    };
+    const P = this.pieces;
     // ---- lamps
     const single: THREE.Matrix4[] = [];
     const double: THREE.Matrix4[] = [];
@@ -589,10 +567,10 @@ export class RoadView {
         glow.push(p.x, p.y - 0.05, p.z);
       }
     });
-    add(instanced(G.single, metal, single));
-    add(instanced(G.double, metal, double));
-    add(instanced(G.singleLens, lampLens, single, false));
-    add(instanced(G.doubleLens, lampLens, double, false));
+    P.add(G.single, metal, single, SEEN.lamp);
+    P.add(G.double, metal, double, SEEN.lamp);
+    P.add(G.singleLens, lampLens, single, SEEN.lamp, false);
+    P.add(G.doubleLens, lampLens, double, SEEN.lamp, false);
     const tex = glowTexture();
     if (glow.length && tex) {
       const geo = new THREE.BufferGeometry();
@@ -642,11 +620,11 @@ export class RoadView {
       }
       this.fixture('traffic-light',s.arm>0 ? [masts.at(-1)!,arms.at(-1)!,heads.at(-2)!,heads.at(-1)!] : [poles.at(-1)!,heads.at(-1)!]);
     }
-    add(instanced(G.signalPole, metal, poles));
-    add(instanced(G.mast, metal, masts));
-    add(instanced(G.arm, metal, arms));
-    add(instanced(G.head, housing, heads));
-    lenses.forEach((list, i) => add(instanced(G.lenses[i % 3], lensMats[i], list, false)));
+    P.add(G.signalPole, metal, poles, SEEN.signal);
+    P.add(G.mast, metal, masts, SEEN.signal);
+    P.add(G.arm, metal, arms, SEEN.signal);
+    P.add(G.head, housing, heads, SEEN.signal);
+    lenses.forEach((list, i) => P.add(G.lenses[i % 3], lensMats[i], list, SEEN.signal, false));
 
     // ---- signs
     const posts: THREE.Matrix4[] = [];
@@ -664,15 +642,13 @@ export class RoadView {
       this.boxes.push({ id: `road-sign:${posts.length}`, x: s.x, y: s.y, hw: 0.06, hd: 0.06, rotation: 0, y0: s.z, y1: s.z + 2.7 });
       this.fixture('stop-sign',[posts.at(-1)!,list.at(-1)!]);
     }
-    add(instanced(G.post, galv(), posts));
+    P.add(G.post, galv(), posts, SEEN.sign);
     const faceMat = atlas();
-    for (const [kind, list] of byKind) add(instanced(signGeometry(kind), [faceMat, galv()], list));
+    for (const [kind, list] of byKind) P.add(signGeometry(kind), [faceMat, galv()], list, SEEN.sign);
     for (const g of gantries) this.gantry(g);
     // the stop lines of the grid streets (one flat quad each; the network's lines are in its road meshes)
     const lines = f.stopLines.map((l) => _m.compose(_p.set(l.x, l.z + MARK_Y, l.y), _q.setFromAxisAngle(_up, Math.atan2(-l.uy, l.ux)), _s.set(l.half * 2, 1, 0.45)).clone());
-    const painted = instanced(G.stopLine, roadMaterial(MARK), lines, false);
-    if (painted) painted.name = 'stop-lines';
-    add(painted);
+    P.add(G.stopLine, roadMaterial(MARK), lines, SEEN.sign, false);
 
     // ---- trees (catalog items, drawn through the static batches)
     // palms (most of the trees: the avenue medians): light instanced palms in the catalog palm's colours
@@ -682,9 +658,11 @@ export class RoadView {
       const leaves = '#55803a';
       const mats = [M.bark('#8a7257'), M.frond(leaves), M.frond(darken(leaves, 0.16)), M.frond(lighten(leaves, 0.1))];
       const list = palms.map((t) => _m.compose(_p.set(t.x, t.z, t.y), _q.setFromAxisAngle(_up, -t.rotation), _s.set(1, 1, 1)).clone());
-      palmGeoms.forEach((g, i) => add(instanced(g, mats[i], list)));
+      palmGeoms.forEach((g, i) => P.add(g, mats[i], list, 0));
       for (const t of palms) this.boxes.push({ x: t.x, y: t.y, hw: 0.24, hd: 0.24, rotation: 0, y0: t.z, y1: t.z + 3 });
     }
+    P.build();
+    this.group.add(P.group);
     // the others are catalog trees (one build per kind, the rest are clones sharing its geometry and materials)
     const protos = new Map<string, THREE.Object3D | null>();
     f.trees.forEach((t, i) => {
@@ -801,8 +779,7 @@ export class RoadView {
     this.lamps = [];
     this.furniture = { lamps: [], signals: [], signs: [], trees: [], stopLines: [] };
     // (the furniture geometries are shared, the trees belong to the catalog: only this view's own go)
-    for (const m of this.instances) m.dispose();
-    this.instances = [];
+    this.pieces.clear();
     for (const g of this.ownGeoms) g.dispose();
     this.ownGeoms = [];
     for (const m of this.owned) m.dispose();

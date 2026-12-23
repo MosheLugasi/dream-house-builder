@@ -390,6 +390,12 @@ export class Atmosphere {
     this.envCooldown = 0;
   }
 
+  /** The graphics card lost everything it was given: make what was drawn into textures again. */
+  restore(): void {
+    this.hdri.restore();
+    this.refreshEnvironment();
+  }
+
   dispose(): void {
     this.photoSky.dispose();
     this.hdri.dispose();

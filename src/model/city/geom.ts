@@ -66,6 +66,10 @@ export function distToBoundary(p: Vec2, poly: Vec2[]): number {
 
 /** Do the segments a–b and c–d cross (touching counts)? */
 export function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  // (nearly always far apart: a glance at their bounds first)
+  const e = 1e-6;
+  if (Math.max(a.x, b.x) + e < Math.min(c.x, d.x) || Math.max(c.x, d.x) + e < Math.min(a.x, b.x)) return false;
+  if (Math.max(a.y, b.y) + e < Math.min(c.y, d.y) || Math.max(c.y, d.y) + e < Math.min(a.y, b.y)) return false;
   const d1 = cross(sub(b, a), sub(c, a));
   const d2 = cross(sub(b, a), sub(d, a));
   const d3 = cross(sub(d, c), sub(a, c));
@@ -125,6 +129,9 @@ export function pointInObb(p: Vec2, o: OBB, margin = 0): boolean {
 /** Separating-axis test of two boxes, each grown by `margin` / 2 (so `margin` is the free gap kept between them). */
 export function obbOverlap(a: OBB, b: OBB, margin = 0): boolean {
   const m = margin / 2;
+  // (the circles around them do not meet: nearly all of the pairs a town is laid out with)
+  const r = Math.sqrt((a.hw + m) ** 2 + (a.hd + m) ** 2) + Math.sqrt((b.hw + m) ** 2 + (b.hd + m) ** 2);
+  if ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 > r * r) return false;
   const d = sub(b, a);
   for (const axis of [axisX(a.rot), axisZ(a.rot), axisX(b.rot), axisZ(b.rot)]) {
     const ra = (a.hw + m) * Math.abs(dot(axisX(a.rot), axis)) + (a.hd + m) * Math.abs(dot(axisZ(a.rot), axis));

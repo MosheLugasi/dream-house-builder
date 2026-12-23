@@ -9,8 +9,9 @@ import * as THREE from 'three';
 import { loadTexture } from '../assets/loader';
 import { addWind } from '../render3d/effects';
 import { getMaxAnisotropy } from '../materials/textureGen';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { bringOut, flushFaces, markSolid, squareBounds } from './flush';
+import { boxGeo, mergeable, mergePlaced, roundedBox, type Placed } from './fastGeo';
 
 export type V3 = [number, number, number];
 
@@ -1656,8 +1657,8 @@ export function mesh(geo: THREE.BufferGeometry, mat: THREE.Material): THREE.Mesh
 /** Box with softly rounded edges. `seg` 1 = chamfer-like (108 tris), 2 = smooth (300 tris). */
 export function roundedBoxGeo(w: number, h: number, d: number, r: number, seg = 2): THREE.BufferGeometry {
   const rr = Math.min(r, w / 2, h / 2, d / 2);
-  if (rr <= 0.0005) return new THREE.BoxGeometry(w, h, d);
-  return new RoundedBoxGeometry(w, h, d, seg, rr);
+  if (rr <= 0.0005) return boxGeo(w, h, d);
+  return roundedBox(w, h, d, seg, rr);
 }
 
 /**
@@ -1936,7 +1937,7 @@ export class Kit {
   }
 
   box(w: number, h: number, d: number, mat: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh {
-    const g = new THREE.BoxGeometry(w, h, d);
+    const g = boxGeo(w, h, d);
     if (usesMeters(mat)) boxUV(g, [w, h, d], usesGrain(mat), partOffset(x, y, z));
     return this.add(mesh(g, mat), x, y + h / 2, z);
   }
@@ -1960,6 +1961,8 @@ export class Kit {
   /** Vertical cylinder / cone; `r` is the bottom radius, `rTop` defaults to `r`. */
   cyl(r: number, h: number, mat: THREE.Material, x = 0, y = 0, z = 0, rTop: number = r, seg = 20): THREE.Mesh {
     const g = new THREE.CylinderGeometry(rTop, r, h, seg);
+    const wide = Math.max(r, rTop);
+    markSolid(g, wide, h / 2, wide);
     if (usesMeters(mat)) roundUV(g, Math.PI * (r + rTop), h, usesGrain(mat), partOffset(x, y, z));
     return this.add(mesh(g, mat), x, y + h / 2, z);
   }
@@ -2077,6 +2080,28 @@ function flipWinding(g: THREE.BufferGeometry): void {
   }
 }
 
+/** The same as `mergePlaced` for geometries with other kinds of attributes (compressed models, no normals). */
+function mergeOdd(list: readonly Placed[]): THREE.BufferGeometry | null {
+  const geos = list.map(({ geo, matrix }) => {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    for (const key of Object.keys(g.attributes)) {
+      if (key !== 'position' && key !== 'normal' && key !== 'uv') g.deleteAttribute(key);
+    }
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    if (!g.getAttribute('uv')) {
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
+    }
+    g.morphAttributes = {};
+    g.applyMatrix4(matrix);
+    if (matrix.determinant() < 0) flipWinding(g);
+    return g;
+  });
+  const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+  merged?.computeBoundingBox();
+  merged?.computeBoundingSphere();
+  return merged;
+}
+
 /**
  * Bake a hierarchy of meshes into a flat group with ONE mesh per (material, shadow flags).
  * Keeps the look identical while cutting draw calls by an order of magnitude.
@@ -2088,7 +2113,9 @@ function flipWinding(g: THREE.BufferGeometry): void {
 export function bake(root: THREE.Object3D, name = ''): THREE.Group {
   root.updateMatrixWorld(true);
   const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
-  const buckets = new Map<string, { mat: THREE.Material; cast: boolean; recv: boolean; geos: THREE.BufferGeometry[] }>();
+  const buckets = new Map<string, { mat: THREE.Material; cast: boolean; recv: boolean; list: Placed[]; plain: boolean }>();
+  /** the flat-sided parts, in the order they were added (`flush.ts`) */
+  const flats: { box: THREE.Box3; material: THREE.Material; placed: Placed }[] = [];
   const m4 = new THREE.Matrix4();
   const parts: THREE.Object3D[] = [];
   const visit = (o: THREE.Object3D): void => {
@@ -2102,37 +2129,29 @@ export function bake(root: THREE.Object3D, name = ''): THREE.Group {
     for (const c of o.children) visit(c);
   };
   const addMesh = (me: THREE.Mesh): void => {
-    let g = me.geometry.index ? me.geometry.toNonIndexed() : me.geometry.clone();
-    for (const key of Object.keys(g.attributes)) {
-      if (key !== 'position' && key !== 'normal' && key !== 'uv') g.deleteAttribute(key);
-    }
-    if (!g.getAttribute('normal')) g.computeVertexNormals();
-    if (!g.getAttribute('uv')) {
-      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2));
-    }
-    g.morphAttributes = {};
-    m4.multiplyMatrices(inv, me.matrixWorld);
-    g = g.applyMatrix4(m4);
-    if (m4.determinant() < 0) flipWinding(g);
     const mat = me.material as THREE.Material;
     const key = `${mat.uuid}|${me.castShadow ? 1 : 0}${me.receiveShadow ? 1 : 0}`;
     let b = buckets.get(key);
     if (!b) {
-      b = { mat, cast: me.castShadow, recv: me.receiveShadow, geos: [] };
+      b = { mat, cast: me.castShadow, recv: me.receiveShadow, list: [], plain: true };
       buckets.set(key, b);
     }
-    b.geos.push(g);
+    const placed = { geo: me.geometry, matrix: new THREE.Matrix4().multiplyMatrices(inv, me.matrixWorld) };
+    b.list.push(placed);
+    if (!mergeable(me.geometry)) b.plain = false;
+    const box = mat.transparent ? null : squareBounds(me.geometry, placed.matrix);
+    if (box) flats.push({ box, material: mat, placed });
   };
   visit(root);
+  const lift = flushFaces(flats);
+  if (lift) flats.forEach((f, i) => bringOut(f.placed.geo, f.placed.matrix, f.box, lift, i));
   const out = new THREE.Group();
   out.name = name;
   // size-dependent anchors of parametric builds travel with the baked template
   if (root.userData.anchors) out.userData.anchors = root.userData.anchors;
   for (const b of buckets.values()) {
-    const merged = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
+    const merged = b.plain ? mergePlaced(b.list) : mergeOdd(b.list);
     if (!merged) continue;
-    merged.computeBoundingBox();
-    merged.computeBoundingSphere();
     const m = new THREE.Mesh(merged, b.mat);
     m.castShadow = b.cast;
     m.receiveShadow = b.recv;

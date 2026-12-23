@@ -109,7 +109,7 @@ export function picture(k: Kit, o: PicOpts): void {
     const ch = h - 2 * fw - 2 * gap;
     const cd = depth - 0.008;
     k.box(cw, ch, cd, M.matte('#ece6da'), x, y + fw + gap, o.zBack + 0.004 + cd / 2);
-    k.geo(artGeo(cw, ch), o.art(cw, ch), x, y + fw + gap, o.zBack + 0.004 + cd + 0.0004).castShadow = false;
+    k.geo(artGeo(cw, ch), o.art(cw, ch), x, y + fw + gap, o.zBack + 0.004 + cd + 0.0012).castShadow = false;
     return;
   }
   if (o.frame === 'ornate') {
