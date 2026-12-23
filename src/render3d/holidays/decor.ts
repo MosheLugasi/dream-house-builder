@@ -176,12 +176,14 @@ function hanukkiah(k: Pots, x: number, y: number, z: number, candles: number): v
   cup(x, top + 0.035, true, '#f6f1e4');
 }
 
-function flagOnPole(k: Pots, x: number, z: number, side: number): void {
+/** A flag on a pole `tall` metres high, `size` the width of the cloth. */
+function flagOnPole(k: Pots, x: number, z: number, side: number, tall: number, size: number): void {
   const blue = '#1f4fa8';
   k.solid.tube(x, 0, z, 0.16, 0.07, '#8b8f94', 0.8, 12);
-  k.solid.tube(x, 0.07, z, 0.018, 2.75, '#e7e8ea', 0.8, 8);
-  k.solid.ball(x, 2.84, z, 0.034, '#d8b24a');
-  const [w, h, y0] = [0.95 * side, 0.69, 2.06];
+  k.solid.tube(x, 0.07, z, 0.018, tall - 0.07, '#e7e8ea', 0.8, 8);
+  k.solid.ball(x, tall + 0.02, z, 0.034, '#d8b24a');
+  const [w, h] = [size * side, size * 0.727];
+  const y0 = tall - 0.05 - h;
   // (a light wind: the cloth waves a little)
   const N = 6;
   const wave = (t: number) => z + 0.05 * Math.sin(t * 6.5) * t;
@@ -195,12 +197,12 @@ function flagOnPole(k: Pots, x: number, z: number, side: number): void {
   for (const off of [0.004, -0.004]) {
     band(0.1, 0.25, blue, off);
     band(0.75, 0.9, blue, off);
-    const r = 0.115;
+    const r = h / 6;
     for (const turn of [0, Math.PI]) {
       const pt = (j: number, q: number): P => {
         const a = Math.PI / 2 + turn + (j * 2 * Math.PI) / 3;
         const px = 0.5 + (Math.cos(a) * q) / Math.abs(w);
-        return [x + w * px, y0 + h / 2 + Math.sin(a) * q, wave(px) + off * 1.5];
+        return [x + w * px, y0 + h / 2 + Math.sin(a) * q, wave(px) + off * 3];
       };
       for (let j = 0; j < 3; j++) k.solid.sheet([pt(j, r), pt(j + 1, r), pt(j + 1, r * 0.76), pt(j, r * 0.76)], blue);
     }
@@ -291,7 +293,8 @@ function bonfire(k: Pots, cx: number, cz: number): void {
 
 const CHAIN = ['#e4572e', '#f3a712', '#2e86ab', '#6a994e', '#c03a83', '#f7f3e8'];
 
-const HOLIDAY: Record<HolidayId, (k: Pots, p: Porch, spot: { x: number; y: number } | null, candles: number) => void> = {
+/** `spot`: beside the door, or in the yard; `false` = not used, there may be a pot of flowers */
+const HOLIDAY: Record<HolidayId, (k: Pots, p: Porch, spot: { x: number; y: number } | null, candles: number) => boolean | void> = {
   'rosh-hashana'(k, p, spot) {
     garland(k, p, 0.17, '#8a6d3b', flags(['#c8342f', '#f2d16b', '#7fa650', '#fdf6e3']));
     if (!spot) return;
@@ -384,11 +387,15 @@ const HOLIDAY: Record<HolidayId, (k: Pots, p: Porch, spot: { x: number; y: numbe
   },
   independence(k, p, spot) {
     garland(k, p, 0.17, '#dfe3ea', flags(['#1f4fa8', '#ffffff']));
-    if (spot) flagOnPole(k, spot.x, spot.y, Math.sign(spot.x) || 1);
+    // (under the eaves only a short pole)
+    if (p.yard) flagOnPole(k, p.yard.x - 0.5, p.yard.y, 1, 3.3, 1.2);
+    else if (spot) flagOnPole(k, spot.x, spot.y, Math.sign(spot.x) || 1, 1.95, 0.72);
+    return !p.yard;
   },
   'lag-baomer'(k, p) {
     if (p.yard) bonfire(k, p.yard.x, p.yard.y);
     else garland(k, p, 0.24, '#2c3a2e', lamps(['#ffb02e', '#ff8a3d']));
+    return false;
   },
   shavuot(k, p, spot) {
     garland(k, p, 0.12, '#5f8a4c', blossom(['#ffffff', '#f7d44c', '#fdfaf0'], '#6f9a55'));
@@ -415,8 +422,8 @@ const HOLIDAY: Record<HolidayId, (k: Pots, p: Porch, spot: { x: number; y: numbe
 export function decorate(k: Pots, p: Porch, w: Festive): void {
   if (!w.holiday) return season(k, p, w.season, p.beside);
   // (no room beside the door: in the yard)
-  HOLIDAY[w.holiday](k, p, p.beside[0] ?? (w.holiday === 'sukkot' ? null : p.yard), w.candles);
-  season(k, p, w.season, p.beside.slice(1));
+  const used = HOLIDAY[w.holiday](k, p, p.beside[0] ?? (w.holiday === 'sukkot' ? null : p.yard), w.candles) !== false;
+  season(k, p, w.season, p.beside.slice(used ? 1 : 0));
 }
 
 // ---- the neighbours' party (Party.ts): drawn around the middle of the ground it is on ---------------------------
