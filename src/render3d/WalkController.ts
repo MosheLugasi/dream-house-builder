@@ -778,6 +778,7 @@ export class WalkController {
 
   /** "🛟 חילוץ" while the vehicle cannot get anywhere (also R) */
   rescueAction(): { label: string; icon: string; run: () => void } | null {
+    if (this.flight?.active) return this.flight.rescueAction();
     return this.vehicle && this.stuckT > STUCK_AFTER ? { label: 'חילוץ הרכב', icon: '🛟', run: () => this.unstick() } : null;
   }
 
@@ -1165,6 +1166,7 @@ export class WalkController {
     this.indicator.reset();
     roadRig(v.holder)?.reset();
     this.toggleSpecial(false);
+    const swims = !!this.flight?.active && this.flight.afloat;
     if (this.flight?.active) this.flight.dismount();
     this.vehicle = null;
     this.motor?.restore();
@@ -1186,7 +1188,7 @@ export class WalkController {
     const phi = v.holder.rotation.y;
     const spec = v.def.vehicle!;
     // (out of a boat: from the water's surface, onto the shore or a pier)
-    const water = spec.boat ? this.waterAt?.(v.holder.position.x, v.holder.position.z) : null;
+    const water = spec.boat || swims ? this.waterAt?.(v.holder.position.x, v.holder.position.z) : null;
     const vy = water ? water.level : this.vAir ? this.world.groundAt(v.holder.position.x, v.holder.position.z) : v.holder.position.y;
     // step out next to the door (the driver's side first), never into a wall, a car, water or off a deck
     const ignore = new Set<string>([v.id]);
@@ -1548,7 +1550,7 @@ export class WalkController {
     }
     if (motor) {
       const sim = motor.sim;
-      audio.setVehicle({ model: v.def.id, kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: sim.controls.throttle, rpm: sim.rev, gear: sim.gear, skid: this.vAir ? 0 : sim.skid });
+      audio.setVehicle({ model: v.def.id, kind: spec.kind, engine: spec.engine, ...(spec.voice && { aircraft: spec.voice }), speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: sim.controls.throttle, rpm: spec.voice ? 0.25 + 0.75 * sim.controls.throttle : sim.rev, gear: sim.gear, skid: this.vAir ? 0 : sim.skid });
       motor.drawWheels(holder, dt, this.vAir, rigid && !!st.chassis);
     } else {
       audio.setVehicle({ kind: spec.kind, engine: spec.engine, speed: this.vAir ? 0 : Math.abs(this.vSpeed), throttle: Math.max(0, gas * Math.sign(this.vSpeed || 1)) });
@@ -1581,7 +1583,7 @@ export class WalkController {
   }
 
   /** Is there a shore or a pier to step out onto from the boat? */
-  private boatExit(v: WalkVehicle): boolean {
+  boatExit(v: WalkVehicle): boolean {
     const spec = v.def.vehicle!;
     const water = this.waterAt?.(v.holder.position.x, v.holder.position.z);
     const ignore = new Set<string>([v.id]);

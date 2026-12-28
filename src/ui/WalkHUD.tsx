@@ -11,6 +11,7 @@ import { openAlbum } from './PhotoHud';
 import { FestiveChip } from './FestiveChip';
 import { MiniGamesButton } from './MiniGameHud';
 import { VehiclesButton } from './VehiclePicker';
+import { WorkshopButton } from './WorkshopHost';
 import { FlightHud } from './FlightHud';
 import { useFlight } from '../store/flight';
 import { LiftPanel } from './LiftPanel';
@@ -180,6 +181,7 @@ export function WalkHUD({ engine, onAvatar }: { engine: Engine | null; onAvatar?
         <WalkExtras />
         <MiniGamesButton />
         <VehiclesButton />
+        <WorkshopButton />
         <TimeOfDayChips />
         <FestiveChip engine={engine} />
         <label className={`chip toggle ${view.firstPerson ? 'on' : ''}`}>

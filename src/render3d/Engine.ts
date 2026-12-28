@@ -54,6 +54,8 @@ import { BuildingView, wayUp } from './BuildingView';
 import { buildSite, DEPTH_LAYER, roadSet, setDepthLayer, SIDEWALK_HEIGHT } from './buildSite';
 import { cellPieces } from '../model/roads/cells';
 import { roadQuery, siteReach, type RoadQuery } from '../model/roads/query';
+import { laneAt } from '../model/roads/geometry';
+import { openRoad, openWater, type TestSpot } from './testGround';
 import type { TerrainField } from '../model/terrain/field';
 import { RoadView } from './roads/RoadView';
 import { addSurfaces } from './walkSurfaces';
@@ -96,6 +98,7 @@ import { DAY_MOMENTS, momentOf, type TimeOfDay } from './dayMoments';
 import { DriveSystem, isRepairSpot } from './drive/DriveSystem';
 import { FlightSystem, flightRange } from './flight/FlightSystem';
 import { Horizon } from './flight/Horizon';
+import { floats as buoyancyOk } from '../craft/model';
 import { installHelipads, liftChoices } from './flight/helipads';
 import { runwayStarts } from '../model/airfields';
 import { Weather } from './render/Weather';
@@ -464,6 +467,9 @@ export class Engine {
       strikeProp: (id,vx,vz,mass,y) => this.physics?.strikeProp(id,vx,vz,mass,y) ?? null,
       world: () => this.walk.world,
       water: (x, z) => groundKindAt(useStore.getState().project.site, 0, x, z) === 'water' || !!this.rq.terrain?.waterAt(x, z),
+      waterAt: (x, z) => this.waterOf(x, z),
+      groundKind: (x, z) => this.walk.groundKind?.(x, z) ?? 'asphalt',
+      shore: (v) => this.walk.boatExit(v),
       assist: () => useDriveSettings.getState().assist,
       shake: (a) => this.walk.shakeCamera(a),
       particles: (kind, at, count, spread) => this.interactions.particles.emit(kind, at, { count, spread }),
@@ -1188,16 +1194,28 @@ export class Engine {
    * exists: the previous one goes. Play state: never saved, gone when walk mode ends.
    * Returns the vehicle, or null (not in walk mode, not a vehicle, no free place).
    */
-  summonVehicle(catalogId: string, opts: { at?: Vec2; heading?: number; colors?: Record<string, string>; mount?: boolean } = {}): WalkVehicle | null {
+  summonVehicle(catalogId: string, opts: { at?: Vec2; heading?: number; colors?: Record<string, string>; mount?: boolean; test?: boolean } = {}): WalkVehicle | null {
     if (this.mode !== 'walk') return null;
     const def = getFurniture(catalogId);
     if (!def?.vehicle) return null;
     const walk = this.walk;
-    if (!opts.at && def.vehicle.aircraft?.kind === 'plane') {
+    const air = def.vehicle.aircraft;
+    // (the player's own designs: what flies on wheels starts from a runway, what only swims from the water)
+    const own = air?.kind === 'craft' ? air.model : null;
+    if (!opts.at && (air?.kind === 'plane' || (own && own.style === 'fly' && own.wheels.length > 0))) {
       // an aeroplane needs a runway: it waits at the start of the nearest one (if the site has any)
       const p = walk.pos;
       const best = runwayStarts(useStore.getState().project.site.props).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
       if (best) opts = { ...opts, at: { x: best.x, y: best.y }, heading: opts.heading ?? best.heading };
+    }
+    // a design without wheels or skids that swims, or a seaplane: a hull's depth is found by the water itself
+    const swims = own && !own.wheels.length && own.style !== 'hover' && buoyancyOk(own) && !own.design.extras.some((e) => e.kind === 'skids');
+    // cars, buses and motorbikes belong on the street (bicycles, scooters and aircraft wherever the walker is)
+    const kind = def.vehicle.kind;
+    const street = (!air || (own?.style === 'drive' && own.wheels.length > 0)) && kind !== 'bicycle' && kind !== 'scooter';
+    if (opts.test && !opts.at && walk.currentVehicle?.def.id !== catalogId) {
+      const spot = this.testSpot(!def.vehicle.boat && (street || !air), !!swims);
+      if (spot) opts = { ...opts, at: spot.at, heading: spot.heading };
     }
     let from = opts.at ?? walk.pos;
     let y = opts.at ? this.rq.groundAt(opts.at.x, opts.at.y) : walk.y;
@@ -1212,12 +1230,12 @@ export class Engine {
       heading = opts.heading ?? cur.holder.rotation.y;
       exact = true;
     }
-    const boat = def.vehicle.boat;
+    const boat = def.vehicle.boat ?? (swims ? { draft: 0.3, waterline: 0.1 } : null);
     if (boat) {
       // a boat: on the nearest open water (a lake, a stream, a pond), bow out from the shore
       const spot = findWaterSpot(walk.world, (x, z) => this.waterOf(x, z), { x: from.x, z: from.y, w: def.size.w, d: def.size.d, draft: boat.draft, heading, exact }, 160);
       if (!spot) {
-        useWalk.getState().toast('🛶 אין כאן מים קרובים – סירות שטות באגם, בנחל או בבריכה');
+        useWalk.getState().toast(swims ? '🌊 אין כאן מים קרובים – הכלי הזה צריך אגם, נחל או בריכה' : '🛶 אין כאן מים קרובים – סירות שטות באגם, בנחל או בבריכה');
         return null;
       }
       if (cur) walk.getOut();
@@ -1231,9 +1249,6 @@ export class Engine {
     }
     if (cur) walk.getOut();
     this.summoner.clear(walk.world);
-    // cars, buses and motorbikes appear on the street (bicycles, scooters and aircraft wherever the walker is)
-    const kind = def.vehicle.kind;
-    const street = !def.vehicle.aircraft && kind !== 'bicycle' && kind !== 'scooter';
     const road = street ? { on: (x: number, z: number) => this.rq.onRoad(x, z), heading: (x: number, z: number) => this.rq.headingAt(x, z) } : undefined;
     const spot = findSpawnSpot(walk.world, { x: from.x, z: from.y, y, heading, w: def.size.w, d: def.size.d, h: def.size.h, exact, road });
     if (!spot) {
@@ -1246,6 +1261,22 @@ export class Engine {
     this.warm.scan(this.scene);
     if (opts.mount !== false) walk.drive(v);
     return v;
+  }
+
+  /** Where a design from the workshop is tried first (null = beside the walker). */
+  private testSpot(drives: boolean, swims: boolean): TestSpot | null {
+    const from = this.walk.pos;
+    if (drives) {
+      const lane = (x: number, y: number) => {
+        const n = this.rq.nearestLane(x, y, 0, 6, (l) => l.kind !== 'link');
+        if (!n) return null;
+        const p = laneAt(n.lane, n.s);
+        return { x: p.x, y: p.y, heading: Math.atan2(p.hx, p.hy) };
+      };
+      return openRoad(lane, (x, y) => this.rq.onAsphalt(x, y), from);
+    }
+    if (swims) return openWater((x, y) => this.waterOf(x, y)?.depth ?? 0, this.rq.terrain?.lakes ?? [], from, 1);
+    return null;
   }
 
   /** Remove the summoned vehicle (the player gets out first). */
@@ -1272,7 +1303,7 @@ export class Engine {
         return;
       }
       const heading = req.heading ?? (req.at ? this.roadHeading(req.at) : null);
-      this.pickedVehicle = this.summonVehicle(req.catalogId, { colors: req.colors, at: req.at ?? undefined, heading: heading ?? undefined });
+      this.pickedVehicle = this.summonVehicle(req.catalogId, { colors: req.colors, at: req.at ?? undefined, heading: heading ?? undefined, test: req.test });
       return;
     }
     // outside walk mode: walk mode starts at the clicked place (or the usual place), already driving
@@ -1907,7 +1938,7 @@ export class Engine {
       const vs = this.vehicleStart;
       if (vs) {
         this.vehicleStart = null;
-        this.pickedVehicle = this.summonVehicle(vs.catalogId, { colors: vs.colors, at: vs.at ?? undefined, heading: vs.heading ?? undefined });
+        this.pickedVehicle = this.summonVehicle(vs.catalogId, { colors: vs.colors, at: vs.at ?? undefined, heading: vs.heading ?? undefined, test: vs.test });
       }
     }
     this.syncSelection();

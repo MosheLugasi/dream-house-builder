@@ -3,12 +3,12 @@ import { create } from 'zustand';
 /**
  * The flight HUD (walk mode, while an aeroplane or a helicopter is flown – `render3d/flight/`): what the
  * instruments show and the power level the player chose (keys 1–5 / 0, or the HUD's buttons). Play state:
- * never saved.
+ * never saved. ('ride': one of the player's own designs that drives on land and water, `src/craft/`: no power levels.)
  */
 export interface FlightHudState {
   /** an aircraft is being flown */
   active: boolean;
-  kind: 'plane' | 'helicopter';
+  kind: 'plane' | 'helicopter' | 'ride';
   /** engine power / collective level 0…5 (0 = idle) */
   power: number;
   /** km/h */
@@ -32,6 +32,8 @@ export interface FlightHudState {
   damage: number;
   /** auto-landing in progress (E in the air) */
   autoLand: boolean;
+  /** a design of the player's own is swimming */
+  afloat: boolean;
   set(patch: Partial<Omit<FlightHudState, 'set' | 'setPower'>>): void;
   setPower(level: number): void;
 }
@@ -52,6 +54,7 @@ export const useFlight = create<FlightHudState>((set) => ({
   gear: 1,
   damage: 0,
   autoLand: false,
+  afloat: false,
   set: (patch) => set(patch),
   setPower: (level) => set({ power: Math.max(0, Math.min(5, Math.round(level))) }),
 }));

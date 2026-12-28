@@ -151,8 +151,8 @@ export class VehicleSim {
   /** the drive force could not be put down (wheelspin), 0..1.5 */
   private spinning = 0;
   // Integrated impulses in the vehicle's horizontal frame, in N·s.
-  readonly jx = new Float64Array(4);
-  readonly jz = new Float64Array(4);
+  readonly jx: Float64Array;
+  readonly jz: Float64Array;
   private normalLoads?: readonly number[];
 
   contactStep(v: PlanarVelocity, yaw: number, h: number, loads: readonly number[]) {
@@ -167,12 +167,22 @@ export class VehicleSim {
   private readonly staticLoad: number[];
   private readonly X: number[];
   private readonly Z: number[];
+  /** ahead of the centre of gravity (brake balance) / turned by the steering / held by the handbrake */
   private readonly front: boolean[];
+  private readonly steers: boolean[];
+  private readonly hand: boolean[];
   private readonly driven: number[];
+  /** spin-up of the propeller or jet that pushes, 0…1 */
+  thrust = 0;
 
   constructor(readonly p: VehicleParams) {
     const t = p.track / 2;
-    if (p.twoWheels) {
+    const own = p.twoWheels ? undefined : p.wheels;
+    if (own) {
+      this.X = own.map((w) => w.x);
+      this.Z = own.map((w) => w.z);
+      this.front = own.map((w) => w.z >= 0);
+    } else if (p.twoWheels) {
       this.X = [0, 0];
       this.Z = [p.a, -p.b];
       this.front = [true, false];
@@ -182,14 +192,19 @@ export class VehicleSim {
       this.front = [true, true, false, false];
     }
     const n = this.X.length;
+    this.jx = new Float64Array(n);
+    this.jz = new Float64Array(n);
     this.wheels = this.X.map((x, i) => ({ x, z: this.Z[i], load: 0, slide: 0, spin: 0, locked: false, omega: 0, travel: 0 }));
     const L = p.a + p.b;
     const W = p.mass * G;
     const nf = (W * p.b) / L;
     const nr = (W * p.a) / L;
-    this.staticLoad = this.front.map((f) => (f ? nf : nr) / (n / 2));
+    this.staticLoad = own ? own.map((w) => Math.max(W * 0.02, W * w.load)) : this.front.map((f) => (f ? nf : nr) / (n / 2));
+    this.steers = own ? own.map((w) => w.steer) : this.front;
+    // (the handbrake holds the wheels that do not steer; if all do, the rear ones)
+    this.hand = own && !own.every((w) => w.steer) ? own.map((w) => !w.steer) : this.front.map((f) => !f);
     // driven wheels (an all-wheel drive splits 40 / 60 front / rear)
-    this.driven = this.front.map((f) => (p.drive === 'awd' ? (f ? 0.4 : 0.6) / (n / 2) : (p.drive === 'fwd') === f ? 1 / (n / 2) : 0));
+    this.driven = own ? own.map((w) => w.drive) : this.front.map((f) => (p.drive === 'awd' ? (f ? 0.4 : 0.6) / (n / 2) : (p.drive === 'fwd') === f ? 1 / (n / 2) : 0));
     this.env = { grip: new Array(n).fill(1), rolling: new Array(n).fill(p.rolling), slope: 0, power: 1, pull: 0, easy: false, cap: Infinity };
     this.rpm = p.idleRpm;
   }
@@ -282,7 +297,8 @@ export class VehicleSim {
     const nW = this.X.length;
     const L = p.a + p.b;
     // (race cars: the wings press the tyres down harder the faster they go)
-    const W = m * G * Math.cos(e.slope) + p.downforce * u * u;
+    // (a wing the right way up lifts them instead)
+    const W = Math.max(m, m * G * Math.cos(e.slope) + p.downforce * u * u);
 
     // ---- wheel loads: static share + longitudinal and lateral weight transfer
     const dLong = (m * this.aLong * p.cgHeight) / L;
@@ -290,7 +306,8 @@ export class VehicleSim {
     const nr = Math.max(0.12 * W, (W * p.a) / L + dLong);
     const scale = W / (nf + nr);
     const loads = this.wheels;
-    if (p.twoWheels) {
+    if (p.wheels && !p.twoWheels) this.shareLoads(W);
+    else if (p.twoWheels) {
       loads[0].load = nf * scale;
       loads[1].load = nr * scale;
     } else {
@@ -343,7 +360,8 @@ export class VehicleSim {
       const lx = this.X[i];
       const lz = this.Z[i];
       const front = this.front[i];
-      const psi = !front ? 0 : turnR ? -Math.atan((lz + p.b) / (turnR + lx)) : -steerAngle;
+      const own = p.twoWheels ? undefined : p.wheels?.[i];
+      const psi = !this.steers[i] ? 0 : turnR ? -Math.atan((lz + p.b) / (turnR + lx)) : -steerAngle;
       const fx = Math.sin(psi);
       const fz = Math.cos(psi);
       const qx = fz; // wheel's left direction (x, z) = (cos ψ, −sin ψ)
@@ -354,7 +372,7 @@ export class VehicleSim {
       const vl = cx * qx + cz * qz;
       const N = wh.load;
       const sens = 1 - p.loadSens * (N / Math.max(1, this.staticLoad[i]) - 1);
-      let mu = p.mu * e.grip[i] * clamp(sens, 0.7, 1.15);
+      let mu = p.mu * (own ? own.mu : 1) * e.grip[i] * clamp(sens, 0.7, 1.15);
       if (easy) mu *= front ? 1.12 : 1.22;
       const fmax = mu * N;
       const kf = 1 / m + (lz * fx - lx * fz) ** 2 / I;
@@ -364,7 +382,7 @@ export class VehicleSim {
       wh.locked = false;
       wh.spin = 0;
       wh.slide = 0;
-      const hand = c.handbrake && !front;
+      const hand = c.handbrake && this.hand[i];
       if (hand && !easy) {
         // locked wheel: slides the way it moves, no side grip of its own
         const sp = Math.hypot(vf, vl);
@@ -382,7 +400,8 @@ export class VehicleSim {
         let fl = -Math.sign(alpha) * fmax * lateralCurve(Math.abs(alpha) / p.peakSlip, p.slide);
         // longitudinal: drive, brakes, rolling resistance
         let fd = drive * this.driven[i] * tc;
-        let fb = (front ? brake * p.brakeFront : brake * (1 - p.brakeFront)) / (nW / 2) + e.rolling[i] * N;
+        // (own designs: every wheel brakes for the weight it carries right now)
+        let fb = (own ? (brake * N) / W : (front ? brake * p.brakeFront : brake * (1 - p.brakeFront)) / (nW / 2)) + e.rolling[i] * N;
         if (hand) fb += (p.handbrake / (nW / 2)) * 0.5; // easy: a strong pull on the rear brakes, but they keep rolling
         // friction circle
         const want = Math.hypot(fd, fl);
@@ -431,6 +450,16 @@ export class VehicleSim {
     }
     this.spinning = spinN ? spinSum / spinN : 0;
 
+    // ---- a propeller or a jet pushes the body, not the tyres
+    if (p.push) {
+      this.thrust += ((c.direction > 0 && u < e.cap ? clamp(c.throttle, 0, 1) * clamp(e.power, 0, 1) : 0) - this.thrust) * Math.min(1, hs * 1.6);
+      const at = clamp(u / 5, 0, p.push.length - 1.001);
+      const k = Math.floor(at);
+      u += ((p.push[k] + (p.push[k + 1] - p.push[k]) * (at - k)) * this.thrust * hs) / m;
+    }
+
+    if (p.vane && u > 3) w += clamp((p.vane * u * s) / I, -20, 20) * hs;
+
     // ---- drag, slope
     const sp = Math.hypot(u, s);
     if (sp > 1e-6) {
@@ -478,6 +507,31 @@ export class VehicleSim {
     this.yawRate = w;
   }
 
+  /** own designs: how the weight sits on the wheels while it speeds up, brakes and turns (a stiff frame on equal springs) */
+  private shareLoads(W: number): void {
+    const p = this.p;
+    const own = p.wheels!;
+    const n = own.length;
+    let mz = 0;
+    for (const w of own) mz += w.z / n;
+    let szz = 0;
+    let sxx = 0;
+    for (const w of own) {
+      szz += (w.z - mz) ** 2;
+      sxx += w.x * w.x;
+    }
+    const pitch = szz > 0.01 ? (p.mass * this.aLong * p.cgHeight) / szz : 0;
+    const roll = sxx > 0.01 ? (p.mass * this.aLat * p.cgHeight) / sxx : 0;
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const w = this.wheels[i];
+      w.load = own[i].load > 0 ? Math.max(0, W * own[i].load - pitch * (own[i].z - mz) - roll * own[i].x) : 0;
+      sum += w.load;
+    }
+    const k = sum > 0 ? W / sum : 0;
+    for (const w of this.wheels) w.load *= k;
+  }
+
   /** engine, clutch and gearbox for one step: the total drive force at the contact patches (N, + = forwards) */
   private engine(hs: number, u: number): number {
     const p = this.p;
@@ -501,7 +555,7 @@ export class VehicleSim {
       const top = dir > 0 ? Math.min(p.topSpeed * 1.02 * limp(power), this.env.cap) : Math.min(p.topSpeed * 0.3, 5.5);
       const along = u * dir;
       const fLaunch = p.mass * p.launch * power;
-      const pMax = fLaunch * p.topSpeed * (p.transmission === 'electric' ? 0.5 : 0.42);
+      const pMax = p.power !== undefined ? p.power * power : fLaunch * p.topSpeed * (p.transmission === 'electric' ? 0.5 : 0.42);
       let force = throttle * Math.min(fLaunch, pMax / Math.max(0.5, Math.abs(u)));
       if (along > top) force = 0;
       else if (along > top - 0.6) force *= (top - along) / 0.6;
@@ -644,6 +698,7 @@ function fitDrag(p: VehicleParams, classDrag: number): void {
  * per vehicle and tune.
  */
 export function tunedParams(def: PerfDef, mass?: number): VehicleParams | null {
+  if (def.vehicle?.params) return { ...def.vehicle.params };
   const p = vehicleParams(def, mass);
   if (!p) return null;
   const perf = perfOf(def);

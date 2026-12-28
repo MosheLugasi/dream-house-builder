@@ -8,6 +8,7 @@ import { useStore } from '../store/store';
 import { useVehicles } from '../store/vehicles';
 import { useDriveSettings } from '../store/driveSettings';
 import { Modal } from './Dialogs';
+import { MyVehicles } from './WorkshopHost';
 import { requestThumbnail } from './thumbnails';
 import './vehicle-picker.css';
 
@@ -29,16 +30,17 @@ function Thumb({ def, paint }: { def: FurnitureDef; paint?: string }) {
 }
 
 /** Choose a vehicle: in walk mode it appears next to you and you drive; elsewhere you click where to start. */
-function choose(def: FurnitureDef): void {
+const choose = (def: FurnitureDef): void => pick(def.id);
+function pick(id: string): void {
   const st = useStore.getState();
   const vehicles = useVehicles.getState();
   if (st.mode === 'walk') {
-    vehicles.summon(def.id);
+    vehicles.summon(id);
     return;
   }
   // on the neighborhood map (2D or 3D): click a place to start driving from
   if (st.mode !== 'site' && !(st.mode === 'view3d' && st.scope === 'site')) st.setMode('site');
-  vehicles.setPlacing(def.id);
+  vehicles.setPlacing(id);
 }
 
 /** "🚗 כלי רכב": every vehicle of the catalog, grouped, as big thumbnails (mouse and touch). */
@@ -113,6 +115,7 @@ export function VehiclePicker() {
               </button>
             </div>
           </div>
+          <MyVehicles disabled={mode === 'walk' && gameOn} onPick={(id) => pick(id)} />
           {sections.map((s) => (
             <section key={s.id} className="vp-section">
               <h3>

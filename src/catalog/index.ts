@@ -256,6 +256,12 @@ export const FURNITURE: FurnitureDef[] = RAW.map(wrap);
 
 const byId = new Map<string, FurnitureDef>(FURNITURE.map((f) => [f.id, f]));
 
+/** items that are not in the catalog's list but can be looked up by id (the vehicles of the player's own workshop) */
+let provider: ((id: string) => FurnitureDef | undefined) | null = null;
+export function provideFurniture(find: (id: string) => FurnitureDef | undefined): void {
+  provider = find;
+}
+
 export function getFurniture(id: string): FurnitureDef | undefined {
-  return byId.get(id);
+  return byId.get(id) ?? provider?.(id);
 }

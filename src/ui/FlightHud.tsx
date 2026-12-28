@@ -45,15 +45,17 @@ export function FlightHud() {
   const f = useFlight();
   if (!f.active) return null;
   const heli = f.kind === 'helicopter';
+  // (one of the player's own designs that is driven, over land and water: no wings, no power levels)
+  const ride = f.kind === 'ride';
   const headingDeg = ((((f.heading * 180) / Math.PI) % 360) + 360) % 360;
   const compass = COMPASS[Math.round(headingDeg / 45) % 8];
   const climb = Math.abs(f.climb) < 0.3 ? '—' : `${f.climb > 0 ? '▲' : '▼'} ${Math.abs(f.climb).toFixed(1)}`;
   return (
     <div className="flight-hud" dir="rtl">
       <div className="fh-dials" dir="ltr">
-        <Gauge className="fh-speed" value={f.speed} max={gaugeScale(f.top * 1.1)} unit="קמ״ש" size={92} title="מהירות אוויר" />
+        <Gauge className="fh-speed" value={f.speed} max={gaugeScale(f.top * 1.1)} unit="קמ״ש" size={92} title={ride ? 'מהירות' : 'מהירות אוויר'} />
         <Attitude pitch={f.pitch} bank={f.bank} />
-        <Gauge
+        {!ride && <Gauge
           className="fh-alt"
           value={Math.min(f.height, ALT_MAX)}
           max={ALT_MAX}
@@ -64,13 +66,13 @@ export function FlightHud() {
           unit="מ׳ גובה"
           size={92}
           title="גובה מעל הקרקע"
-        />
+        />}
       </div>
       <div className="fh-numbers">
-        <div>
+        {!ride && <div>
           <strong className="fh-small">{climb}</strong>
           <span>מ׳/שנ׳</span>
-        </div>
+        </div>}
         <div>
           <strong className="fh-small">
             <span className="fh-arrow" style={{ transform: `rotate(${headingDeg.toFixed(0)}deg)` }}>
@@ -81,7 +83,7 @@ export function FlightHud() {
           <span>כיוון</span>
         </div>
       </div>
-      <div className="fh-power">
+      {!ride && <div className="fh-power">
         <span className="fh-label">{heli ? 'עוצמה' : 'מנוע'}</span>
         {[0, 1, 2, 3, 4, 5].map((n) => (
           <button
@@ -93,9 +95,10 @@ export function FlightHud() {
             {n}
           </button>
         ))}
-      </div>
+      </div>}
       <div className="fh-status">
-        {f.autoLand && <span className="fh-warn">🛬 נחיתה אוטומטית…</span>}
+        {f.autoLand && <span className="fh-warn">{ride ? '🛑 עוצרים…' : '🛬 נחיתה אוטומטית…'}</span>}
+        {f.afloat && <span>🌊 על המים</span>}
         {!f.autoLand && f.stall > 0.6 && !f.onGround && <span className="fh-warn">⚠️ איטי מדי! ↑ אף למטה ועוד מנוע</span>}
         {f.damage > 0.05 && <span className="fh-damage">🔧 נזק {Math.round(f.damage * 100)}%</span>}
         {f.gear < 0.5 && !heli && <span>⚙️ גלגלים למעלה</span>}

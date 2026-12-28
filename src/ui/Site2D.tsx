@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { SiteView } from '../editor2d/SiteView';
 import { Icon } from './icons';
 import { VehiclesButton } from './VehiclePicker';
+import { WorkshopButton } from './WorkshopHost';
 
 export function Site2D({ active }: { active: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -35,6 +36,7 @@ export function Site2D({ active }: { active: boolean }) {
           <Icon name="fit" size={16} />
         </button>
         <VehiclesButton />
+        <WorkshopButton />
       </div>
     </div>
   );

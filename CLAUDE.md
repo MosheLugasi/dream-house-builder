@@ -99,6 +99,11 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
 - Tracing a real plan: picture in IndexedDB (`io/pictures.ts`, never in the project or the backup), `store/trace.ts` hooks into the plan
   view through `editor2d/underlay.ts`; walls are read out of the picture by the pure `model/trace/detect.ts`.
 - Panels at the bottom of the stage set the CSS variable `--dock` (their height) on `.stage`; the viewport ends above it (`ui/home.css`).
+- Vehicle workshop ("🛠️ בונים כלי"): a design is data (`src/craft/design.ts`, checked by `cleanDesign`), kept in this browser
+  (`craft/garage.ts`, localStorage), never in the project. One pure chain reads it: `shape.ts` (geometry) → `model.ts` (masses, wings, thrust)
+  → `analyse.ts` (what the mechanic says, one-tap fixes) and `sim.ts` (6-DOF flight / water / wheels) or `road.ts` (→ `physics/vehicleSim.ts`);
+  `pilot.ts` test-flies it. Editing operations are in `edit.ts` (pure), 3D in `craft/build/`, UI in `ui/workshop/` (lazy; own small renderer).
+  In the world a design is the catalog id `craft-…`: `await craftReady()` before summoning it or asking for its picture. Friends' files: `craft/file.ts`.
 - Neighbour missions: `src/game/missions/` (story in `list.ts`, pure rules in `machine.ts`, places resolved at runtime by
   kind with fallbacks in `places.ts`), runtime `render3d/Missions.ts`, journal `ui/MissionsHud.tsx`. Progress is the
   `missions` field of player progress (merged per mission across tabs), never the project.

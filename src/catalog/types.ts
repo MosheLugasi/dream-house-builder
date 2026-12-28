@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { AircraftSpec } from '../physics/flight';
+import type { VehicleParams } from '../physics/vehicleParams';
 
 /**
  * Furniture catalog contract.
@@ -296,6 +297,10 @@ export interface VehicleSpec {
   prompt: string;
   /** Optional sound character of the engine (default: from `kind`) */
   engine?: VehicleEngine;
+  /** Optional: driven on wheels, but pushed by a propeller or a jet (its sound) */
+  voice?: 'prop' | 'jet';
+  /** Optional: its emoji on the buttons (default: from `kind`) */
+  icon?: string;
   /**
    * Optional special equipment switched with Q while driving: emergency lights + siren (police,
    * ambulance, fire engine) or the ice-cream van's tune. The object animates its lamps through
@@ -308,6 +313,11 @@ export interface VehicleSpec {
   exitSide?: 1 | -1;
   /** Optional: can hop / jump (Space) like the bicycles (dirt bikes) */
   hop?: boolean;
+  /**
+   * Optional: the numbers of the driving simulation themselves instead of the class's (the player's own
+   * designs, `src/craft/road.ts`): used as they are, never fitted to a performance table.
+   */
+  params?: VehicleParams;
   /**
    * Optional: an aircraft (kind 'other'): flown by `render3d/flight/` with the flight model of
    * `physics/flight.ts` (arrows = pitch / roll, 1–5 = power, Z / X = yaw) instead of driven. The object
@@ -450,6 +460,8 @@ export interface WheelPart {
 
 export interface FurnitureDef {
   id: string;
+  /** Optional: which version of the item this is, when the same id can look different later (the player's own designs) */
+  rev?: string;
   /** Hebrew display name */
   name: string;
   category: FurnitureCategory;

@@ -20,6 +20,9 @@
  * levels become climb / descent rates, the cyclic brakes the drift when let go) and settle softly.
  */
 
+import type { CraftModel } from '../craft/model';
+import { stepCraft, type CraftState } from '../craft/sim';
+
 export type FlightAssist = 'easy' | 'realistic';
 
 export interface Vec3 {
@@ -90,7 +93,18 @@ export interface HeliSpec {
   climb: number;
 }
 
-export type AircraftSpec = PlaneSpec | HeliSpec;
+/**
+ * A player's own design (`src/craft/`): no table of numbers but the model worked out from its parts, moved by
+ * `craft/sim.ts`. `vMax`: about how fast it gets, m/s (the dial's range).
+ */
+export interface CraftSpec {
+  kind: 'craft';
+  mass: number;
+  vMax: number;
+  model: CraftModel;
+}
+
+export type AircraftSpec = PlaneSpec | HeliSpec | CraftSpec;
 
 export interface PlaneParams extends Required<Omit<PlaneSpec, 'floats' | 'retract' | 'aerobatic' | 'jet'>> {
   jet: boolean;
@@ -120,7 +134,7 @@ export interface HeliParams extends HeliSpec {
   spool: number;
 }
 
-export type FlightParams = PlaneParams | HeliParams;
+export type FlightParams = PlaneParams | HeliParams | CraftSpec;
 
 /** thrust left at speed v of a propeller (falls with speed) or a jet (nearly constant) */
 function thrustFactor(p: Pick<PlaneParams, 'jet' | 'vMax'>, v: number): number {
@@ -180,7 +194,7 @@ export function heliParams(s: HeliSpec): HeliParams {
 }
 
 export function flightParams(s: AircraftSpec): FlightParams {
-  return s.kind === 'plane' ? planeParams(s) : heliParams(s);
+  return s.kind === 'plane' ? planeParams(s) : s.kind === 'craft' ? s : heliParams(s);
 }
 
 // ---- small vector / quaternion helpers --------------------------------------------------------
@@ -313,6 +327,8 @@ export interface FlightState {
   heading: number;
   /** seconds since touchdown / lift-off */
   phaseT: number;
+  /** a player's own design: its engines, wheels and trim (`craft/sim.ts`) */
+  craft?: CraftState;
 }
 
 export function newFlightState(x: number, y: number, z: number, heading: number): FlightState {
@@ -346,6 +362,11 @@ export interface FlightWorld {
   ground(x: number, z: number, y: number): number;
   /** is there water at (x, z)? (floats land there, wheels splash and stop) */
   water?(x: number, z: number): boolean;
+  /** the water's surface at (x, z); `ground` is then its bed (players' own designs: they float or sink) */
+  level?(x: number, z: number): { level: number } | null;
+  /** grip and rolling resistance of the ground compared with asphalt, for tyres of that much tread (0…1) */
+  grip?(x: number, z: number, offroad: number): number;
+  rolling?(x: number, z: number, offroad: number): number;
 }
 
 export type FlightEventKind = 'liftoff' | 'touchdown' | 'bounce' | 'hard';
@@ -795,6 +816,7 @@ export function stepHeli(p: HeliParams, s: FlightState, c: FlightControls, world
 
 /** Advance any aircraft. */
 export function stepFlight(p: FlightParams, s: FlightState, c: FlightControls, world: FlightWorld, assist: FlightAssist, dt: number): FlightEvent | null {
+  if (p.kind === 'craft') return stepCraft(p.model, s, c, world, assist, dt);
   return p.kind === 'plane' ? stepPlane(p, s, c, world, assist, dt) : stepHeli(p, s, c, world, assist, dt);
 }
 
@@ -835,6 +857,7 @@ export function resetFlight(s: FlightState, x: number, y: number, z: number, hea
   s.stall = 0;
   s.phaseT = 0;
   s.gear = 1;
+  s.craft = undefined;
 }
 
 /** Vertical speed, m/s (+ = climbing) and height above what is below, m. */

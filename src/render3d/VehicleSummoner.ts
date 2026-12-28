@@ -32,7 +32,7 @@ export class VehicleSummoner {
     holder.name = id;
     holder.userData.itemId = id;
     // (its look: the far stand-in is shared by every summon of the same vehicle in the same colours)
-    holder.userData.farKey = `summoned:${def.id}:${colors ? JSON.stringify(colors) : ''}`;
+    holder.userData.farKey = `summoned:${def.id}:${def.rev ?? ''}:${colors ? JSON.stringify(colors) : ''}`;
     holder.rotation.order = 'YXZ';
     holder.position.set(spot.x, spot.y, spot.z);
     holder.rotation.y = spot.heading;
@@ -77,10 +77,13 @@ export class VehicleSummoner {
     }
     this.group.remove(c.v.holder);
     // shared geometry / materials stay (catalog caches); the lamps made for this vehicle go
+    const own = !!(c.v.holder.userData.body as THREE.Object3D | undefined)?.userData.craft;
     c.v.holder.traverse((o) => {
       const m = (o as THREE.Mesh).material;
       if (!m) return;
       for (const mat of Array.isArray(m) ? m : [m]) if (mat.userData.instanceOwned) mat.dispose();
+      // (a design of the player's own: its shapes are its alone, too)
+      if (own && !o.userData.sharedGeo) (o as THREE.Mesh).geometry.dispose();
     });
   }
 }

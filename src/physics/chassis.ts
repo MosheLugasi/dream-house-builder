@@ -68,11 +68,11 @@ export const SUSPENSION: Readonly<Record<string, { droop: number; bump: number; 
 };
 
 export class Chassis {
-  readonly loads = [0, 0, 0, 0];
-  readonly travel = [0, 0, 0, 0];
+  readonly loads: number[];
+  readonly travel: number[];
   contacts = 0;
-  private readonly points = Array.from({ length: 4 }, () => new Vector3());
-  private readonly normals = Array.from({ length: 4 }, () => new Vector3());
+  private readonly points: Vector3[];
+  private readonly normals: Vector3[];
   private readonly q = new Quaternion();
   private readonly up = new Vector3();
   private readonly ahead = new Vector3();
@@ -97,7 +97,12 @@ export class Chassis {
     frontZ: number,
   ) {
     const s = SUSPENSION[id];
-    this.zOffset = frontZ - p.a;
+    const wheels = p.wheels?.length ?? 4;
+    this.loads = new Array<number>(wheels).fill(0);
+    this.travel = new Array<number>(wheels).fill(0);
+    this.points = this.loads.map(() => new Vector3());
+    this.normals = this.loads.map(() => new Vector3());
+    this.zOffset = p.cgZ ?? frontZ - p.a;
     this.droop = s?.droop ?? clamp(p.wheelRadius * 0.38, 0.07, 0.19);
     this.bump = s?.bump ?? this.droop * 0.82;
     this.frequency = 2 * Math.PI * (s?.hz ?? p.springHz);
@@ -110,8 +115,8 @@ export class Chassis {
     collider.setCollisionGroups(this.originalGroups | GROUP.GROUND);
     const c = collider.translationWrtParent()!;
     const m = p.mass;
-    const pitch = m * ((p.a + p.b) ** 2 / 5 + p.cgHeight ** 2 / 3);
-    const roll = m * (p.track ** 2 / 7 + p.cgHeight ** 2 / 3);
+    const pitch = p.pitchInertia ?? m * ((p.a + p.b) ** 2 / 5 + p.cgHeight ** 2 / 3);
+    const roll = p.rollInertia ?? m * (p.track ** 2 / 7 + p.cgHeight ** 2 / 3);
     collider.setMassProperties(
       m,
       { x: -c.x, y: p.cgHeight - c.y, z: this.zOffset - c.z },
@@ -148,10 +153,12 @@ export class Chassis {
     const left = this.side.set(forward.z, 0, -forward.x);
     const easy = sim.env.easy;
     this.contacts = 0;
-    const radius = p.wheelRadius;
     const omega = this.frequency * (easy ? 1.12 : 1);
     const speed = lv.x * forward.x + lv.z * forward.z;
-    for (let i = 0; i < 4; i++) {
+    const n = this.loads.length;
+    for (let i = 0; i < n; i++) {
+      const own = p.wheels?.[i];
+      const radius = own?.r ?? p.wheelRadius;
       const wheel = sim.wheels[i],
         hub = this.points[i],
         normal = this.normals[i];
@@ -212,7 +219,7 @@ export class Chassis {
       hub.addScaledVector(up, compression).addScaledVector(normal, -radius);
       const velocity = b.velocityAtPoint(hub);
       const rate = clamp(-normal.dot(velocity), -6, 10);
-      const share = (i < 2 ? p.b : p.a) / (2 * (p.a + p.b));
+      const share = own ? Math.max(own.load, 0.35 / n) : (i < 2 ? p.b : p.a) / (2 * (p.a + p.b));
       const corner = p.mass * share;
       const spring = omega * omega * (compression + Math.max(0, compression - this.bump) * 3);
       const damper = 2 * omega * this.damping * rate * (rate < 0 ? 1.13 : 0.94);
@@ -227,16 +234,16 @@ export class Chassis {
       let sx = 0,
         sz = 0,
         turn = 0;
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < n; i++) {
         const jx = sim.jx[i],
           jz = sim.jz[i],
-          n = this.normals[i];
+          up = this.normals[i];
         sx += jx;
         sz += jz;
         turn += sim.wheels[i].z * jx - sim.wheels[i].x * jz;
         if (!this.loads[i]) continue;
         const j = this.impulse.copy(left).multiplyScalar(jx).addScaledVector(forward, jz);
-        j.addScaledVector(n, this.loads[i] * h - j.dot(n));
+        j.addScaledVector(up, this.loads[i] * h - j.dot(up));
         b.applyImpulseAtPoint(j, this.points[i], true);
       }
       // Only aero drag and the driver's stability aid remain after the tyre impulses.
@@ -249,6 +256,6 @@ export class Chassis {
         b.applyTorqueImpulse(torque, true);
       }
     } else sim.free(h);
-    for (let i = 0; i < 4; i++) sim.wheels[i].travel = this.travel[i];
+    for (let i = 0; i < n; i++) sim.wheels[i].travel = this.travel[i];
   }
 }

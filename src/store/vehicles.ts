@@ -16,6 +16,8 @@ export interface VehicleRequest {
   at: Vec2 | null;
   /** plan heading the vehicle should face (null = the walker's / camera's) */
   heading: number | null;
+  /** fresh from the workshop: it starts where there is room to try it (render3d/testGround.ts) */
+  test?: boolean;
   /** increases with every request (the engine handles each one once) */
   seq: number;
 }
@@ -32,6 +34,8 @@ interface VehicleMenuState {
   setPlacing(catalogId: string | null): void;
   /** ask for a vehicle (closes the picker, ends placing) */
   summon(catalogId: string, at?: Vec2 | null, heading?: number | null): void;
+  /** try a vehicle from the workshop */
+  test(catalogId: string): void;
   /** the engine took the request */
   done(seq: number): void;
 }
@@ -50,6 +54,7 @@ export const useVehicles = create<VehicleMenuState>((set, get) => ({
     const body = get().paints[catalogId];
     set({ request: { catalogId, at, heading, seq: ++seq, ...(body && { colors: { body } }) }, open: false, placing: null });
   },
+  test: (catalogId) => set({ request: { catalogId, at: null, heading: null, seq: ++seq, test: true }, open: false, placing: null }),
   done: (s) => {
     if (get().request?.seq === s) set({ request: null });
   },

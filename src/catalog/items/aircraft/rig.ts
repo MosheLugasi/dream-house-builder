@@ -68,7 +68,7 @@ export interface AircraftRuntime {
 
 let discTex: THREE.DataTexture | null = null;
 /** a blurred propeller / rotor disc: faint inside, a darker band where the blade tips run */
-function discTexture(): THREE.DataTexture {
+export function discTexture(): THREE.DataTexture {
   if (discTex) return discTex;
   const n = 64;
   const data = new Uint8Array(n * n * 4);

@@ -17,6 +17,21 @@ import type { FurnitureDef, VehicleSpec } from '../catalog/types';
 export type VehicleClass = 'car' | 'sport' | 'race' | 'kart' | 'suv' | 'van' | 'bus' | 'truck' | 'tractor' | 'quad' | 'moto' | 'cart';
 export type Drivetrain = 'fwd' | 'rwd' | 'awd';
 
+/** One wheel of a vehicle with any number of them (`VehicleParams.wheels`; the player's own designs). */
+export interface WheelParams {
+  /** from the centre of gravity, body frame (x = left), m */
+  x: number;
+  z: number;
+  r: number;
+  steer: boolean;
+  /** share of the drive force (all wheels: 1, or 0 without an engine) */
+  drive: number;
+  /** share of the weight it carries standing still (all wheels: 1) */
+  load: number;
+  /** its tyre's grip compared with `VehicleParams.mu` */
+  mu: number;
+}
+
 export interface VehicleParams {
   cls: VehicleClass;
   /** kg (the rigid body's mass when the physics knows the vehicle) */
@@ -100,12 +115,30 @@ export interface VehicleParams {
   twoWheels: boolean;
   /** largest lean of a two-wheeler, rad */
   maxLean: number;
+  // ---- the player's own designs (src/craft/road.ts) say more
+  /**
+   * Any number of wheels anywhere (instead of four on two axles). `b` is then the distance from the centre of
+   * gravity back to the axle that does not steer (negative: it is in front), `a` + `b` the wheelbase.
+   */
+  wheels?: ReadonlyArray<WheelParams>;
+  /** power at the wheels, W (variator, electric: instead of the class's estimate from `launch`) */
+  power?: number;
+  /** thrust of propellers or jets that push the vehicle along, N, every 5 m/s of speed */
+  push?: readonly number[];
+  /** how its sides and fins turn it back into the wind, N·m per (m/s)² and radian of slip (< 0: they turn it around) */
+  vane?: number;
+  /** the centre of gravity along the 3D model (+ = forward), m */
+  cgZ?: number;
+  /** moments of inertia about the sideways and the lengthways axis, kg·m² */
+  pitchInertia?: number;
+  rollInertia?: number;
 }
 
 /** Which class a catalog vehicle belongs to (null: bicycles, kick scooters and boards keep the simple model). */
 export function vehicleClass(def: PerfDef): VehicleClass | null {
   const v = def.vehicle;
   if (!v) return null;
+  if (v.params) return v.params.cls;
   switch (v.kind) {
     case 'bicycle':
     case 'scooter':
@@ -246,6 +279,7 @@ const G = 9.81;
 
 /** The class weight of a motor vehicle (kg, null = no class: bicycles, scooters, boards). */
 export function classMass(def: PerfDef): number | null {
+  if (def.vehicle?.params) return def.vehicle.params.mass;
   const cls = vehicleClass(def);
   return cls ? TUNE[cls].mass : null;
 }
@@ -403,6 +437,7 @@ export function limitOf(def: PerfDef): number {
 export function perfOf(def: PerfDef): VehiclePerf {
   const v = def.vehicle;
   if (!v) return { top: 0, to: [1, 1] };
+  if (v.params && !v.perf) return { top: v.params.topSpeed * 3.6, to: [v.params.target.speed * 3.6, v.params.target.time] };
   return v.perf ?? PERF[def.id] ?? classPerf(vehicleClass(def), v);
 }
 
@@ -430,6 +465,7 @@ export function vehicleParams(def: PerfDef, mass?: number): VehicleParams | null
   const cls = vehicleClass(def);
   const spec = def.vehicle;
   if (!cls || !spec) return null;
+  if (spec.params) return { ...spec.params };
   // Keep tyre and track geometry aligned with the visible wheels. The torque curve
   // is still calibrated by the simulator, not a manufacturer engine map.
   const { track: realTrack, ...own } = MODEL_TUNE[def.id] ?? {};

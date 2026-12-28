@@ -184,8 +184,9 @@ export class MotorDriver {
       l.part.spin.rotation.x += (airborne ? this.forwardOf(holder.rotation.y) / Math.max(0.05, l.part.radius) : w.omega * (this.p.wheelRadius / Math.max(0.05, l.part.radius))) * dt;
       if (l.part.steer) {
         const base = this.p.a + this.p.b;
-        l.part.steer.rotation.y = sprung && Math.abs(this.steer) > 1e-4 ?
-          -Math.atan(base / (base / Math.tan(this.steer) + w.x)) : -this.steer;
+        // (own designs may steer with any wheel: each points around the middle of the turn)
+        const reach = this.p.wheels ? w.z + this.p.b : base;
+        l.part.steer.rotation.y = sprung && Math.abs(this.steer) > 1e-4 ? -Math.atan(reach / (base / Math.tan(this.steer) + w.x)) : -this.steer;
       }
       l.node.position.y = l.baseY + (airborne && !sprung ? -0.04 : w.travel) - (!airborne && this.groundUnder(l.sim)==='sand' ? MATERIALS.sand.sink : 0);
     }

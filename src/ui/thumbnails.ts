@@ -82,7 +82,8 @@ export function registerThumbnail(id: string, build: () => THREE.Object3D, dir?:
 async function renderOne(id: string): Promise<string | null> {
   const c = await init();
   const extra = custom.get(id);
-  const [catalogId, body] = id.split('|paint=');
+  // ('…|rev=…': one version of a design of the player's own)
+  const [catalogId, body] = id.replace(/\|rev=\d+/, '').split('|paint=');
   const def = extra ? undefined : getFurniture(catalogId);
   if (!c || (!def && !extra)) return null;
   let obj: THREE.Object3D;
@@ -115,6 +116,13 @@ async function renderOne(id: string): Promise<string | null> {
   } finally {
     c.slot.clear();
     if (extra) obj.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    if (obj.userData.craft)
+      obj.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        if (!o.userData.sharedGeo) m.geometry.dispose();
+        if ((m.material as THREE.Material).userData.instanceOwned) (m.material as THREE.Material).dispose();
+      });
   }
 }
 

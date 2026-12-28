@@ -12,6 +12,7 @@ import { TopBar } from './TopBar';
 import { View3D } from './View3D';
 import { MiniGameHud } from './MiniGameHud';
 import { VehiclePicker } from './VehiclePicker';
+import { WorkshopHost } from './WorkshopHost';
 import { HomeDock } from './HomeDock';
 import { PhotoHud } from './PhotoHud';
 
@@ -103,6 +104,7 @@ export function App() {
       <Toasts />
       <MiniGameHud />
       <VehiclePicker />
+      <WorkshopHost />
       <PhotoHud />
     </div>
   );

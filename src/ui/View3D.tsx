@@ -7,6 +7,8 @@ import { holdDownloadsFor } from '../assets/loader';
 import { Icon } from './icons';
 import { TimeOfDayChips, WalkHUD } from './WalkHUD';
 import { VehiclesButton } from './VehiclePicker';
+import { WorkshopButton } from './WorkshopHost';
+import { useWorkshop } from '../store/workshop';
 import { PerfChip, PerfOverlay } from './PerfOverlay';
 import { usePerfOverlay } from '../store/perfOverlay';
 
@@ -80,6 +82,7 @@ function QualityChips() {
 }
 
 export function View3D({ active, onAvatar }: { active: boolean; onAvatar: () => void }) {
+  const covered = useWorkshop((w) => w.open);
   const hostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -130,9 +133,10 @@ export function View3D({ active, onAvatar }: { active: boolean; onAvatar: () => 
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
-    if (active) engine.start();
+    // (the workshop covers it: its picture stands still, and the computer works for the workshop alone)
+    if (active && !covered) engine.start();
     else engine.stop();
-  }, [active]);
+  }, [active, covered]);
 
   useEffect(
     () => () => {
@@ -183,6 +187,7 @@ export function View3D({ active, onAvatar }: { active: boolean; onAvatar: () => 
             </>
           )}
           {scope === 'site' && <VehiclesButton />}
+          {scope === 'site' && <WorkshopButton />}
           <TimeOfDayChips />
           <QualityChips />
           <PerfChip />

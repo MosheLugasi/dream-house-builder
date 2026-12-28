@@ -34,7 +34,11 @@ import {
   type FlightWorld,
   type Vec3,
 } from '../../physics/flight';
+import { newCraftState, powerOf } from '../../craft/sim';
+import { craftRigOf, type CraftRig } from '../../craft/build/rig';
+import { groundTraction, type GroundKind } from '../../physics/vehicleParams';
 import { aircraftOf, type AircraftMeta, type AircraftRuntime } from '../../catalog/items/aircraft/rig';
+import type { CraftModel } from '../../craft/model';
 import type { WalkBox, WalkVehicle, WalkWorld } from '../WalkController';
 import { surfaceTop } from '../walkSurfaces';
 import { audio } from '../../audio';
@@ -48,6 +52,12 @@ export interface FlightEnv {
   world(): WalkWorld;
   /** water at a plan point (floats land, wheels splash) */
   water(x: number, z: number): boolean;
+  /** the water there: its surface and depth (players' own designs swim or sink) */
+  waterAt?(x: number, z: number): { level: number; depth: number } | null;
+  /** what the ground is made of (their wheels) */
+  groundKind?(x: number, z: number): GroundKind;
+  /** is there a shore or a pier to step out onto? */
+  shore?(v: WalkVehicle): boolean;
   assist(): FlightAssist;
   shake(amount: number): void;
   particles(kind: 'smoke' | 'spark' | 'water' | 'steam', at: THREE.Vector3, count: number, spread: number): void;
@@ -77,6 +87,10 @@ export interface FlightHooks {
   hint(): string;
   action(): { label: string; icon: string; run: () => void } | null;
   repairAction(): { label: string; icon: string; run: () => void } | null;
+  /** turned over or sunk: put it back (also R) */
+  rescueAction(): { label: string; icon: string; run: () => void } | null;
+  /** it swims (a player's own design on the water): one gets out at the shore, as from a boat */
+  readonly afloat: boolean;
 }
 
 export function aircraftSpec(def: FurnitureDef | undefined): AircraftSpec | null {
@@ -153,6 +167,15 @@ export class FlightSystem implements FlightHooks {
   private tmp = new THREE.Vector3();
   private tmp2 = new THREE.Vector3();
   private q = new THREE.Quaternion();
+  /** a design of the player's own: its wheels, and the last place where it stood well on dry land */
+  private craftRig: CraftRig | null = null;
+  private safe: { x: number; y: number; z: number; heading: number } | null = null;
+  private safeT = 0;
+  private wakeT = 0;
+  private told = { drowned: false, over: false, shore: 0 };
+  /** the ground under the wheels, looked up now and then */
+  private kinds = new Map<number, GroundKind>();
+  private ponds = new Map<number, number>();
 
   constructor(private env: FlightEnv) {}
 
@@ -174,6 +197,21 @@ export class FlightSystem implements FlightHooks {
     return this.s;
   }
 
+  /** flies by its rotors: hovers, moves by tilting */
+  private get heli(): boolean {
+    const p = this.spec;
+    return p?.kind === 'helicopter' || (p?.kind === 'craft' && p.model.style === 'hover');
+  }
+
+  /** a design that is driven (over land and water), not flown */
+  private get rides(): boolean {
+    return this.spec?.kind === 'craft' && this.spec.model.style === 'drive';
+  }
+
+  get afloat(): boolean {
+    return (this.s?.craft?.wet ?? 0) > 0.02;
+  }
+
   mount(v: WalkVehicle): void {
     const spec = aircraftSpec(v.def)!;
     this.v = v;
@@ -191,7 +229,7 @@ export class FlightSystem implements FlightHooks {
     this.s.rpm = this.rig?.pose.rpm ?? 0;
     this.damage = this.damaged.get(v) ?? 0;
     this.controls = { pitch: 0, roll: 0, yaw: 0, power: 0, brake: false };
-    useFlight.getState().set({ active: true, kind: spec.kind, top: spec.vMax * 3.6, power: 0, autoLand: false, damage: this.damage, onGround: true });
+    useFlight.getState().set({ active: true, kind: this.rides ? 'ride' : this.heli ? 'helicopter' : 'plane', afloat: false, top: spec.vMax * 3.6, power: 0, autoLand: false, damage: this.damage, onGround: true });
     this.autoLanding = false;
     this.landedT = 0;
     this.outside = false;
@@ -199,6 +237,15 @@ export class FlightSystem implements FlightHooks {
     this.camInit = false;
     this.samples = this.sampleSpots(v.def);
     this.grid = null;
+    this.craftRig = null;
+    this.safe = null;
+    this.told = { drowned: false, over: false, shore: 0 };
+    this.kinds.clear();
+    this.ponds.clear();
+    if (spec.kind === 'craft') {
+      this.craftRig = craftRigOf(body);
+      this.s.craft = newCraftState(spec.model);
+    }
   }
 
   dismount(): void {
@@ -232,14 +279,21 @@ export class FlightSystem implements FlightHooks {
 
   canExit(): boolean {
     const s = this.s;
-    return !s || (s.onGround && Math.hypot(s.v.x, s.v.z) < 4);
+    if (!s) return true;
+    if (this.afloat && this.v && this.env.shore && !this.env.shore(this.v)) return false;
+    return s.onGround && Math.hypot(s.v.x, s.v.z) < 4;
   }
 
   autoLand(): void {
     if (!this.s || this.autoLanding) return;
+    if (this.afloat && this.s.onGround && !(this.v && this.env.shore?.(this.v))) {
+      this.env.toast('🏖️ כדי לרדת – שוטו אל החוף או אל המזח');
+      return;
+    }
     this.autoLanding = true;
     useFlight.getState().set({ autoLand: true });
-    this.env.toast(this.spec?.kind === 'helicopter' ? '🛬 נוחתים בעדינות…' : '🛬 טייס אוטומטי: נוחתים…');
+    if (this.rides) return;
+    this.env.toast(this.heli ? '🛬 נוחתים בעדינות…' : '🛬 טייס אוטומטי: נוחתים…');
   }
 
   key(code: string, repeat: boolean): boolean {
@@ -247,7 +301,7 @@ export class FlightSystem implements FlightHooks {
     const digit = /^(Digit|Numpad)([0-9])$/.exec(code);
     if (digit) {
       const n = Number(digit[2]);
-      if (!repeat && n <= 5) {
+      if (!repeat && n <= 5 && !this.rides) {
         st.setPower(n);
         if (this.autoLanding) this.cancelAutoLand();
       }
@@ -270,6 +324,16 @@ export class FlightSystem implements FlightHooks {
     const s = this.s;
     if (!s) return;
     const a = attitudeOf(s.q);
+    if (this.spec?.kind === 'craft' && (s.onGround || (s.craft?.drowned ?? 0) > 0)) {
+      // back on its wheels where it is; out of the water where it does not swim: where it last stood well
+      const lost = (s.craft?.drowned ?? 0) > 0 && this.safe;
+      const at = lost || { x: s.p.x, y: s.groundY, z: s.p.z, heading: s.heading };
+      resetFlight(s, at.x, at.y + 0.05, at.z, at.heading);
+      s.craft = newCraftState(this.spec.model);
+      s.groundY = at.y;
+      this.told.drowned = this.told.over = false;
+      return;
+    }
     if (s.onGround) {
       resetFlight(s, s.p.x, s.p.y, s.p.z, a.heading);
       s.rpm = this.rig?.pose.rpm ?? s.rpm;
@@ -280,8 +344,9 @@ export class FlightSystem implements FlightHooks {
     s.tilt.pitch = s.tilt.bank = 0;
     s.rate.x = s.rate.y = s.rate.z = 0;
     // keep going the way the nose points
-    const speed = Math.max(Math.hypot(s.v.x, s.v.y, s.v.z), this.params?.kind === 'plane' ? this.params.vStall * 1.3 : 0);
-    if (this.params?.kind === 'plane') {
+    const wings = this.params?.kind === 'plane' ? this.params.vStall : this.params?.kind === 'craft' && this.params.model.style === 'fly' ? powerOf(this.params.model).vStall : 0;
+    const speed = Math.max(Math.hypot(s.v.x, s.v.y, s.v.z), Number.isFinite(wings) ? wings * 1.3 : 0);
+    if (wings > 0) {
       s.v.x = Math.sin(a.heading) * speed;
       s.v.z = Math.cos(a.heading) * speed;
       s.v.y = 0;
@@ -301,15 +366,25 @@ export class FlightSystem implements FlightHooks {
     return this.damage > 0.04 ? { label: 'תיקון', icon: '🔧', run: () => this.repair() } : null;
   }
 
+  rescueAction(): { label: string; icon: string; run: () => void } | null {
+    const x = this.s?.craft;
+    return x && (x.drowned > 0 || x.over > 1) ? { label: 'חילוץ הכלי', icon: '🛟', run: () => this.level() } : null;
+  }
+
   action(): { label: string; icon: string; run: () => void } | null {
     if (!this.s) return null;
     if (this.canExit()) return null;
     if (this.autoLanding) return null;
+    if (this.rides) return this.afloat ? null : { label: 'לעצור ולרדת', icon: '🛑', run: () => this.autoLand() };
     return { label: 'נחיתה אוטומטית', icon: '🛬', run: () => this.autoLand() };
   }
 
   hint(): string {
-    const heli = this.spec?.kind === 'helicopter';
+    const heli = this.heli;
+    const st = this.s?.craft;
+    if (st?.drowned) return '💧 המנוע טבע! R – לחלץ את הכלי אל החוף';
+    if ((st?.over ?? 0) > 1) return '🙃 התהפכתם! R – להעמיד בחזרה';
+    if (this.rides) return `W/S ${this.afloat ? 'קדימה ואחורה' : 'גז ובלם'} · A/D היגוי · רווח בלם · R ייצוב · E לרדת`;
     if (this.autoLanding) return 'נוחתים לבד… (1–5 כדי לטוס בעצמכם)';
     if (heli) return '1–5 עוצמה (3 = ריחוף) · חצים: ↑ קדימה ↓ אחורה ←→ הצדה · Z/X סיבוב · E לרדת';
     return '1–5 מנוע · ↓ אף למעלה · ↑ אף למטה · ←→ הטיה · Z/X הגה כיוון · רווח בלמים · E לרדת';
@@ -363,6 +438,65 @@ export class FlightSystem implements FlightHooks {
     water: (x, z) => this.env.water(x, z),
   };
 
+  /** the world for the player's own designs: the bed of a lake is the ground, its water something to float on */
+  private readonly craftWorld: FlightWorld = {
+    ground: (x, z, y) => {
+      const wat = this.env.waterAt?.(x, z);
+      const w = this.env.world();
+      let g = w.groundAt(x, z);
+      if (wat) g = Math.min(g, wat.level - this.deep(x, z, wat));
+      const top = surfaceTop(w.surfaces, x, z, y + 0.1);
+      if (top && top.h > g) g = top.h;
+      const grid = this.grid;
+      if (grid)
+        for (const b of grid.at(x, z)) {
+          if (b.y1 > y + 0.1 || b.y1 <= g) continue;
+          if (this.inside(b, x, z, 0)) g = b.y1;
+        }
+      return g;
+    },
+    water: (x, z) => this.env.water(x, z),
+    level: (x, z) => this.env.waterAt?.(x, z) ?? null,
+    grip: (x, z, offroad) => groundTraction({ rolling: 1, offroad }, this.kindAt(x, z)).grip,
+    rolling: (x, z, offroad) => groundTraction({ rolling: 1, offroad }, this.kindAt(x, z)).rolling,
+  };
+
+  /** how deep the water is: a painted pond has no bed of its own, it shelves towards its banks */
+  private deep(x: number, z: number, wat: { level: number; depth: number }): number {
+    if (this.env.world().terrain?.waterAt(x, z)) return wat.depth;
+    const i = Math.floor(x * 2);
+    const j = Math.floor(z * 2);
+    const u = x * 2 - i;
+    const w = z * 2 - j;
+    const at = (a: number, b: number) => this.pond(a, b);
+    return Math.max(0.02, wat.depth * ((at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - w) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * w));
+  }
+
+  /** 0 at the bank … 1 two metres out, on a half-metre grid */
+  private pond(i: number, j: number): number {
+    const k = (i + 65536) * 262144 + (j + 65536);
+    let v = this.ponds.get(k);
+    if (v === undefined) {
+      let n = 0;
+      for (const r of [0.6, 1.4, 2.2]) for (let a = 0; a < 8; a++) if (this.env.waterAt?.(i / 2 + Math.cos((a * Math.PI) / 4) * r, j / 2 + Math.sin((a * Math.PI) / 4) * r)) n++;
+      v = this.env.waterAt?.(i / 2, j / 2) ? Math.max(0, n / 24 - 0.45) / 0.55 : 0;
+      if (this.ponds.size > 4000) this.ponds.clear();
+      this.ponds.set(k, v);
+    }
+    return v;
+  }
+
+  /** the kind of ground (remembered per metre: every wheel asks a few hundred times a second) */
+  private kindAt(x: number, z: number): GroundKind {
+    const k = (Math.floor(x) + 65536) * 131072 + (Math.floor(z) + 65536);
+    let g = this.kinds.get(k);
+    if (g === undefined) {
+      if (this.kinds.size > 400) this.kinds.clear();
+      this.kinds.set(k, (g = this.env.groundKind?.(x, z) ?? 'asphalt'));
+    }
+    return g;
+  }
+
   /** is a plan point inside a box (grown by `m`)? */
   private inside(b: Obstacle, x: number, z: number, m: number): boolean {
     const c = Math.cos(-b.rotation);
@@ -382,6 +516,13 @@ export class FlightSystem implements FlightHooks {
       return [v3(0, h / 2, d / 2), v3(0, h / 2, -d / 2), v3(w / 2, h / 2, 0), v3(-w / 2, h / 2, 0)];
     }
     const L = m.lights;
+    if (this.spec?.kind === 'craft') {
+      const b = this.spec.model.bounds;
+      const h = Math.min(m.size[1], b.bodyH) * 0.55;
+      const out = [v3(...L.left), v3(...L.right), v3(0, h, b.z0), v3(0, h, b.z1), v3(0, m.size[1] * 0.95, 0)];
+      for (const x of [b.bodyW / 2, -b.bodyW / 2]) for (const z of [0.42, 0, -0.42]) out.push(v3(x, h, z * this.spec.model.design.body.len));
+      return out;
+    }
     const out = [v3(...L.nose), v3(L.tail[0], L.tail[1] * 0.8, L.tail[2]), v3(...L.beacon), v3(0, m.size[1] * 0.45, 0)];
     const rotor = m.parts.rotor;
     if (rotor) {
@@ -402,7 +543,8 @@ export class FlightSystem implements FlightHooks {
     const env = this.env;
     let assist = env.assist();
     const st = useFlight.getState();
-    const heli = p.kind === 'helicopter';
+    const heli = this.heli;
+    const rides = this.rides;
     // ---- controls (keyboard: ramped, so a tap is a gentle nudge)
     const k = keys;
     const pitchIn = (k.has('ArrowDown') || k.has('KeyS') ? 1 : 0) - (k.has('ArrowUp') || k.has('KeyW') ? 1 : 0);
@@ -423,7 +565,10 @@ export class FlightSystem implements FlightHooks {
       else {
         c.roll = 0;
         c.yaw = 0;
-        if (heli) power = 1;
+        if (rides) {
+          c.pitch = 0;
+          c.brake = true;
+        } else if (heli) power = 1;
         else {
           const agl = s.p.y - s.groundY;
           power = s.onGround ? 0 : agl < 8 ? 1 : 2;
@@ -436,12 +581,13 @@ export class FlightSystem implements FlightHooks {
     // ---- turn back at the edge of the world
     const lim = env.bounds();
     const out = Math.abs(s.p.x) > lim || Math.abs(s.p.z) > lim;
-    if (out && !s.onGround) {
+    if (out && (!s.onGround || rides)) {
       if (!this.outside) env.toast('↩️ חוזרים לכיוון העיר');
       const a = attitudeOf(s.q);
       const want = Math.atan2(-s.p.x, -s.p.z);
       const err = wrap(want - a.heading);
-      if (heli) c.yaw = Math.max(-1, Math.min(1, -err * 2));
+      if (rides) c.roll = Math.max(-1, Math.min(1, -err * 2));
+      else if (heli) c.yaw = Math.max(-1, Math.min(1, -err * 2));
       else c.roll = Math.max(-0.8, Math.min(0.8, -err * 1.5)) - (a.bank * 0.5);
     }
     this.outside = out;
@@ -454,17 +600,18 @@ export class FlightSystem implements FlightHooks {
     const h = dt / n;
     let event: FlightEvent | null = null;
     for (let i = 0; i < n; i++) {
-      const e = stepFlight(p, s, c, this.flightWorld, assist, h);
+      const e = stepFlight(p, s, c, p.kind === 'craft' ? this.craftWorld : this.flightWorld, assist, h);
       if (e && (!event || e.kind !== 'liftoff')) event = e;
       this.collide(grid);
     }
     this.bumpT = Math.max(0, this.bumpT - dt);
     if (event) this.onEvent(event);
+    if (p.kind === 'craft') this.watchCraft(s, dt);
     // a take-off run: say when to pull (once a run)
-    if (!heli && s.onGround) {
+    if (!heli && !rides && s.onGround) {
       const ground = Math.hypot(s.v.x, s.v.z);
       if (ground < 3) this.rotateTold = false;
-      else if (!this.rotateTold && assist === 'realistic' && c.pitch < 0.3 && ground > p.vRotate) {
+      else if (!this.rotateTold && assist === 'realistic' && c.pitch < 0.3 && ground > (p.kind === 'craft' ? powerOf(p.model).vRotate : p.kind === 'plane' ? p.vRotate : Infinity)) {
         this.rotateTold = true;
         env.toast('⬇️ מהירות המראה! חץ למטה מרים את האף');
       }
@@ -474,6 +621,7 @@ export class FlightSystem implements FlightHooks {
     const holder = v.holder;
     holder.position.set(s.p.x, s.p.y, s.p.z);
     holder.quaternion.set(s.q.x, s.q.y, s.q.z, s.q.w);
+    if (s.craft) this.craftRig?.roll(s.craft);
     const agl = s.p.y - s.groundY;
     this.rig?.set({
       rpm: s.rpm,
@@ -482,7 +630,7 @@ export class FlightSystem implements FlightHooks {
       rudder: s.rudder,
       flaps: s.flaps,
       gear: s.gear,
-      running: s.rpm > 0.1 || power > 0,
+      running: rides ? true : s.rpm > 0.1 || power > 0,
       airborne: !s.onGround,
       landingLight: !s.onGround && agl < 120 && !heli ? true : heli && !s.onGround && agl < 40,
     });
@@ -508,8 +656,9 @@ export class FlightSystem implements FlightHooks {
       }
     }
     // ---- sound and HUD
-    const kindSound: 'prop' | 'jet' | 'rotor' = heli ? 'rotor' : p.jet ? 'jet' : 'prop';
-    audio.setVehicle({ kind: 'other', speed: Math.hypot(s.v.x, s.v.z), throttle: s.throttle, rpm: s.rpm, aircraft: kindSound, skid: 0 });
+    const kindSound: 'prop' | 'jet' | 'rotor' | undefined = p.kind === 'craft' ? this.craftVoice(p.model) : heli ? 'rotor' : p.kind === 'plane' && p.jet ? 'jet' : 'prop';
+    if (kindSound === undefined && p.kind === 'craft' && !p.model.thrusters.some((t) => t.design.kind !== 'pedals')) audio.setVehicle(null);
+    else audio.setVehicle({ kind: 'other', engine: kindSound ? undefined : v.def.vehicle!.engine, speed: Math.hypot(s.v.x, s.v.z), throttle: s.throttle, rpm: s.rpm, aircraft: kindSound, skid: 0 });
     this.hudT -= dt;
     if (this.hudT <= 0) {
       this.hudT = 0.1;
@@ -526,7 +675,53 @@ export class FlightSystem implements FlightHooks {
         onGround: s.onGround,
         gear: s.gear,
         damage: this.damage,
+        afloat: this.afloat,
       });
+    }
+  }
+
+  /** what the engines of a design sound like (undefined: as a car's or a boat's) */
+  private craftVoice(m: CraftModel): 'prop' | 'jet' | 'rotor' | undefined {
+    let best: 'prop' | 'jet' | 'rotor' | undefined;
+    let most = 0;
+    for (const t of m.thrusters) {
+      const d = t.design;
+      if (d.kind === 'pedals' || d.kw <= most) continue;
+      most = d.kw;
+      best = t.jet ? 'jet' : d.out === 'rotor' ? 'rotor' : d.out === 'prop' ? 'prop' : undefined;
+    }
+    return best;
+  }
+
+  /** a design of the player's own: spray, sinking, turning over, and the last good place on land */
+  private watchCraft(s: FlightState, dt: number): void {
+    const x = s.craft;
+    if (!x) return;
+    const speed = Math.hypot(s.v.x, s.v.z);
+    if (x.wet > 0.01 && speed > 1.2) {
+      this.wakeT -= dt;
+      if (this.wakeT <= 0) {
+        this.wakeT = 0.07;
+        const m = this.spec as { model: CraftModel };
+        const at = this.tmp.set(0, 0, -m.model.design.body.len * 0.45).applyQuaternion(this.q.set(s.q.x, s.q.y, s.q.z, s.q.w)).add(this.tmp2.set(s.p.x, s.p.y, s.p.z));
+        at.y = s.groundY + 0.05;
+        this.env.particles('water', at.clone(), Math.min(9, 1 + Math.round(speed * 0.5)), 0.3 + speed * 0.03);
+      }
+    }
+    if (x.drowned > 0 && !this.told.drowned) {
+      this.told.drowned = true;
+      this.env.toast('💧 בלופ… הכלי לא אטום, והמים כיבו את המנוע. R – לחלץ');
+      audio.play('splash', { volume: 0.8 });
+    }
+    if (x.over > 1 && !this.told.over) {
+      this.told.over = true;
+      this.env.toast('🙃 התהפכתם! R – להעמיד את הכלי בחזרה');
+    } else if (x.over === 0) this.told.over = false;
+    this.safeT -= dt;
+    if (this.safeT <= 0) {
+      this.safeT = 0.5;
+      const a = attitudeOf(s.q);
+      if (s.onGround && x.wet === 0 && !x.drowned && Math.abs(a.pitch) < 0.3 && Math.abs(a.bank) < 0.3 && !this.env.waterAt?.(s.p.x, s.p.z)) this.safe = { x: s.p.x, y: s.groundY, z: s.p.z, heading: a.heading };
     }
   }
 
@@ -536,13 +731,15 @@ export class FlightSystem implements FlightHooks {
     env.event?.({ ...e, aircraft: id });
     switch (e.kind) {
       case 'liftoff':
-        if (!this.airborneOnce) env.toast(this.spec?.kind === 'helicopter' ? '🚁 ממריאים!' : '🛫 המראה!');
+        if (this.rides) break;
+        if (!this.airborneOnce) env.toast(this.heli ? '🚁 ממריאים!' : '🛫 המראה!');
         this.airborneOnce = true;
         audio.play('whoosh', { volume: 0.4 });
         break;
       case 'touchdown':
-        if (this.airborneOnce && e.impact < 1.6) env.toast('🛬 נחיתה רכה! כל הכבוד ⭐');
-        audio.play('land', { volume: Math.min(1, 0.3 + e.impact * 0.2) });
+        if (this.airborneOnce && e.impact < 1.6) env.toast(this.afloat ? '🌊 נחיתה רכה על המים! כל הכבוד ⭐' : '🛬 נחיתה רכה! כל הכבוד ⭐');
+        if (this.afloat) audio.play('splash', { volume: Math.min(1, 0.3 + e.impact * 0.2) });
+        else audio.play('land', { volume: Math.min(1, 0.3 + e.impact * 0.2) });
         env.shake(Math.min(0.25, e.impact * 0.06));
         break;
       case 'bounce':
@@ -553,7 +750,7 @@ export class FlightSystem implements FlightHooks {
         audio.play('crunch', { volume: 0.8 });
         env.shake(0.65);
         this.hurt(0.25);
-        env.toast('😬 אוי! נחיתה קשה');
+        env.toast(this.rides ? '😬 אוי! חבטה חזקה' : '😬 אוי! נחיתה קשה');
         if (this.v) env.particles('spark', this.tmp.copy(this.v.holder.position).setY(this.v.holder.position.y + 0.3), 14, 1.2);
         break;
     }
@@ -684,12 +881,13 @@ export class FlightSystem implements FlightHooks {
     const cp = Math.cos(view.pitch);
     cam.position.set(pivot.x + Math.sin(view.yaw) * cp * dist, pivot.y + Math.sin(view.pitch) * dist, pivot.z + Math.cos(view.yaw) * cp * dist);
     // never under the ground
-    const g = this.env.world().groundAt(cam.position.x, cam.position.z) + 1.2;
+    const lake = this.env.waterAt?.(cam.position.x, cam.position.z);
+    const g = Math.max(this.env.world().groundAt(cam.position.x, cam.position.z) + 1.2, lake ? lake.level + 0.5 : -Infinity);
     if (cam.position.y < g) cam.position.y = g;
     // look a little ahead of the aircraft
     this.camLook.set(pivot.x + Math.sin(pathYaw) * dist * 0.25, pivot.y, pivot.z + Math.cos(pathYaw) * dist * 0.25);
     // the horizon tilts a little with the bank (aeroplanes)
-    const bank = this.spec?.kind === 'plane' && !s.onGround ? att.bank * 0.3 : 0;
+    const bank = !this.heli && !this.rides && !s.onGround ? att.bank * 0.3 : 0;
     const fwd = this.tmp2.subVectors(this.camLook, cam.position).normalize();
     this.camUp.set(0, 1, 0).applyAxisAngle(fwd, bank);
     cam.up.copy(this.camUp);
