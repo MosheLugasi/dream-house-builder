@@ -78,3 +78,12 @@ export function yawOfQuat(qx: number, qy: number, qz: number, qw: number): numbe
   // forward (local +Z) rotated: x = 2(xz + wy), z = 1 − 2(x² + y²)
   return Math.atan2(2 * (qx * qz + qw * qy), 1 - 2 * (qx * qx + qy * qy));
 }
+
+/**
+ * Coefficient of restitution of bodywork in a crash at a closing speed (m/s). Cars bounce off each other at
+ * walking pace (bumpers: ~0.35) and hardly at all at speed (56 km/h barrier tests: ~0.1), because
+ * the crumpled metal keeps the energy.
+ */
+export function crashBounce(speed: number): number {
+  return 0.06 + 0.32 * Math.exp(-Math.abs(speed) / 6.5);
+}

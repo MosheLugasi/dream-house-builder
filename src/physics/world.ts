@@ -13,7 +13,7 @@ import type { WalkBox, WalkWorld } from '../render3d/WalkController';
 import { surfaceTop } from '../render3d/walkSurfaces';
 import { pointInPolygon } from '../model/geom';
 import { CHUNK_N, TERRAIN_CHUNK, type TerrainField } from '../model/terrain/field';
-import { applyDrive, applySkid, forwardSpeed, yawOfQuat, type DriveIntent, type PlanarVelocity, type TyreModel } from './drive';
+import { applyDrive, applySkid, crashBounce, forwardSpeed, yawOfQuat, type DriveIntent, type PlanarVelocity, type TyreModel } from './drive';
 import { overlapDepth, projectBox, wallBox, type PlanBox } from './footprint';
 import { bodyGroups, GROUP, groups, physicsProfile, type PhysicsProfile, type PhysMaterial } from './profile';
 import type { ImpactEvent, ImpactKind, VehicleState, WalkerBody, WalkItem, WalkPhysics } from './types';
@@ -51,6 +51,11 @@ interface Rec {
   shellHit?: ShellImpact;
   refitted?: boolean;
   preY?: number;
+  /** sprung cars: pitch / roll rates (world x, z) before the solver */
+  preRx?: number;
+  preRz?: number;
+  /** restitution last set on the collider (`crashBounce`) */
+  bounce?: number;
   id: string;
   role: Role;
   def: FurnitureDef;
@@ -498,6 +503,8 @@ export class PhysicsWorld implements WalkPhysics {
       .setMass(Math.max(0.3, profile.mass))
       .setFriction(profile.friction)
       .setRestitution(profile.restitution)
+      // (bodywork decides how a crash bounces, whatever it hits: `crashBounce`)
+      .setRestitutionCombineRule(planar ? RAPIER.CoefficientCombineRule.Min : RAPIER.CoefficientCombineRule.Average)
       .setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS)
       // an impulse of ~1 m/s × mass within one step reports (sounds); anchored: a fraction of the break impulse
       .setContactForceEventThreshold(anchored ? profile.breakImpulse * 0.12 * 60 : Math.max(30, profile.mass * 1.2 * 60));
@@ -1161,7 +1168,11 @@ export class PhysicsWorld implements WalkPhysics {
         r.pre.vx = after.x;
         r.pre.vz = after.z;
         r.preY = after.y - 9.81 * h;
-        r.pre.w = b.angvel(this.sw).y;
+        const spin = b.angvel(this.sw);
+        r.pre.w = spin.y;
+        r.preRx = spin.x;
+        r.preRz = spin.z;
+        this.setBounce(r, Math.hypot(after.x, after.z));
         continue;
       }
       if (r.air) {
@@ -1182,6 +1193,7 @@ export class PhysicsWorld implements WalkPhysics {
       r.pre.vx = v.vx;
       r.pre.vz = v.vz;
       r.pre.w = v.w;
+      this.setBounce(r, Math.hypot(v.vx, v.vz));
       // planar bodies ride at their height (the driver's surfaces, or the ground under parked / traffic cars)
       const p = b.translation(this.sp);
       const want = r.driven || r.intent || r.air || r.sim ? r.y : ground ? ground(p.x, p.z) : p.y;
@@ -1191,6 +1203,57 @@ export class PhysicsWorld implements WalkPhysics {
         this.tv.z = p.z;
         b.setTranslation(this.tv, false);
       }
+    }
+  }
+
+  /** the faster a vehicle, the less of the crash its bodywork gives back */
+  private setBounce(r: Rec, speed: number): void {
+    const e = crashBounce(speed);
+    if (r.bounce !== undefined && Math.abs(r.bounce - e) < 0.01) return;
+    r.bounce = e;
+    r.collider.setRestitution(e);
+  }
+
+  /**
+   * What a sprung car runs into crushes its bodywork about level with its centre of mass: it is stopped or
+   * turned, but not levered up. The rigid box would climb over the edge of a low thing (its rounded lower edge
+   * is a ramp) or stand on its nose at a wall, so the lift and the pitch / roll the solver made there are
+   * held to what crash tests show (a hop of centimetres, a nose-dive of a few degrees).
+   * Landings, ramps, kerbs – anything that is ground – are left alone.
+   */
+  private holdDown(r: Rec): void {
+    const v = r.body.linvel(this.sv);
+    const w = r.body.angvel(this.sw);
+    const speed = Math.hypot(r.pre.vx, r.pre.vz);
+    const px = r.preRx ?? w.x;
+    const pz = r.preRz ?? w.z;
+    const lift = Math.max(r.preY ?? v.y, 0.25 + speed * 0.03);
+    const tilt = Math.max(Math.hypot(px, pz), 0.25 + speed * 0.03);
+    const rate = Math.hypot(w.x, w.z);
+    if (v.y <= lift && rate <= tilt) return;
+    let solid = 0;
+    let ground = 0;
+    this.world.contactPairsWith(r.collider, (c2) => {
+      const isGround = (c2.collisionGroups() >>> 16) & GROUP.GROUND;
+      this.world.contactPair(r.collider, c2, (m) => {
+        for (let i = 0; i < m.numContacts(); i++) {
+          if (isGround) ground += m.contactImpulse(i);
+          else solid += m.contactImpulse(i);
+        }
+      });
+    });
+    if (solid <= 0 || ground > solid) return;
+    if (v.y > lift) {
+      this.tv.x = v.x;
+      this.tv.y = lift;
+      this.tv.z = v.z;
+      r.body.setLinvel(this.tv, true);
+    }
+    if (rate > tilt) {
+      this.tv.x = (w.x * tilt) / rate;
+      this.tv.y = w.y;
+      this.tv.z = (w.z * tilt) / rate;
+      r.body.setAngvel(this.tv, true);
     }
   }
 
@@ -1217,12 +1280,43 @@ export class PhysicsWorld implements WalkPhysics {
           continue;
         }
         if (self.profile.planar || self.driven) continue; // vehicles are judged by their velocity change
+        if (other?.profile.planar) this.holdThrow(self, other);
         const dv = impulse / Math.max(0.5, self.profile.mass);
         if (dv < 1.2 || (self.hit && self.hit.dv >= dv)) continue;
         const p = self.body.translation();
         self.hit = this.event(self, other, otherCol, dv, impulse, p.x, p.y + self.profile.cy, p.z);
       }
     });
+  }
+
+  /**
+   * A vehicle knocks a thing away at about its own speed: metal and plastic crush, so it leaves hardly faster
+   * than the bumper, low, and tumbling no faster than the bumper passes it. (The solver sees rigid boxes: their
+   * corners under a bumper or against the road sent things metres up, or away at 1.5 times the car's speed.)
+   */
+  private holdThrow(r: Rec, by: Rec): void {
+    const speed = Math.hypot(by.pre.vx, by.pre.vz);
+    if (speed < 2) return;
+    const v = r.body.linvel(this.sv);
+    const w = r.body.angvel(this.sw);
+    const flat = Math.hypot(v.x, v.z);
+    const k = Math.min(1, (speed * 1.12 + 0.5) / Math.max(1e-6, flat));
+    // light things go higher (a cone: 4-5 m/s up at town speed) than a flower tub
+    const up = 0.6 + speed * (0.07 + 0.13 * Math.exp(-r.profile.mass / 25));
+    if (k < 1 || v.y > up) {
+      this.tv.x = v.x * k;
+      this.tv.y = Math.min(v.y, up);
+      this.tv.z = v.z * k;
+      r.body.setLinvel(this.tv, true);
+    }
+    const spin = Math.hypot(w.x, w.y, w.z);
+    const most = Math.min(5 + 9 * Math.exp(-r.profile.mass / 40), speed / Math.max(0.25, r.he.y + r.he.x));
+    if (spin > most) {
+      this.tv.x = (w.x * most) / spin;
+      this.tv.y = (w.y * most) / spin;
+      this.tv.z = (w.z * most) / spin;
+      r.body.setAngvel(this.tv, true);
+    }
   }
 
   /** anchored things hit hard enough topple; the hitter keeps part of its speed */
@@ -1287,7 +1381,13 @@ export class PhysicsWorld implements WalkPhysics {
       this.tv.x = hitter.pre.vx * keep;
       this.tv.y = 0;
       this.tv.z = hitter.pre.vz * keep;
+      if (hitter.chassis) this.tv.y = Math.min(0, hitter.preY ?? 0);
       hitter.body.setLinvel(this.tv, true);
+      // (nor does it keep the spin the solver gave it while the post still stood fast)
+      this.tv.x = hitter.chassis ? (hitter.preRx ?? 0) : 0;
+      this.tv.y = hitter.pre.w;
+      this.tv.z = hitter.chassis ? (hitter.preRz ?? 0) : 0;
+      hitter.body.setAngvel(this.tv, true);
       speed *= keep;
       const ev = this.event(hitter, r, r.collider.handle, Math.hypot(hitter.pre.vx, hitter.pre.vz) * (1 - keep), r.load, r.loadX, r.loadY, r.loadZ);
       ev.broke = true;
@@ -1331,6 +1431,7 @@ export class PhysicsWorld implements WalkPhysics {
   private collectHits(): void {
     for (const r of this.planar) {
       if (!r.enabled || r.body.isSleeping()) continue;
+      if (r.chassis) this.holdDown(r);
       const v = r.body.linvel(this.sv);
       const dv = Math.hypot(v.x - r.pre.vx, v.z - r.pre.vz, r.chassis ? v.y - (r.preY ?? v.y) : 0);
       if (dv < HIT_DV || (r.hit && r.hit.dv >= dv)) continue;
@@ -1391,13 +1492,13 @@ export class PhysicsWorld implements WalkPhysics {
         // a light thing (a bin pinned against a wall, a cone) never stops a car: it gets shoved aside
         const keep = Math.min(.97,r.profile.mass/(r.profile.mass+o.profile.mass*1.15));
         this.tv.x = r.pre.vx * keep;
-        this.tv.y = r.chassis ? v.y : 0;
+        this.tv.y = r.chassis ? Math.min(v.y, Math.max(0, r.preY ?? 0)) : 0;
         this.tv.z = r.pre.vz * keep;
         r.body.setLinvel(this.tv, true);
-        this.tv.x = 0;
+        this.tv.x = r.chassis ? (r.preRx ?? 0) : 0;
         this.tv.y = r.pre.w;
-        this.tv.z = 0;
-        if (!r.chassis) r.body.setAngvel(this.tv, true);
+        this.tv.z = r.chassis ? (r.preRz ?? 0) : 0;
+        r.body.setAngvel(this.tv, true);
         continue;
       }
       r.hit = this.event(r, other, otherCol, dv, dv * r.profile.mass, px, py, pz);
