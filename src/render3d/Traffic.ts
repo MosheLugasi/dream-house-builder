@@ -17,7 +17,8 @@ import { BLINK, HAZARD, LEFT, RIGHT } from '../physics/turnSignal';
 import { topSpeedOf } from '../physics/vehicleParams';
 import type { ImpactEvent, VehicleState, WalkPhysics } from '../physics/types';
 import { crossingDistance, followingLimit, stopLimit, threatens, walkPhase, type Crossing } from '../model/roads/priority';
-import { dodge, type Mover } from './drive/dodge';
+import type { Mover } from './drive/dodge';
+import { Nerves } from './drive/nerves';
 import { signalLamps, type SignalLamps } from './drive/signalLamps';
 import { budget } from './render/budget';
 import { NapGroup } from './render/napping';
@@ -144,6 +145,8 @@ interface Walker {
   animTime?: number;
   /** a driver who lent the player their car (removed again when walk mode ends) */
   lent?: boolean;
+  /** shaken by a vehicle or a runner that came too close (made when it first happens) */
+  nerves?: Nerves;
 }
 
 const CAR_COLORS = ['#c0392b', '#2f6f9f', '#e9e4d8', '#3d4a52', '#d9a441', '#5e8c6a', '#8e5aa8'];
@@ -1263,7 +1266,10 @@ export class Traffic {
           w.pos = { x: P[at * 3], y: P[at * 3 + 1] };
         }
       }
-      if (w.pause > 0) w.pause -= dt;
+      const shaken = w.nerves?.update(w.pos, dt) ?? null;
+      if (w.nerves?.busy) {
+        if (shaken !== null) w.heading += wrap(shaken - w.heading) * Math.min(1, dt * 7);
+      } else if (w.pause > 0) w.pause -= dt;
       else if (w.to >= 0) {
         const tx = P[w.to * 3];
         const ty = P[w.to * 3 + 1];
@@ -1294,10 +1300,26 @@ export class Traffic {
         }
       }
       // the player's vehicle coming: a quick step aside (kid-friendly: nobody is ever run over)
-      if (mover && toMe < 20 && Math.abs(walker.y - this.walkerY(w)) < 1.7 && dodge(w.pos, mover, dt, dodgeStep)) {
-        w.pos.x += dodgeStep.x;
-        w.pos.y += dodgeStep.y;
-        speed = Math.max(speed, 2.5);
+      if (toMe < (mover ? 45 : 1.5) && Math.abs(walker.y - this.walkerY(w)) < 1.7) {
+        const nerves = (w.nerves ??= new Nerves());
+        let moved = nerves.busy;
+        if (mover) {
+          if (nerves.shy(w.pos, mover, dt, dodgeStep)) {
+            w.pos.x += dodgeStep.x;
+            w.pos.y += dodgeStep.y;
+            speed = Math.max(speed, 2.5);
+            moved = true;
+          }
+        } else if (!walker.busy) {
+          // on foot: people are no ghosts – both give way, a runner makes them stagger
+          const back = nerves.bump(w.pos, me, walker.velocity, dt);
+          if (back) {
+            walker.nudge(back.x, back.y);
+            moved = true;
+          }
+        }
+        // (not through a fence or a wall)
+        if (moved) walker.collide(w.pos, 0.22, this.walkerY(w));
       }
       w.character.root.position.set(w.pos.x, this.walkerY(w), w.pos.y);
       w.character.root.rotation.y = w.heading;
@@ -1306,7 +1328,8 @@ export class Traffic {
       w.character.root.visible = visible;
       w.animTime = visible ? (w.animTime ?? 0) + dt : 0;
       if (visible && (toMe < fullAnim || w.animTime >= farStep)) {
-        w.character.update(w.animTime, speed);
+        const action = w.nerves?.action;
+        w.character.update(w.animTime, speed, action && { action });
         w.animTime = 0;
       }
     }

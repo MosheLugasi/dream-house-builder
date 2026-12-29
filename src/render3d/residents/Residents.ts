@@ -22,6 +22,7 @@ import { levelElevation, toLocal, toSite, type Building, type Vec2 } from '../..
 import { useFestive } from '../../store/festive';
 import { useStore } from '../../store/store';
 import type { RideRuntime } from '../../catalog/types';
+import { shoulder } from '../drive/nerves';
 import { Character } from '../Character';
 import type { Activity, Pose, Prop } from '../characterTypes';
 import { budget } from '../render/budget';
@@ -854,6 +855,11 @@ export class Residents {
         p.ch.update(p.lag, p.state === 'move' ? p.speed : 0);
         p.lag = 0;
       }
+    }
+    // (nobody walks through them: a soft shoulder, see nerves.ts)
+    if (d < 0.5 && !w.busy && !storey && Math.abs(p.h - w.feetY) < 1 && p.ch.getPose() === 'stand') {
+      const back = shoulder(p, w.pos, dt);
+      if (back) w.nudge(back.x, back.y);
     }
     const head = p.h + (p.ch.getPose() === 'lie' ? p.spot?.seatHeight ?? 0.5 : p.ch.getPose() === 'sit' ? (p.spot?.seatHeight ?? 0.45) + p.ch.stats.height * 0.55 : p.ch.stats.height) + p.ch.lift;
     p.icon.visible = root.visible && p.state === 'do' && !!p.spot && !p.bubble && !storey && d < 9;

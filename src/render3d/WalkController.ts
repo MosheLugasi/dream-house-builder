@@ -313,6 +313,9 @@ export function collideCircle(world: WalkWorld, pos: Vec2, radius: number, y: nu
 }
 const WALK_SPEED = 1.9;
 const RUN_SPEED = 3.8;
+/** how hard the legs push off / turn and how hard they brake, m/s² (a sprinter starts with ~9) */
+const LEGS = 13;
+const BRAKES = 17;
 
 export const emptyWorld = (): WalkWorld => ({
   walls: [],
@@ -697,6 +700,19 @@ export class WalkController {
   /** Push some other moving body (a neighbour, a toy) out of walls and furniture. */
   collide(pos: Vec2, radius: number, y: number, ignoreBox?: string): void {
     collideCircle(this.world, pos, radius, y, ignoreBox);
+  }
+
+  /** sitting, driving or doing something: nobody walks into them */
+  get busy(): boolean {
+    return !!this.vehicle || !!this.seat || !!this.occupation;
+  }
+
+  /** Somebody else's shoulder: the walker gives way a little (never into a wall). */
+  nudge(dx: number, dy: number): void {
+    if (this.busy) return;
+    this.pos.x += dx;
+    this.pos.y += dy;
+    this.resolveCollisions(this.pos, RADIUS);
   }
 
   /** inside a room of some building (not out in a garden or on the street) */
@@ -1691,8 +1707,8 @@ export class WalkController {
   private stepPhysics(dt: number): void {
     if (this.stepped || !this.physics) return;
     this.stepped = true;
-    const busy = !!this.vehicle || !!this.seat || !!this.occupation;
-    this.physics.step(dt, { x: this.pos.x, y: this.y + this.jumpLift, z: this.pos.y, active: !busy });
+    this.physics.wetness = this.wetness;
+    this.physics.step(dt, { x: this.pos.x, y: this.y + this.jumpLift, z: this.pos.y, active: !this.busy });
   }
 
   /** A crash shakes the camera a little (0..1). */
@@ -2138,7 +2154,9 @@ export class WalkController {
       if (wantsMove && this.seat) this.standUp();
       const surface = !this.seat && this.y - this.world.groundAt(this.pos.x, this.pos.y) < 0.3 && (wantsMove || this.speed>.08) ? this.groundKind?.(this.pos.x,this.pos.y) : undefined;
       const sliding=surface==='ice' && !this.airborne;
-      if ((wantsMove || sliding) && !this.seat) {
+      // a body in motion takes a step or two to stop
+      const gliding = !wantsMove && !this.airborne && Math.hypot(this.velocity.x, this.velocity.y) > 0.25;
+      if ((wantsMove || sliding || gliding) && !this.seat) {
         const rx = -fy;
         const ry = fx;
         let mx = fx * fwd + rx * strafe;
@@ -2151,7 +2169,9 @@ export class WalkController {
         // uphill is slower (the hills of the open country)
         const grade = this.floorCtx || this.jumpLift > 0 ? 0 : this.terrainSlope(this.pos.x, this.pos.y, mx, my);
         const climb = grade > 0 ? Math.max(0.42, 1 - grade * 0.55) : 1;
-        this.speed += (target * (surface==='sand'?.71:surface==='grass'?.93:1) * climb * (1 - 0.56 * brush) - this.speed) * Math.min(1, dt * 8);
+        // shoving something along takes strength (`pushing`: its friction, N)
+        const load = 1 - Math.min(0.62, (this.physics?.pushing ?? 0) / 420);
+        const goal = target * (surface==='sand'?.71:surface==='grass'?.93:1) * climb * load * (1 - 0.56 * brush);
         // Reversing at speed on ice, as opposed to simply coasting.
         const braking = sliding && wantsMove ? -(mx * this.velocity.x + my * this.velocity.y) : 0;
         const prev = { ...this.pos };
@@ -2164,8 +2184,22 @@ export class WalkController {
           this.speed=Math.hypot(vx,vy);
           if(!wantsMove){mx=vx;my=vy}
         }else{
-          this.pos.x += mx * this.speed * dt;
-          this.pos.y += my * this.speed * dt;
+          // legs push off and brake with so much force and no more: no instant top speed, turn or stop
+          const wx = wantsMove ? mx * goal : 0;
+          const wy = wantsMove ? my * goal : 0;
+          const dx = wx - this.velocity.x;
+          const dy = wy - this.velocity.y;
+          const change = Math.hypot(dx, dy);
+          const k = change > 1e-6 ? Math.min(1, ((wantsMove ? LEGS : BRAKES) * dt) / change) : 1;
+          const vx = this.velocity.x + dx * k;
+          const vy = this.velocity.y + dy * k;
+          this.speed = Math.hypot(vx, vy);
+          this.pos.x += vx * dt;
+          this.pos.y += vy * dt;
+          if (gliding && this.speed > 1e-3) {
+            mx = vx / this.speed;
+            my = vy / this.speed;
+          }
         }
         this.resolveCollisions(this.pos, RADIUS);
         this.blockBySurfaces(prev, mx, my);
