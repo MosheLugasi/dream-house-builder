@@ -431,6 +431,8 @@ export interface PhysicsSpec {
   restitution?: number;
   /** 0..1.5 */
   friction?: number;
+  /** stands on castors or wheels: rolling resistance as a share of its weight (0.03 good wheels … 0.12 castors on a carpet) */
+  rolls?: number;
   /** what it sounds / sparkles like when hit */
   material?: 'metal' | 'wood' | 'plastic' | 'stone' | 'soft' | 'glass' | 'rubber' | 'fabric' | 'concrete';
 }
