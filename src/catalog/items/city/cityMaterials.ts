@@ -860,6 +860,14 @@ export const CM = {
   paint(): THREE.MeshStandardMaterial {
     return plain('paint', () => new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.3, metalness: 0.45, envMapIntensity: 1.2 }));
   },
+  /** rubber, plastic, lamps, number plates of parked cars: one material, coloured per vertex */
+  carParts(): THREE.MeshStandardMaterial {
+    return plain('carparts', () => new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.55, metalness: 0 }));
+  },
+  /** car windows: they only mirror what is round them (a tenth of its light, like dark glass) */
+  carGlass(): THREE.MeshStandardMaterial {
+    return plain('carglass', () => new THREE.MeshStandardMaterial({ color: '#56626a', roughness: 0.05, metalness: 1, envMapIntensity: 1.1 }));
+  },
   /** smoked glass of balcony railings / canopies: opaque, so that it can be batched; it reads as glass by its reflection */
   railGlass(): THREE.MeshStandardMaterial {
     return plain('railglass', () => new THREE.MeshStandardMaterial({ color: '#30404a', roughness: 0.06, metalness: 0.55, envMapIntensity: 1.3 }));

@@ -175,6 +175,39 @@ export class CityMesh {
     else b.idx.push3(i, i + 2, i + 3);
   }
 
+  /**
+   * A curved sheet: `at(i, j)` gives point and outward normal of a grid of (cols + 1) × (rows + 1) corners.
+   * Quads that shrink to nothing are left out; the winding follows the normals. UVs in meters (z, y).
+   */
+  sheet(b: Bucket, cols: number, rows: number, at: (i: number, j: number) => { p: V3; n: V3 }, extra?: Record<string, number[]>): void {
+    const first = b.pos.length / 3;
+    const pts: V3[] = [];
+    const nrm: V3[] = [];
+    for (let j = 0; j <= rows; j++) {
+      for (let i = 0; i <= cols; i++) {
+        const { p, n } = at(i, j);
+        pts.push(p);
+        nrm.push(n);
+        this.vert(b, p[0], p[1], p[2], n, p[2], p[1], extra);
+      }
+    }
+    const tri = (i: number, j: number, k: number): void => {
+      const f = vcross(vsub(pts[j], pts[i]), vsub(pts[k], pts[i]));
+      if (vdot(f, f) < 1e-12) return;
+      const out = vdot(f, nrm[i]) + vdot(f, nrm[j]) + vdot(f, nrm[k]);
+      if (out >= 0) b.idx.push3(first + i, first + j, first + k);
+      else b.idx.push3(first + i, first + k, first + j);
+    };
+    const w = cols + 1;
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const k = j * w + i;
+        tri(k, k + 1, k + w + 1);
+        tri(k, k + w + 1, k + w);
+      }
+    }
+  }
+
   /** A rectangle on a side's plane: x0..x1 along it, y0..y1 up, `depth` out of the face. UVs in meters. */
   sideRect(b: Bucket, s: Side, x0: number, x1: number, y0: number, y1: number, depth = 0, uv?: [number, number, number, number], extra?: Record<string, number[]>): void {
     if (x1 - x0 < 1e-4 || y1 - y0 < 1e-4) return;
