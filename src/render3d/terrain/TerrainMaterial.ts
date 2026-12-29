@@ -30,12 +30,18 @@ export class TerrainMaterial {
     terrainScale: { value: TERRAIN_LAYER_FINISHES.map(() => new THREE.Vector2(0.5, 0.5)) },
     terrainTint: { value: TERRAIN_LAYER_FINISHES.map(() => new THREE.Color(1, 1, 1)) },
     terrainRough: { value: ROUGH.slice() },
+    /** 1: the ground near the eye has a relief (three more texture reads per pixel: not on weaker computers) */
+    terrainRelief: { value: 1 },
     finishMacroMap: { value: null as THREE.Texture | null },
     finishMacroScale: { value: new THREE.Vector4(0.4, 0.4, 0.17, 0.17) },
     finishMacroParams: { value: new THREE.Vector2(0.2, 0) },
     finishMacroTint: { value: new THREE.Color(1, 1, 1) },
   };
   private ground = '';
+
+  setRelief(on: boolean): void {
+    this.uniforms.terrainRelief.value = on ? 1 : 0;
+  }
 
   constructor() {
     const data = new Uint8Array(RES * RES * 4 * TERRAIN_LAYER_FINISHES.length).fill(128);
@@ -76,6 +82,7 @@ if ( skirt.x > 0.5 ) {
 varying vec4 vSplatB;
 varying vec2 vTerrainXZ;
 varying vec2 vGround;
+uniform float terrainRelief;
 uniform mediump sampler2DArray terrainLayers;
 uniform vec2 terrainScale[7];
 uniform vec3 terrainTint[7];
@@ -104,7 +111,8 @@ int terrainTop = -1;
   // out in the open nobody mows or waters: patches of dry grass, duller and darker greens, all by how wild
   // the land is (0 along the town, where this ground meets the plain lawn)
   float wild = vGround.x;
-  float fm3 = texture2D( finishMacroMap, vTerrainXZ / 71.0 + 0.13 ).r;
+  // (slow waves across each other instead of one more texture read)
+  float fm3 = 0.5 + 0.13 * ( sin( vTerrainXZ.x * 0.047 + 2.1 * sin( vTerrainXZ.y * 0.031 ) ) + sin( vTerrainXZ.y * 0.059 + 1.7 * sin( vTerrainXZ.x * 0.023 + 1.3 ) ) );
   float parched = wild * 0.78 * smoothstep( 0.43, 0.62, fm3 * 0.62 + fm2 * 0.38 );
   vec4 wA = vSplatA;
   vec4 wB = vSplatB;
@@ -156,7 +164,7 @@ normal = normalize( mix( normal, nonPerturbedNormal, clamp( terrainOther, 0.0, 1
 // near the eye the main surface gets a relief of its own (leaves, pebbles, ripples in the sand: the
 // brightness of its picture as a height, two more reads of the same array)
 float terrainNear = 1.0 - smoothstep( 9.0, 30.0, vViewPosition.z );
-if ( terrainTop >= 0 && terrainNear > 0.01 ) {
+if ( terrainRelief > 0.5 && terrainTop >= 0 && terrainNear > 0.01 ) {
   vec2 tu = vTerrainXZ * terrainScale[ terrainTop ];
   float tl = float( terrainTop );
   const float te = 1.6 / ${RES}.0;
@@ -168,7 +176,7 @@ if ( terrainTop >= 0 && terrainNear > 0.01 ) {
 }`,
           );
     };
-    m.customProgramCacheKey = () => 'terrain-splat-4';
+    m.customProgramCacheKey = () => 'terrain-splat-5';
     this.material = m;
     if (hasDom) {
       const c = document.createElement('canvas');

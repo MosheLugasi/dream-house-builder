@@ -164,9 +164,10 @@ export class TerrainView {
     this.forest.setRanges(FOREST_RANGES[q]);
   }
 
-  /** How much of the wild grass and flowers near the camera is drawn (automatic quality too; nothing recompiles). */
+  /** How much of the wild grass and flowers near the camera is drawn, and with it the ground's relief (automatic quality too; nothing recompiles). */
   setMeadow(level: MeadowLevel): void {
     this.meadow.setLevel(level);
+    this.mat.setRelief(level > 1);
   }
 
   /** Switch to another terrain (null: none). Cheap when it is the same field. */
