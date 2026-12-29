@@ -93,7 +93,7 @@ describe('water', () => {
       car.position.set(st.x, st.y, st.z);
       if (st.chassis) car.quaternion.copy(st.chassis.rotation);
     }
-    expect(Math.hypot(st.vx, st.vz)).toBeLessThan(5.5); // (was: on along the bottom at road speed)
+    expect(Math.hypot(st.vx, st.vz)).toBeLessThan(5.5);
     k.physics.dispose();
   });
 });

@@ -30,7 +30,7 @@ describe('balls', () => {
   it('bounce as high as the rules of their games ask', () => {
     const soccer = rebound('ball-soccer', 0.11, 2);
     expect(soccer).toBeGreaterThan(1.15); // (FIFA: 1.25–1.55 m on steel)
-    expect(soccer).toBeLessThan(1.55); // (was 0.74 m)
+    expect(soccer).toBeLessThan(1.55); // (was 0.76 m)
     const basket = rebound('ball-basketball', 0.12, 1.8);
     expect(basket).toBeGreaterThan(1.1); // (FIBA: 1.2–1.4 m)
     expect(basket).toBeLessThan(1.4);
