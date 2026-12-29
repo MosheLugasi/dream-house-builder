@@ -104,6 +104,10 @@ export interface WalkPhysics {
   park(id: string): void;
   /** ids of light props the walker shoves (they do not block it) */
   readonly pushable: ReadonlySet<string>;
+  /** friction (N) of the things the walker is shoving along right now: what it takes to keep them moving */
+  readonly pushing?: number;
+  /** the streets are wet, 0..1: things slide further on them */
+  wetness?: number;
   /** the item was moved away (> 30 cm) or knocked over by the simulation (its seats are gone for now) */
   isDisplaced(id: string): boolean;
   readonly impacts: Set<(e: ImpactEvent) => void>;

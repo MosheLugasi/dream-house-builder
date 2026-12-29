@@ -14,7 +14,8 @@ import { useMiniGame } from '../game/minigames/store';
 import type { Activity, Prop } from './Character';
 import { Particles, Screens, TV_CHANNELS, type Channel } from './fx';
 import { collideCircle, RADIUS, type Occupation, type OccupationFrame, type WalkController, type WalkWorld } from './WalkController';
-import { dodge } from './drive/dodge';
+import { dodge, type Mover } from './drive/dodge';
+import { ballSpec, bounceOff, stepBall, type Ball, type BallGround } from '../physics/ball';
 import { lap, stamp } from './render/frameStats';
 import { budget } from './render/budget';
 
@@ -74,11 +75,10 @@ interface PetState {
   farT?: number;
 }
 
-interface BallState {
+interface BallState extends Ball {
   floor: number;
-  p: THREE.Vector3;
-  v: THREE.Vector3;
-  r: number;
+  /** the last dry place it was at: what falls into a lake drifts back there */
+  shore?: { x: number; z: number };
 }
 
 interface FishState {
@@ -216,6 +216,7 @@ export const INSTRUMENT_KEYS = { piano: PIANO_KEYS, guitar: GUITAR_CHORDS, drums
 const tmpV = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
 const dodgeStep = { x: 0, y: 0 };
+const ballGround: BallGround = { h: 0, material: 'tile' };
 const AX = new THREE.Vector3(1, 0, 0);
 const AY = new THREE.Vector3(0, 1, 0);
 const AZ = new THREE.Vector3(0, 0, 1);
@@ -520,7 +521,7 @@ export class Interactions {
     }
     if (has(def, 'ball')) {
       const r = inst.size.w / 2;
-      inst.ball = { floor: pose.floor, p: new THREE.Vector3(pose.x, pose.floor + inst.item.elevation + r, pose.y), v: new THREE.Vector3(), r };
+      inst.ball = { floor: pose.floor, p: new THREE.Vector3(pose.x, pose.floor + inst.item.elevation + r, pose.y), v: new THREE.Vector3(), r, spec: ballSpec(def.id), roll: { x: 0, z: 0 } };
     }
   }
 
@@ -1908,40 +1909,69 @@ export class Interactions {
   }
 
   private stepBall(b: BallState, dt: number, ignore: string | undefined, obj: THREE.Object3D | null, holderRotY: number): void {
-    const g = 9.8;
-    b.v.y -= g * dt;
-    b.p.addScaledVector(b.v, dt);
-    const floor = b.floor + b.r;
-    if (b.p.y < floor) {
-      b.p.y = floor;
-      if (b.v.y < -1.2) sound.sfx('bounce', Math.min(1, -b.v.y / 8));
-      b.v.y = -b.v.y * 0.62;
-      if (Math.abs(b.v.y) < 0.4) b.v.y = 0;
-      const fr = Math.exp(-1.2 * dt);
-      b.v.x *= fr;
-      b.v.z *= fr;
+    const world = this.world;
+    const walk = this.walk;
+    const x0 = b.p.x;
+    const z0 = b.p.z;
+    const ground = ballGround;
+    ground.material = world?.surfaceAt?.(x0, z0, b.floor) ?? 'tile';
+    ground.sx = ground.sz = 0;
+    const out = world ? world.groundAt(x0, z0) : b.floor;
+    // out of doors it follows the ground (kerbs, hills); an upper floor stays the floor
+    const open = !!world && Math.abs(out - b.floor) < 0.6;
+    if (open) b.floor = out;
+    if (open && world.terrain && out > 0.002) {
+      const n = world.terrain.normalAt(x0, z0);
+      ground.sx = -n[0] / n[1];
+      ground.sz = -n[2] / n[1];
     }
-    if (b.p.y > b.floor + 2.6 - b.r && b.v.y > 0) b.v.y = -b.v.y * 0.5;
-    if (this.world) {
+    const water = open ? walk?.waterAt?.(x0, z0) : null;
+    if (water) {
+      // it floats, slowed by the water, and drifts back to the shore it came from
+      b.floor = water.level - b.r * 0.5;
+      ground.material = 'water';
+      ground.sx = ground.sz = 0;
+      if (b.shore && Math.hypot(b.v.x, b.v.z) < 0.4) {
+        const dx = b.shore.x - x0;
+        const dz = b.shore.z - z0;
+        const l = Math.hypot(dx, dz) || 1;
+        b.v.x = b.roll.x = (dx / l) * 0.38;
+        b.v.z = b.roll.z = (dz / l) * 0.38;
+      }
+    } else if (open) {
+      b.shore ??= { x: x0, z: z0 };
+      b.shore.x = x0;
+      b.shore.z = z0;
+    }
+    ground.h = b.floor;
+    const hit = stepBall(b, dt, ground);
+    if (hit > 1.2) sound.sfx('bounce', Math.min(1, hit / 8));
+    if (open && !water) {
+      // a kerb higher than its middle is a wall to it
+      const h = world.groundAt(b.p.x, b.p.z);
+      if (h - b.floor > b.r * 0.9 && b.p.y - b.r < h - 0.03) {
+        b.p.x = x0;
+        b.p.z = z0;
+        b.v.x = b.roll.x = -b.v.x * 0.5;
+        b.v.z = b.roll.z = -b.v.z * 0.5;
+      }
+    }
+    if (walk?.indoors && b.p.y > b.floor + 2.6 - b.r && b.p.y < b.floor + 3.2 && b.v.y > 0) b.v.y = -b.v.y * 0.5;
+    const car = walk?.vehicleMover;
+    if (car && this.carHitsBall(b, car)) sound.sfx('kick', 0.6);
+    else if (world) {
       const pos = { x: b.p.x, y: b.p.z };
-      const push = collideCircle(this.world, pos, b.r, b.p.y - b.r, ignore);
+      const push = collideCircle(world, pos, b.r, b.p.y - b.r, ignore);
       const pl = Math.hypot(push.x, push.y);
       if (pl > 1e-6) {
-        const nx = push.x / pl;
-        const ny = push.y / pl;
-        const vn = b.v.x * nx + b.v.z * ny;
-        if (vn < 0) {
-          b.v.x -= 1.7 * vn * nx;
-          b.v.z -= 1.7 * vn * ny;
-          if (vn < -1) sound.sfx('kick', Math.min(0.6, -vn / 10));
-        }
+        const vn = bounceOff(b, push.x / pl, push.y / pl);
+        if (vn > 1) sound.sfx('kick', Math.min(0.6, vn / 10));
         b.p.x = pos.x;
         b.p.z = pos.y;
       }
     }
     this.checkGoals(b);
     // the character dribbles it
-    const walk = this.walk;
     if (walk) {
       const dx = b.p.x - walk.pos.x;
       const dy = b.p.z - walk.pos.y;
@@ -1950,21 +1980,44 @@ export class Interactions {
         const nx = dx / (d || 1);
         const ny = dy / (d || 1);
         const sp = Math.max(1.2, walk.speed * 1.5);
-        b.v.x = nx * sp;
-        b.v.z = ny * sp;
+        b.v.x = b.roll.x = nx * sp;
+        b.v.z = b.roll.z = ny * sp;
         b.p.x = walk.pos.x + nx * (RADIUS + b.r);
         b.p.z = walk.pos.y + ny * (RADIUS + b.r);
       }
     }
     if (obj) {
-      const hv = Math.hypot(b.v.x, b.v.z);
+      const hv = Math.hypot(b.roll.x, b.roll.z);
       if (hv > 0.01) {
-        const axis = tmpV.set(b.v.z, 0, -b.v.x).normalize();
+        const axis = tmpV.set(b.roll.z, 0, -b.roll.x).normalize();
         // axis is in world space; the obj lives in a holder rotated by holderRotY
         axis.applyAxisAngle(AY, -holderRotY);
         obj.quaternion.premultiply(tmpQ.setFromAxisAngle(axis, (hv * dt) / b.r));
       }
     }
+  }
+
+  /** The player's vehicle runs into the ball: it leaves faster than the bumper that hit it. */
+  private carHitsBall(b: BallState, car: Mover): boolean {
+    const s = Math.sin(car.heading);
+    const c = Math.cos(car.heading);
+    const dx = b.p.x - car.x;
+    const dz = b.p.z - car.y;
+    const along = dx * s + dz * c;
+    const side = dx * c - dz * s;
+    const gapA = Math.abs(along) - car.hd - b.r;
+    const gapS = Math.abs(side) - car.hw - b.r;
+    if (gapA >= 0 || gapS >= 0 || Math.abs(b.p.y - b.r - (this.walk?.y ?? 0)) > 1.2) return false;
+    const end = gapA > gapS;
+    const k = Math.sign(end ? along : side) || 1;
+    const nx = end ? s * k : c * k;
+    const nz = end ? c * k : -s * k;
+    const out = -(end ? gapA : gapS) + 0.01;
+    b.p.x += nx * out;
+    b.p.z += nz * out;
+    const vn = bounceOff(b, nx, nz, s * car.speed, c * car.speed);
+    if (vn > 1) b.v.y = Math.max(b.v.y, Math.min(5, vn * 0.25));
+    return vn > 1;
   }
 
   /** A ball that rolls over a goal line scores; the net keeps it inside. */
@@ -2026,7 +2079,7 @@ export class Interactions {
         arc: 0.9 + dist * 0.18,
         done: () => {
           this.effects.remove(mesh);
-          const b: BallState = { floor: this.floorOf(inst), p: to.clone(), v: success ? new THREE.Vector3(0, -2.5, 0) : new THREE.Vector3((to.x - ring.x) * 8, 1.5, (to.z - ring.z) * 8), r: 0.12 };
+          const b: BallState = { floor: this.floorOf(inst), p: to.clone(), v: success ? new THREE.Vector3(0, -2.5, 0) : new THREE.Vector3((to.x - ring.x) * 8, 1.5, (to.z - ring.z) * 8), r: 0.12, spec: ballSpec("ball-basketball"), roll: { x: 0, z: 0 } };
           if (success) b.p.copy(ring);
           const m2 = basketball();
           this.effects.add(m2);

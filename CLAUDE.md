@@ -114,6 +114,8 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
 - Physics (walk mode only): Rapier in `src/physics/`, loaded lazily when walk mode starts. Mass/behaviour per catalog item is
   inferred in `src/physics/profile.ts` (optional `physics` field overrides). Moved / toppled props are play state: never written
   to `Project`, reset when walk mode ends.
+  Crash response (no levering up, `crashBounce`, throws) is in `physics/world.ts` (`holdDown`, `holdThrow`), floating / fording in
+  `physics/water.ts`, balls in `physics/ball.ts`, how passers-by take a near miss or a bump in `render3d/drive/nerves.ts`. Crash tests: `tests/crashKit.ts`.
 - Several sessions may push to `main`: `git fetch` and merge before pushing, never force-push.
 - Agents working in parallel share one scratchpad directory: use a private subfolder and never `pkill` by a generic name.
 

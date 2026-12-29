@@ -25,6 +25,10 @@ export interface PhysicsProfile {
   cz: number;
   friction: number;
   restitution: number;
+  /** what it takes to shove it over an ordinary floor, as a share of its weight (friction, or rolling on castors) */
+  drag: number;
+  /** on castors or wheels: `friction` is its rolling resistance, whatever it stands on */
+  rolls: boolean;
   /** anchored: impulse (N·s) that breaks it loose */
   breakImpulse: number;
   /** the walker pushes it around instead of being stopped by it */
@@ -35,6 +39,15 @@ export interface PhysicsProfile {
   linearDamping: number;
   angularDamping: number;
 }
+
+/** friction of the ground, streets and pavements when dry */
+export const FLOOR_FRICTION = 0.8;
+/** … how springy they are (stone and asphalt; a car landing gets this, a ball has its own rules: ball.ts) */
+export const FLOOR_BOUNCE = 0.11;
+/** … and the share of the friction that is left when they are streaming wet */
+export const WET_FLOOR = 0.65;
+/** stands on castors */
+const ROLLS = /^office-chair(?!-(visitor|kneeling|ball))|^tv-projector-stand|stroller|trolley/;
 
 /** kg per m³ of bounding box, per category (how "full" and heavy its things usually are) */
 export const CATEGORY_DENSITY: Record<FurnitureCategory, number> = {
@@ -98,7 +111,7 @@ export const OVERRIDES: Record<string, PhysicsSpec> = {
   'race-cone': { body: 'dynamic', mass: 2.5, material: 'plastic', restitution: 0.45 },
   'race-tire-stack': { body: 'dynamic', mass: 45, material: 'rubber', restitution: 0.55 },
   'crowd-barrier': { body: 'dynamic', mass: 18, material: 'metal' },
-  'shopping-cart': { body: 'dynamic', mass: 16, material: 'metal', restitution: 0.3 },
+  'shopping-cart': { body: 'dynamic', mass: 16, material: 'metal', restitution: 0.3, rolls: 0.04 },
   'bike-rack': { body: 'dynamic', mass: 35, material: 'metal' },
   'picnic-table': { body: 'dynamic', mass: 60, material: 'wood' },
   planter: { body: 'dynamic', material: 'concrete' },
@@ -151,13 +164,31 @@ export function inferMaterial(def: FurnitureDef): PhysMaterial {
   return CAT_MATERIAL[def.category] ?? 'wood';
 }
 
+/**
+ * What the category's density gets wrong, by what the thing is made of or filled with (kg per m³ of bounding box):
+ * a bean bag is polystyrene beads, a marble or concrete table a slab of stone, a tent a sheet on poles.
+ */
+const FILLED: ReadonlyArray<[RegExp, number]> = [
+  [/bean-?bag/, 11],
+  [/pillow|cushion|pouf-knit|plush|teddy/, 12],
+  [/tent/, 3],
+  [/buoy/, 9],
+  [/umbrella|parasol/, 6],
+  [/^sun-lounger/, 13],
+  [/rocks|stepping-stone|cairn|salt-rock|bust/, 1100],
+  [/^sandbox/, 420],
+  [/jukebox/, 130],
+  [/^(coffee|table|side|console|dining)-.*(concrete)/, 170],
+  [/^(coffee|table|side|console|dining)-.*(marble|travertine|terrazzo)/, 110],
+];
+
 /** Mass of an item from its (placed) bounding box and category density, kg. */
 export function inferMass(def: FurnitureDef, size: ItemSize): number {
   // motor vehicles weigh what their driving simulation assumes (a kart is no lorry)
   if (def.vehicle) return classMass(def) ?? VEHICLE_MASS[def.vehicle.kind] ?? 1000;
   const vol = Math.max(0, size.w) * Math.max(0, size.d) * Math.max(0, size.h);
   if (/oak|walnut|pine|bamboo/.test(def.id)) return Math.max(.5, vol * (/oak|walnut/.test(def.id) ? 68 : 34));
-  const density = CATEGORY_DENSITY[def.category] ?? 45;
+  const density = FILLED.find(([re]) => re.test(def.id))?.[1] ?? CATEGORY_DENSITY[def.category] ?? 45;
   return Math.max(0.5, Math.min(4000, vol * density));
 }
 
@@ -183,6 +214,8 @@ const NONE: PhysicsProfile = {
   cz: 0,
   friction: 0.6,
   restitution: 0.2,
+  drag: 0.7,
+  rolls: false,
   breakImpulse: Infinity,
   pushable: false,
   planar: false,
@@ -198,6 +231,8 @@ const NONE: PhysicsProfile = {
 export function physicsProfile(def: FurnitureDef, size: ItemSize, opts: ProfileOptions = {}): PhysicsProfile {
   const spec: PhysicsSpec = { ...OVERRIDES[def.id], ...def.physics };
   const material = spec.material ?? inferMaterial(def);
+  const rolls = spec.rolls ?? (ROLLS.test(def.id) ? 0.1 : undefined);
+  const friction = rolls ?? spec.friction ?? MATERIALS[material].friction;
   const base: PhysicsProfile = {
     ...NONE,
     hx: size.w / 2,
@@ -205,7 +240,10 @@ export function physicsProfile(def: FurnitureDef, size: ItemSize, opts: ProfileO
     hz: size.d / 2,
     cy: size.h / 2,
     material,
-    friction: spec.friction ?? MATERIALS[material].friction,
+    friction,
+    rolls: rolls !== undefined,
+    // (on a floor of 0.8: the solver takes the mean)
+    drag: rolls ?? (friction + FLOOR_FRICTION) / 2,
     restitution: spec.restitution ?? MATERIALS[material].restitution,
   };
   const none = (): PhysicsProfile => ({ ...base, kind: 'none' });

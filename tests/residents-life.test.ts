@@ -106,7 +106,7 @@ function live(templateId: string, family: string) {
   p.site.props = [];
   useStore.setState({ project: p, buildingIndex: 0 });
   const world = worldOf(b);
-  const walk = { world, pos: { x: 3, y: 5 }, feetY: levelElevation(b, 0), facing: 0, indoors: true, seat: null, occupation: null } as unknown as WalkController;
+  const walk = { world, pos: { x: 3, y: 5 }, feetY: levelElevation(b, 0), facing: 0, indoors: true, seat: null, occupation: null, busy: false, nudge(this: { pos: { x: number; y: number } }, dx: number, dy: number) { this.pos.x += dx; this.pos.y += dy; } } as unknown as WalkController;
   let hour = 9;
   const res = new Residents({
     scene: new THREE.Scene(),

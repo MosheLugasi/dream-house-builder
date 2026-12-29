@@ -44,7 +44,7 @@ describe('a fair grade', () => {
     const t = new Traffic();
     t.setRoads(p.site.roads, (x, y) => loc.q.groundAt(x, y), () => look, loc.q);
     const mover = { x: 0, y: 0, heading: 0, speed: 0, hw: 0.92, hd: 2.15 };
-    const me = { pos: { x: 0, y: 0 }, y: 0, driving: true, currentVehicle: {}, vehicleMover: mover };
+    const me = { pos: { x: 0, y: 0 }, y: 0, driving: true, busy: true, velocity: { x: 0, y: 0 }, collide: () => {}, currentVehicle: {}, vehicleMover: mover };
     roadClock.t = plan.phase;
     t.restart(seed, { x: plan.pts[0], y: plan.pts[1] });
     return drive(loc, plan, plan.phase, {
@@ -92,7 +92,7 @@ describe('a fair grade', () => {
     const at = laneAt(lane, lane.len - 8, { x: 0, y: 0, z: 0, hx: 0, hy: 1 });
     // (a bus: the driver sits 4 m before the middle)
     const mover = { x: at.x, y: at.y, heading: Math.atan2(at.hx, at.hy), speed: 0, hw: 1.25, hd: 5.5 };
-    const me = { pos: { x: at.x + at.hx * 4, y: at.y + at.hy * 4 }, y: at.z, driving: true, currentVehicle: {}, vehicleMover: mover };
+    const me = { pos: { x: at.x + at.hx * 4, y: at.y + at.hy * 4 }, y: at.z, driving: true, busy: true, velocity: { x: 0, y: 0 }, collide: () => {}, currentVehicle: {}, vehicleMover: mover };
     const life = t.life(0);
     const alley = loc.q.geom.edges.filter((e) => e.spec.right < 2.6);
     let nearest = Infinity;
