@@ -27,6 +27,9 @@ export type OpeningAnim =
   | { kind: 'swing'; leaf: THREE.Object3D; angle: number }
   | { kind: 'slide'; leaf: THREE.Object3D; dx: number };
 
+/** what a pane takes of the light that comes through it, by day */
+const GLASS_OPACITY = 0.14;
+
 const mats = {
   white: new THREE.MeshStandardMaterial({ color: '#f3f1ec', roughness: 0.45 }),
   oak: new THREE.MeshStandardMaterial({ color: '#b08a5a', roughness: 0.55 }),
@@ -34,11 +37,13 @@ const mats = {
   dark: new THREE.MeshStandardMaterial({ color: '#2b2d30', roughness: 0.35, metalness: 0.6 }),
   metal: new THREE.MeshStandardMaterial({ color: '#c9ccd0', roughness: 0.25, metalness: 0.9 }),
   glass: new THREE.MeshPhysicalMaterial({
-    color: '#a9c6cf',
+    // (clean glass scatters next to nothing: it only takes a little of the light and mirrors; a pale colour
+    // here lay over the view like milk)
+    color: '#24302f',
     roughness: 0.03,
     metalness: 0,
     transparent: true,
-    opacity: 0.2,
+    opacity: GLASS_OPACITY,
     envMapIntensity: 1,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -241,7 +246,7 @@ function windowBuilder(cols: number, rows: number, frame: THREE.Material = mats.
 export function setWindowGlow(night: number): void {
   mats.glass.emissive.set('#ffc98a');
   mats.glass.emissiveIntensity = night * 0.55;
-  mats.glass.opacity = 0.2 + night * 0.25;
+  mats.glass.opacity = GLASS_OPACITY + night * 0.31;
 }
 
 export const OPENINGS: OpeningDef[] = [

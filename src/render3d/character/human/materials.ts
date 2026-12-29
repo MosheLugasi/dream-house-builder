@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import type { CharacterLook } from '../../characterTypes';
+import { applyShaderPatches } from '../../../materials/shaderPatches';
 import { SLOTS, type Slot } from '../builder';
 import { DEFAULT_EYES, acquireMaterials, releaseMaterials } from '../materials';
 import { hairTextures, humanTextures } from './asset';
@@ -44,6 +45,86 @@ export function fabricOf(key: string, look: CharacterLook): Fabric {
   return look.bottomStyle === 'skirt' || look.topStyle === 'dress' ? 'knit' : 'denim';
 }
 
+/** 1: it hangs from the waist (a skirt, the lower half of a dress), 0: it follows the body */
+const hangs = (key: string, look: CharacterLook): number => ((key === 'top' ? look.topStyle === 'dress' : look.bottomStyle === 'skirt') ? 1 : 0);
+
+/** where cloth creases, m above the ground: knees, hips, waist, elbows (rest pose, see character/spec.ts) */
+const JOINTS: Record<CharacterLook['body'], [number, number, number, number]> = {
+  man: [0.515, 0.945, 1.035, 1.16],
+  woman: [0.482, 0.885, 0.975, 1.08],
+  boy: [0.39, 0.712, 0.785, 0.87],
+  girl: [0.39, 0.712, 0.785, 0.87],
+};
+
+const FOLDS = /* glsl */ `
+varying vec3 vCloth;
+uniform vec4 clothJoints;
+uniform vec2 clothFall;
+float clothHash( vec3 p ) {
+  p = fract( p * 0.3183099 + 0.1 );
+  p *= 17.0;
+  return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) );
+}
+float clothNoise( vec3 x ) {
+  vec3 i = floor( x ), f = fract( x );
+  f = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( mix( clothHash( i ), clothHash( i + vec3( 1, 0, 0 ) ), f.x ), mix( clothHash( i + vec3( 0, 1, 0 ) ), clothHash( i + vec3( 1, 1, 0 ) ), f.x ), f.y ),
+    mix( mix( clothHash( i + vec3( 0, 0, 1 ) ), clothHash( i + vec3( 1, 0, 1 ) ), f.x ), mix( clothHash( i + vec3( 0, 1, 1 ) ), clothHash( i + vec3( 1, 1, 1 ) ), f.x ), f.y ), f.z );
+}
+float clothBump( float y, float at, float w ) { float d = ( y - at ) / w; return exp( - d * d ); }
+/** how far the cloth stands out here, m */
+float clothFolds( vec3 p ) {
+  float size = clothJoints.y;
+  vec3 q = p / size;
+  // hanging cloth falls in folds that run down it and open towards the hem
+  float drop = clothFall.x * smoothstep( clothJoints.z, clothJoints.z - 0.45 * size, p.y );
+  float h = 0.0;
+  if ( drop > 0.0 ) {
+    vec2 round_ = normalize( p.xz + vec2( 1e-4, 0.0 ) );
+    h += drop * size * ( 0.022 * clothNoise( vec3( round_ * 4.6, q.y * 0.9 ) ) + 0.007 * clothNoise( vec3( round_ * 10.0, q.y * 1.7 + 5.0 ) ) );
+  }
+  // where the body bends it creases across, elsewhere it pulls in long soft diagonals
+  float bends = clothBump( p.y, clothJoints.x, 0.1 * size ) + clothBump( p.y, clothJoints.y - 0.05 * size, 0.07 * size ) + clothBump( p.y, clothJoints.z + 0.04 * size, 0.09 * size ) + clothBump( p.y, clothJoints.w, 0.08 * size ) + 0.9 * clothBump( p.y, 0.13 * size, 0.07 * size );
+  float lean = clothNoise( q * 2.3 ) - 0.5;
+  float a = 1.0 - abs( 2.0 * clothNoise( vec3( q.x * 7.0 + q.y * 9.0 * lean, q.y * 21.0 + q.x * 6.0, q.z * 7.0 ) ) - 1.0 );
+  float b = clothNoise( vec3( q.x * 6.0 + q.y * 5.0, q.y * 5.0 - q.x * 3.0, q.z * 6.0 + 9.0 ) );
+  h += ( 1.0 - 0.8 * drop ) * size * clothFall.y * ( 0.0075 * a * a * min( 1.0, bends ) + 0.0095 * b );
+  return h;
+}
+`;
+
+/**
+ * Folds and creases of clothes, worked out in the shader from where on the body a spot is (rest pose): the light
+ * catches on them and the hollows are darker. Only near by; every garment shares one program.
+ */
+function foldCloth(m: THREE.MeshStandardMaterial, look: CharacterLook, key: 'top' | 'bottom', depth: number): void {
+  const uniforms = {
+    clothJoints: { value: new THREE.Vector4(...JOINTS[look.body]) },
+    clothFall: { value: new THREE.Vector2(hangs(key, look), depth) },
+  };
+  m.onBeforeCompile = (sh) => {
+    applyShaderPatches(sh);
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec3 vCloth;\nvoid main() {').replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvCloth = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', `${FOLDS}\nvoid main() {`).replace(
+      '#include <normal_fragment_maps>',
+      `#include <normal_fragment_maps>
+	float clothNear = 1.0 - smoothstep( 6.0, 13.0, vViewPosition.z );
+	if ( clothNear > 0.0 ) {
+		float ch = clothFolds( vCloth );
+		vec2 cd = vec2( dFdx( ch ), dFdy( ch ) ) * clothNear;
+		vec3 cx = dFdx( - vViewPosition ), cy = dFdy( - vViewPosition );
+		vec3 r1 = cross( cy, normal ), r2 = cross( normal, cx );
+		float cdet = dot( cx, r1 );
+		normal = normalize( abs( cdet ) * normal - sign( cdet ) * ( cd.x * r1 + cd.y * r2 ) );
+		float hollow = ch / ( clothJoints.y * ( 0.0125 * clothFall.y + 0.012 * clothFall.x ) );
+		diffuseColor.rgb *= mix( 1.0, 0.7 + 0.36 * clamp( hollow, 0.0, 1.0 ), clothNear );
+	}`,
+    );
+  };
+  m.customProgramCacheKey = () => 'human-cloth-1';
+}
+
 function linear(hex: string): THREE.Color {
   return new THREE.Color(hex);
 }
@@ -58,9 +139,9 @@ function keyOf(name: string, look: CharacterLook): string {
     case 'lashes':
       return `lashes|${look.hair}|${look.body}`;
     case 'top':
-      return `top|${look.top}|${fabricOf('top', look)}`;
+      return `top|${look.top}|${fabricOf('top', look)}|${look.body}|${hangs('top', look)}`;
     case 'bottom':
-      return `bottom|${look.bottom}|${fabricOf('bottom', look)}`;
+      return `bottom|${look.bottom}|${fabricOf('bottom', look)}|${look.body}|${hangs('bottom', look)}`;
     case 'shoes':
       return `shoes|${look.shoes}`;
     case 'sock':
@@ -120,6 +201,7 @@ function skinMaterial(look: CharacterLook): THREE.Material {
     skinMask: { value: tx.skinMask },
   };
   m.onBeforeCompile = (sh) => {
+    applyShaderPatches(sh);
     Object.assign(sh.uniforms, uniforms);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <lights_physical_pars_fragment>', SKIN_DIFFUSE)
@@ -142,7 +224,7 @@ function skinMaterial(look: CharacterLook): THREE.Material {
       )
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n\troughnessFactor = mix( roughnessFactor, 0.36, lipMask );');
   };
-  m.customProgramCacheKey = () => 'human-skin-2';
+  m.customProgramCacheKey = () => 'human-skin-3';
   return m;
 }
 
@@ -157,6 +239,7 @@ function eyeMaterial(look: CharacterLook): THREE.Material {
   if (tex) m.map = tex;
   const iris = { value: linear(look.eyes ?? DEFAULT_EYES) };
   m.onBeforeCompile = (sh) => {
+    applyShaderPatches(sh);
     sh.uniforms.irisColor = iris;
     sh.vertexShader = sh.vertexShader
       .replace('void main() {', 'varying vec3 vEyeN;\nvoid main() {')
@@ -184,7 +267,7 @@ function eyeMaterial(look: CharacterLook): THREE.Material {
 	}`,
       );
   };
-  m.customProgramCacheKey = () => 'human-eye-2';
+  m.customProgramCacheKey = () => 'human-eye-3';
   return m;
 }
 
@@ -225,6 +308,7 @@ function hairMaterial(look: CharacterLook, style: HairProxyName): THREE.Material
   m.alphaTest = 0.5;
   coverageBlending(m);
   m.onBeforeCompile = (sh) => {
+    applyShaderPatches(sh);
     sh.vertexShader = sh.vertexShader
       .replace('void main() {', 'varying vec3 vHairUp;\nvoid main() {')
       .replace(
@@ -279,7 +363,7 @@ function hairMaterial(look: CharacterLook, style: HairProxyName): THREE.Material
 #endif`,
       );
   };
-  m.customProgramCacheKey = () => 'human-hair-2';
+  m.customProgramCacheKey = () => 'human-hair-3';
   return m;
 }
 
@@ -300,6 +384,7 @@ function create(name: string, look: CharacterLook): THREE.Material {
         coverageBlending(m);
         const len = { value: LASH_LENGTH[look.body] };
         m.onBeforeCompile = (sh) => {
+          applyShaderPatches(sh);
           sh.uniforms.lashLength = len;
           sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform float lashLength;\nvoid main() {').replace(
             '#include <map_fragment>',
@@ -310,7 +395,7 @@ function create(name: string, look: CharacterLook): THREE.Material {
 #endif`,
           );
         };
-        m.customProgramCacheKey = () => 'human-lashes-2';
+        m.customProgramCacheKey = () => 'human-lashes-3';
       } else m.visible = false;
       return m;
     }
@@ -334,6 +419,7 @@ function create(name: string, look: CharacterLook): THREE.Material {
         // a soft sheen at grazing angles, like fibres catching the light
         m.roughness = 0.95;
       }
+      foldCloth(m, look, name, fabric === 'denim' ? 1.15 : fabric === 'fleece' ? 1.35 : 0.9);
       return m;
     }
     case 'shoes': {
