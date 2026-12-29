@@ -57,6 +57,8 @@ export interface TerrainChunk {
   w: Uint8Array;
   /** unit normals per vertex (x, y up, z) */
   nrm: Float32Array;
+  /** per vertex 0..255: how wild the land is (0 = as mown as the town's lawns), how wet the ground is (shores) */
+  lie: Uint8Array;
   minH: number;
   maxH: number;
 }
@@ -573,7 +575,7 @@ export class TerrainField {
    * Sample a chunk on an n × n grid of quads (heights, normals and surface weights at the (n+1)²
    * vertices). The fine chunks (`chunk`) use n = CHUNK_N; far levels of detail use fewer.
    */
-  sampleChunk(ci: number, cj: number, n: number): { h: Float32Array; nrm: Float32Array; w: Uint8Array; minH: number; maxH: number; flat: boolean } {
+  sampleChunk(ci: number, cj: number, n: number): { h: Float32Array; nrm: Float32Array; w: Uint8Array; lie: Uint8Array; minH: number; maxH: number; flat: boolean } {
     const C = TERRAIN_CHUNK;
     const S = C / n;
     const x0 = ci * C;
@@ -584,6 +586,7 @@ export class TerrainField {
     const h = new Float32Array(V * V);
     const nrm = new Float32Array(V * V * 3);
     const w = new Uint8Array(V * V * 8);
+    const lie = new Uint8Array(V * V * 2);
     let minH = 0;
     let maxH = 0;
     let flat = this.plain([x0, y0, x0 + C, y0 + C], set);
@@ -595,7 +598,7 @@ export class TerrainField {
       maxH = -Infinity;
       for (let j = 0; j < B; j++)
         for (let i = 0; i < B; i++) hb[j * B + i] = this.rawHeight(x0 + (i - 1) * S, y0 + (j - 1) * S, set);
-      const wt = new Float32Array(8);
+      const wt = new Float32Array(10);
       let painted = false;
       for (let j = 0; j < V; j++)
         for (let i = 0; i < V; i++) {
@@ -615,17 +618,20 @@ export class TerrainField {
           for (let q = 0; q < 8; q++) sum += wt[q];
           for (let q = 0; q < 8; q++) w[k * 8 + q] = Math.round((wt[q] / sum) * 255);
           if (w[k * 8] < 250) painted = true;
+          lie[k * 2] = Math.round(wt[8] * 255);
+          lie[k * 2 + 1] = Math.round(wt[9] * 255);
         }
       if (maxH < 0.005 && !painted) flat = true;
     }
     if (flat) {
+      lie.fill(0);
       for (let k = 0; k < V * V; k++) {
         w[k * 8] = 255;
         nrm[k * 3 + 1] = 1;
       }
       minH = maxH = 0;
     }
-    return { h, nrm, w, minH, maxH, flat };
+    return { h, nrm, w, lie, minH, maxH, flat };
   }
 
   /** The chunk with indices (ci, cj), baked on first use (kept in a small LRU cache). */
@@ -635,7 +641,7 @@ export class TerrainField {
     if (hit) return hit;
     const C = TERRAIN_CHUNK;
     const s = this.sampleChunk(ci, cj, CHUNK_N);
-    const c: TerrainChunk = { ci, cj, x0: ci * C, y0: cj * C, flat: s.flat, h: s.h, w: s.w, nrm: s.nrm, minH: s.minH, maxH: s.maxH };
+    const c: TerrainChunk = { ci, cj, x0: ci * C, y0: cj * C, flat: s.flat, h: s.h, w: s.w, nrm: s.nrm, lie: s.lie, minH: s.minH, maxH: s.maxH };
     this.chunks.set(key, c);
     this.chunkOrder.push(key);
     if (this.chunkOrder.length > 900) this.chunks.delete(this.chunkOrder.shift()!);
@@ -692,12 +698,14 @@ export class TerrainField {
   /**
    * How much of each surface there is at a point (unnormalised, `LAYER` order). `blur` = the spacing of
    * the samples (far meshes): narrow trails and streams then come out as the share of the cell they
-   * cover, so a 3 m trail is not drawn as a pale band the width of a far mesh's cells.
+   * cover, so a 3 m trail is not drawn as a pale band the width of a far mesh's cells. With room for it
+   * (`out` of 10), out[8] = the wildness, out[9] = how wet the ground is (what a lake or a stream laps at).
    */
   surfaceWeights(x: number, y: number, h: number, slope: number, set: Features, out: Float32Array, blur = 0): void {
     out.fill(0);
     const sd = this.seed;
     const wild = this.wildness(x, y, set);
+    let wet = 0;
     // open land: lawn turning to dry wild grass with height and in patches
     const dryness = Math.max(0, Math.min(1, (fbm(x / 110, y / 110, sd + 31, 2) - 0.42) * 2.4 + h / 140)) * wild;
     out[LAYER.meadow] = 1 - dryness;
@@ -735,6 +743,7 @@ export class TerrainField {
       }
       // the lake bed
       paint(LAYER.sand, smoothstep(-2, -10, d) * 0.6);
+      if (d < 12) wet = Math.max(wet, smoothstep(0.42, 0.04, h - l.f.level));
     }
     for (const p of set.paths) {
       if (!inBox(p.bb, x, y)) continue;
@@ -760,6 +769,11 @@ export class TerrainField {
       paint(LAYER.mud, smoothstep(s.f.w + 3.5, s.f.w + 0.5, hit.d) * 0.55);
       paint(LAYER.rock, smoothstep(s.f.w + 0.2, s.f.w * 0.4, hit.d) * 0.55);
       paint(LAYER.sand, smoothstep(s.f.w * 0.7, 0, hit.d) * 0.4);
+      wet = Math.max(wet, smoothstep(s.f.w + 1.5, s.f.w + 0.2, hit.d));
+    }
+    if (out.length > 9) {
+      out[8] = wild;
+      out[9] = wet;
     }
   }
 

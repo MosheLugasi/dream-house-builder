@@ -130,6 +130,13 @@ export function toFloat(g: THREE.BufferGeometry): THREE.BufferGeometry {
   return out;
 }
 
+/** a wild bush out of three garden ones: x, z, turn, width, height (× the model) */
+const BUSH_CLUMP: ReadonlyArray<readonly [number, number, number, number, number]> = [
+  [-0.32, 0.1, 0, 1.55, 0.86],
+  [0.38, 0.22, 2.1, 1.4, 0.68],
+  [0.1, -0.36, 4.4, 1.5, 0.74],
+];
+
 const fitted = new Map<string, Part[]>();
 /** the parts of one level of a plant model, fitted (base on the origin, `HEIGHT` tall); cached */
 function modelParts(kind: Kind, m: PlantModel, level: 'lod1' | 'lod2'): Part[] {
@@ -140,8 +147,16 @@ function modelParts(kind: Kind, m: PlantModel, level: 'lod1' | 'lod2'): Part[] {
   const sz = m.box.getSize(new THREE.Vector3());
   const s = HEIGHT[kind] / sz.y;
   const fit = new THREE.Matrix4().makeScale(s, s, s).multiply(new THREE.Matrix4().makeTranslation(0, -m.box.min.y, 0));
+  // a wild bush is wider than it is tall; the model is a garden column: a few of them grown together near by,
+  // one spread out further away
+  const clump: THREE.Matrix4[] =
+    kind !== 'bush'
+      ? [new THREE.Matrix4()]
+      : level === 'lod1'
+        ? BUSH_CLUMP.map(([x, z, r, w, h]) => new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), r), new THREE.Vector3(w, h, w)))
+        : [new THREE.Matrix4().makeScale(2.1, 0.86, 1.9)];
   const parts = lv.map((l) => ({
-    geo: toFloat(l.geo).applyMatrix4(fit.clone().multiply(l.matrix)),
+    geo: mergeGeometries(clump.map((c) => toFloat(l.geo).applyMatrix4(c.clone().multiply(fit).multiply(l.matrix))))!,
     mat: l.mat,
     shadow: level === 'lod1',
   }));

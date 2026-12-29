@@ -678,6 +678,9 @@ export class Engine {
     const v = b.view;
     this.batches.lodScale = (this.realism.preset.lodScale ?? 1) * (0.5 + 0.5 * v);
     this.batches.minSize = (this.realism.preset.minItemSize ?? 0.0018) / Math.pow(v, 1.5);
+    // the wild grass of the open country: a small patch where the budget is short, none at the very lowest steps
+    const g = this.realism.preset.grass;
+    this.terrainView.setMeadow(v < 0.6 ? 0 : g === 2 ? 3 : g === 1 && this.realism.step.grass !== false ? 2 : 1);
   }
 
   /** Plugged in (or no battery): the browser does not cap the page at 30 fps to save energy. */

@@ -18,6 +18,7 @@ import { hasDom, loadTexture, whenIdle } from '../../assets/loader';
 
 /** degrees below the horizon kept in the panoramas */
 const LOW = 6;
+export const SKY_LOW = LOW;
 
 export interface SkyPhoto {
   file: string;
@@ -42,6 +43,8 @@ export type SkyWeather = 'clear' | 'overcast';
 export interface PhotoSkyParams {
   /** day / dusk / night shares (sum 1) */
   moment: [number, number, number];
+  /** 0 … 1 the blue hour: the sunset's picture fades and cools once the sun is down */
+  blue?: number;
   /** unit vector to the sun */
   sunDir: THREE.Vector3;
   /** unit vector to the moon light (night) */
@@ -78,6 +81,7 @@ uniform sampler2D sky1;
 uniform sampler2D sky2;
 uniform vec3 weight;
 uniform vec3 gain;
+uniform vec3 tint1;
 uniform vec3 tint2;
 uniform vec3 sunDir;
 uniform vec3 sunColor;
@@ -92,7 +96,7 @@ void main() {
   vec3 c = vec3( 0.0 );
   float v = clamp( vV, 0.0, 1.0 );
   if ( weight.x > 0.001 ) c += texture2D( sky0, vec2( vU.x, v ) ).rgb * gain.x * weight.x;
-  if ( weight.y > 0.001 ) c += texture2D( sky1, vec2( vU.y, v ) ).rgb * gain.y * weight.y;
+  if ( weight.y > 0.001 ) c += texture2D( sky1, vec2( vU.y, v ) ).rgb * gain.y * weight.y * tint1;
   if ( weight.z > 0.001 ) c += texture2D( sky2, vec2( vU.z, v ) ).rgb * gain.z * weight.z * tint2;
   // the air low over the horizon: the sky fades into the haze that far things on the ground fade into
   // (the world has no hard edge against it), and all of it below the horizon
@@ -106,6 +110,28 @@ void main() {
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
+
+const _white = new THREE.Color(1, 1, 1);
+const blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+blank.needsUpdate = true;
+
+/** What the sky is drawn with; the water (render/Water.ts) mirrors the same sky. */
+export const skyUniforms = {
+  sky0: { value: blank as THREE.Texture },
+  sky1: { value: blank as THREE.Texture },
+  sky2: { value: blank as THREE.Texture },
+  weight: { value: new THREE.Vector3() },
+  turn: { value: new THREE.Vector3() },
+  gain: { value: new THREE.Vector3(1, 1, 1) },
+  tint1: { value: new THREE.Color(1, 1, 1) },
+  tint2: { value: new THREE.Color(0.62, 0.78, 1.15) },
+  sunDir: { value: new THREE.Vector3(0, 1, 0) },
+  sunColor: { value: new THREE.Color(1, 1, 1) },
+  glow: { value: new THREE.Vector3() },
+  haze: { value: new THREE.Vector4(0, 0, 0, 0) },
+  /** 1 once the pictures are on screen */
+  skyOn: { value: 0 },
+};
 
 export class PhotoSky {
   readonly mesh: THREE.Mesh;
@@ -123,23 +149,9 @@ export class PhotoSky {
   overcastGain = 1.6;
 
   constructor() {
-    const blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
-    blank.needsUpdate = true;
     this.material = new THREE.ShaderMaterial({
       name: 'PhotoSky',
-      uniforms: {
-        sky0: { value: blank },
-        sky1: { value: blank },
-        sky2: { value: blank },
-        weight: { value: new THREE.Vector3() },
-        turn: { value: new THREE.Vector3() },
-        gain: { value: new THREE.Vector3(1, 1, 1) },
-        tint2: { value: new THREE.Color(0.62, 0.78, 1.15) },
-        sunDir: { value: new THREE.Vector3(0, 1, 0) },
-        sunColor: { value: new THREE.Color(1, 1, 1) },
-        glow: { value: new THREE.Vector3() },
-        haze: { value: new THREE.Vector4(0, 0, 0, 0) },
-      },
+      uniforms: skyUniforms,
       vertexShader: VERT,
       fragmentShader: FRAG,
       side: THREE.BackSide,
@@ -191,7 +203,8 @@ export class PhotoSky {
   update(p: PhotoSkyParams, camera: THREE.Camera): void {
     this.mesh.position.copy(camera.position);
     if (!this.ready) return;
-    const u = this.material.uniforms;
+    const u: Record<string, THREE.IUniform> = this.material.uniforms;
+    u.skyOn.value = this.drawn(camera) ? 1 : 0;
     const first = p.weather === 'overcast' ? SKY_PHOTOS.overcast : SKY_PHOTOS.day;
     const photos: SkyPhoto[] = [first, SKY_PHOTOS.dusk, SKY_PHOTOS.night];
     const gains = [p.weather === 'overcast' ? this.overcastGain : this.dayGain, this.duskGain, this.nightGain];
@@ -205,6 +218,8 @@ export class PhotoSky {
     }
     const [day, dusk, night] = p.moment;
     (u.weight.value as THREE.Vector3).set(day, dusk, night);
+    const bl = p.blue ?? 0;
+    const t1 = (u.tint1.value as THREE.Color).setRGB(1 - 0.72 * bl, 1 - 0.63 * bl, 1 - 0.42 * bl);
     (u.sunDir.value as THREE.Vector3).copy(p.sunDir);
     (u.sunColor.value as THREE.Color).copy(p.sunColor);
     // overcast: the sun is hidden behind the clouds (a soft brightening only)
@@ -214,9 +229,10 @@ export class PhotoSky {
     const t2 = u.tint2.value as THREE.Color;
     photos.forEach((ph, i) => {
       const w = p.moment[i] * gains[i];
-      hz.r += ph.horizon[0] * w * (i === 2 ? t2.r : 1);
-      hz.g += ph.horizon[1] * w * (i === 2 ? t2.g : 1);
-      hz.b += ph.horizon[2] * w * (i === 2 ? t2.b : 1);
+      const t = i === 2 ? t2 : i === 1 ? t1 : _white;
+      hz.r += ph.horizon[0] * w * t.r;
+      hz.g += ph.horizon[1] * w * t.g;
+      hz.b += ph.horizon[2] * w * t.b;
     });
   }
 
@@ -226,6 +242,8 @@ export class PhotoSky {
   }
 
   dispose(): void {
+    skyUniforms.skyOn.value = 0;
+    for (const k of ['sky0', 'sky1', 'sky2'] as const) skyUniforms[k].value = blank;
     this.material.dispose();
     this.mesh.geometry.dispose();
     for (const t of this.textures.values()) t.dispose();

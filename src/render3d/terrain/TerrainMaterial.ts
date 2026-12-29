@@ -57,8 +57,8 @@ export class TerrainMaterial {
       applyShaderPatches(shader);
       Object.assign(shader.uniforms, u);
       shader.vertexShader =
-        'attribute vec4 skirt;\nattribute vec4 splatA;\nattribute vec4 splatB;\nvarying vec4 vSplatA;\nvarying vec4 vSplatB;\nvarying vec2 vTerrainXZ;\n' +
-        shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplatA = splatA;\nvSplatB = splatB;\nvTerrainXZ = position.xz;').replace(
+        'attribute vec4 skirt;\nattribute vec4 splatA;\nattribute vec4 splatB;\nvarying vec4 vSplatA;\nvarying vec4 vSplatB;\nvarying vec2 vTerrainXZ;\nvarying vec2 vGround;\n' +
+        shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSplatA = splatA;\nvSplatB = splatB;\nvTerrainXZ = position.xz;\nvGround = skirt.yz / 255.0;').replace(
           '#include <project_vertex>',
           // The ground is drawn a few pixels' worth of its own slope behind (setDepthLayer): seen at a flat
           // angle that is metres, and the upright skirts, which have no such slope, showed through it as
@@ -75,6 +75,7 @@ if ( skirt.x > 0.5 ) {
         `varying vec4 vSplatA;
 varying vec4 vSplatB;
 varying vec2 vTerrainXZ;
+varying vec2 vGround;
 uniform mediump sampler2DArray terrainLayers;
 uniform vec2 terrainScale[7];
 uniform vec3 terrainTint[7];
@@ -90,6 +91,7 @@ uniform vec3 finishMacroTint;
             `#include <map_fragment>
 float terrainOther = 0.0;
 float terrainRgh = 0.0;
+int terrainTop = -1;
 {
   // the lawn exactly as the ground finish draws it (macro variation included)
   vec2 fmUv = vMapUv;
@@ -99,29 +101,62 @@ float terrainRgh = 0.0;
   float fm = ( fm1 * 0.55 + fm2 * 0.45 - 0.5 ) * 2.6;
   vec3 c0 = diffuseColor.rgb * ( 1.0 + clamp( fm, -1.0, 1.0 ) * finishMacroParams.x );
   c0 = mix( c0, c0 * finishMacroTint, clamp( fm, 0.0, 1.0 ) * finishMacroParams.y );
-  vec3 col = c0 * vSplatA.x;
+  // out in the open nobody mows or waters: patches of dry grass, duller and darker greens, all by how wild
+  // the land is (0 along the town, where this ground meets the plain lawn)
+  float wild = vGround.x;
+  float fm3 = texture2D( finishMacroMap, vTerrainXZ / 71.0 + 0.13 ).r;
+  float parched = wild * 0.78 * smoothstep( 0.43, 0.62, fm3 * 0.62 + fm2 * 0.38 );
+  vec4 wA = vSplatA;
+  vec4 wB = vSplatB;
+  wA.y += wA.x * parched;
+  wA.x *= 1.0 - parched;
+  c0 *= mix( vec3( 1.0 ), vec3( 0.9, 0.86, 0.7 ) * ( 0.86 + 0.3 * fm1 ), wild );
   float tvar = 1.0 + clamp( fm, -1.0, 1.0 ) * 0.14;
-  #define TERRAIN_LAYER( I, W ) if ( W > 0.004 ) { col += texture( terrainLayers, vec3( vTerrainXZ * terrainScale[ I ], float( I ) ) ).rgb * terrainTint[ I ] * tvar * W; terrainRgh += terrainRough[ I ] * W; terrainOther += W; }
-  TERRAIN_LAYER( 0, vSplatA.y )
-  TERRAIN_LAYER( 1, vSplatA.z )
-  TERRAIN_LAYER( 2, vSplatA.w )
-  TERRAIN_LAYER( 3, vSplatB.x )
-  TERRAIN_LAYER( 4, vSplatB.y )
-  TERRAIN_LAYER( 5, vSplatB.z )
-  TERRAIN_LAYER( 6, vSplatB.w )
-  diffuseColor.rgb = col / max( 0.001, vSplatA.x + terrainOther );
+  // where surfaces meet, what stands higher (pebbles, leaves, tufts: the brighter part of the picture) wins:
+  // gravel runs out between the blades instead of fading away
+  float l0 = wA.x * ( 0.3 + 2.4 * dot( c0, vec3( 0.33 ) ) );
+  vec3 col = c0 * l0;
+  float sum = l0;
+  float best = 0.35;
+  #define TERRAIN_LAYER( I, W ) if ( W > 0.004 ) { vec3 t = texture( terrainLayers, vec3( vTerrainXZ * terrainScale[ I ], float( I ) ) ).rgb * terrainTint[ I ]; float k = W * ( 0.3 + 2.4 * dot( t, vec3( 0.33 ) ) ); col += t * tvar * k; sum += k; terrainRgh += terrainRough[ I ] * k; terrainOther += k; if ( W > best ) { best = W; terrainTop = I; } }
+  TERRAIN_LAYER( 0, wA.y )
+  TERRAIN_LAYER( 1, wA.z )
+  TERRAIN_LAYER( 2, wA.w )
+  TERRAIN_LAYER( 3, wB.x )
+  TERRAIN_LAYER( 4, wB.y )
+  TERRAIN_LAYER( 5, wB.z )
+  TERRAIN_LAYER( 6, wB.w )
+  sum = max( sum, 1e-4 );
+  terrainOther /= sum;
+  terrainRgh /= sum;
+  // wet ground by the water is darker and has a sheen
+  diffuseColor.rgb = col / sum * ( 1.0 - 0.45 * vGround.y );
 }`,
           )
           .replace(
             '#include <roughnessmap_fragment>',
-            '#include <roughnessmap_fragment>\nroughnessFactor = roughnessFactor * ( 1.0 - terrainOther ) + terrainRgh;',
+            '#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor * ( 1.0 - terrainOther ) + terrainRgh, 0.32, vGround.y * 0.75 );',
           )
           .replace(
             '#include <normal_fragment_maps>',
-            '#include <normal_fragment_maps>\nnormal = normalize( mix( normal, nonPerturbedNormal, clamp( terrainOther * 0.6, 0.0, 1.0 ) ) );',
+            `#include <normal_fragment_maps>
+normal = normalize( mix( normal, nonPerturbedNormal, clamp( terrainOther, 0.0, 1.0 ) ) );
+// near the eye the main surface gets a relief of its own (leaves, pebbles, ripples in the sand: the
+// brightness of its picture as a height, two more reads of the same array)
+float terrainNear = 1.0 - smoothstep( 9.0, 30.0, vViewPosition.z );
+if ( terrainTop >= 0 && terrainNear > 0.01 ) {
+  vec2 tu = vTerrainXZ * terrainScale[ terrainTop ];
+  float tl = float( terrainTop );
+  const float te = 1.6 / ${RES}.0;
+  vec3 tg = vec3( 0.33 );
+  float t0 = dot( texture( terrainLayers, vec3( tu, tl ) ).rgb, tg );
+  vec2 ts = vec2( dot( texture( terrainLayers, vec3( tu + vec2( te, 0.0 ), tl ) ).rgb, tg ), dot( texture( terrainLayers, vec3( tu + vec2( 0.0, te ), tl ) ).rgb, tg ) ) - t0;
+  ts *= 2.6 * terrainNear * terrainOther * ( 1.0 - 0.6 * vGround.y );
+  normal = normalize( normal - ( viewMatrix * vec4( ts.x, 0.0, ts.y, 0.0 ) ).xyz );
+}`,
           );
     };
-    m.customProgramCacheKey = () => 'terrain-splat-2';
+    m.customProgramCacheKey = () => 'terrain-splat-3';
     this.material = m;
     if (hasDom) {
       const c = document.createElement('canvas');

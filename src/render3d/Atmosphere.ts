@@ -35,12 +35,29 @@ const pal = (zenith: string, horizon: string, ground: string, fog: string, haze:
  * Sky, sun / moon and ambient light for a time of day.
  * Plan north is -Z: the sun rises in the east (+X), stands in the south (+Z) at noon and sets in the west.
  */
+/**
+ * What part of the day it is, from the sun's height: day + dusk + night = 1 weigh the looks of the sky, `blue` is
+ * how much of the dusk is the blue hour after sunset. `lamps` runs on a clock of its own: lamps go on and people
+ * go home a little after sunset, while the light of the sky fades much more slowly (civil twilight ends with the
+ * sun 6° below the horizon, the last glow at 12–18°).
+ */
+export function skyClock(hours: number): { elev: number; day: number; dusk: number; night: number; blue: number; lamps: number } {
+  const elev = Math.asin(Atmosphere.sunDirection(hours, new THREE.Vector3()).y) / DEG;
+  const day = smooth(0, 18, elev);
+  const night = smooth(-2, -13, elev);
+  return { elev, day, night, dusk: Math.max(0, 1 - day - night), blue: smooth(1.5, -5, elev), lamps: smooth(3, -7, elev) };
+}
+
 export class Atmosphere {
   readonly sun = new THREE.DirectionalLight('#fff1dc', 3.1);
   /** unit vector pointing from the scene TO the main light (sun by day, moon by night) */
   readonly lightDir = new THREE.Vector3(0, 1, 0);
   /** 0 = full day … 1 = full night */
   night = 0;
+  /** 0 … 1 how dark the sky itself is (later than `night`: the sky keeps some light long after sunset) */
+  get dark(): number {
+    return this.moment[2];
+  }
   /** 0 = sun below the horizon … 1 = sun high: how much daylight comes in through a window */
   daylight = 1;
   /** tone-mapping exposure for this time of day (the renderer may adapt it further, e.g. indoors) */
@@ -87,15 +104,19 @@ export class Atmosphere {
   private skyIrr = new THREE.Color();
   /** day / dusk / night shares of the current time */
   private moment: [number, number, number] = [1, 0, 0];
+  /** the blue hour: 0 with the sun on the horizon … 1 with it 6° below (the red has gone, the sky still lights) */
+  private blue = 0;
   /** linear working colours of the image-based light and the haze for three moments of the day
    * (instance fields so that they can be tuned from the console: then call `retune()`) */
   readonly palette = {
     day: pal('#b2c7ea', '#eef1f2', '#bdb29a', '#c8d6e3', 700),
     dusk: pal('#6f78b0', '#ffae78', '#6e5a4c', '#e0b090', 450),
+    /** what dusk turns into once the sun has set */
+    blue: pal('#43538f', '#8d86a6', '#3a3d4e', '#6d7292', 520),
     night: pal('#0b1022', '#1c2238', '#0a0a0e', '#0c1220', 900),
   };
   /** light levels (tunable from the console like the palette) */
-  readonly look = { sun: 3.9, moon: 0.34, hemiDay: 0.24, hemiDusk: 0.18, hemiNight: 0.07, env: 0.84, sunColor: new THREE.Color('#fff1dc'), lowSunColor: new THREE.Color('#ff8f4d') };
+  readonly look = { sun: 3.9, moon: 0.62, hemiDay: 0.24, hemiDusk: 0.18, hemiNight: 0.07, env: 0.84, sunColor: new THREE.Color('#fff1dc'), lowSunColor: new THREE.Color('#ff8f4d') };
   /** the night sky behind the stars: deep blue overhead, the town's glow at the horizon */
   readonly nightSky = { zenith: new THREE.Color('#050a1c'), horizon: new THREE.Color('#1a2038') };
 
@@ -210,17 +231,17 @@ export class Atmosphere {
     if (Math.abs(hours - this.hours) < 1e-4) return;
     this.hours = hours;
     Atmosphere.sunDirection(hours, this.sunDir);
-    const elev = Math.asin(this.sunDir.y) / DEG;
-    const day = smooth(0, 18, elev);
-    const night = smooth(3, -7, elev);
-    const dusk = Math.max(0, 1 - day - night);
-    this.night = night;
+    const { elev, day, dusk, night, blue, lamps } = skyClock(hours);
+    this.night = lamps;
+    this.blue = blue;
     this.moment = [day, dusk, night];
 
     // sky dome
     this.sky.material.uniforms.sunPosition.value.copy(this.sunDir);
-    (this.stars.material as THREE.PointsMaterial).opacity = night * (this.photoDrawn ? 0.45 : 0.95);
-    this.stars.visible = night > 0.01;
+    // (the first stars come out when the sky has gone dark, not over sunlit clouds)
+    const starry = smooth(0.35, 0.95, night);
+    (this.stars.material as THREE.PointsMaterial).opacity = starry * (this.photoDrawn ? 0.45 : 0.95);
+    this.stars.visible = starry > 0.01;
     this.moon.material.opacity = night;
     this.moon.visible = night > 0.01 && !this.photoDrawn;
 
@@ -234,7 +255,7 @@ export class Atmosphere {
       this.sun.intensity = sunI;
     } else {
       this.lightDir.set(-this.sunDir.x * 0.6, Math.max(0.45, -this.sunDir.y), -this.sunDir.z * 0.6 - 0.35).normalize();
-      this.sun.color.set('#8fa8e8');
+      this.sun.color.set('#a3b8ec');
       this.sun.intensity = moonI;
     }
     this.moon.position.copy(this.lightDir).multiplyScalar(850);
@@ -255,19 +276,21 @@ export class Atmosphere {
     this.hemi.color.set('#fff9f0').lerp(new THREE.Color('#7f8fc8'), night);
     this.hemi.groundColor.set('#b3a78f').lerp(new THREE.Color('#1c1d28'), night);
 
-    const { day: DAY, dusk: DUSK, night: NIGHT } = this.palette;
+    const { day: DAY, dusk: DUSK, blue: BLUE, night: NIGHT } = this.palette;
+    const warm = dusk * (1 - this.blue);
+    const cool = dusk * this.blue;
     const mix = (k: 'zenith' | 'horizon' | 'ground' | 'fog', target: THREE.Color) =>
       target.setRGB(
-        DAY[k].r * day + DUSK[k].r * dusk + NIGHT[k].r * night,
-        DAY[k].g * day + DUSK[k].g * dusk + NIGHT[k].g * night,
-        DAY[k].b * day + DUSK[k].b * dusk + NIGHT[k].b * night,
+        DAY[k].r * day + DUSK[k].r * warm + BLUE[k].r * cool + NIGHT[k].r * night,
+        DAY[k].g * day + DUSK[k].g * warm + BLUE[k].g * cool + NIGHT[k].g * night,
+        DAY[k].b * day + DUSK[k].b * warm + BLUE[k].b * cool + NIGHT[k].b * night,
       );
     mix('zenith', this.envUniforms.zenith.value);
     mix('horizon', this.envUniforms.horizon.value);
     mix('ground', this.envUniforms.ground.value);
     mix('fog', this.fogBase);
     this.fog.color.copy(this.fogBase);
-    this.fog.near = (DAY.haze * day + DUSK.haze * dusk + NIGHT.haze * night)*(cloudy?.43:1);
+    this.fog.near = (DAY.haze * day + DUSK.haze * warm + BLUE.haze * cool + NIGHT.haze * night)*(cloudy?.43:1);
     const su = this.sky.material.uniforms;
     su.nightZenith.value.copy(this.nightSky.zenith);
     su.nightHorizon.value.copy(this.nightSky.horizon);
@@ -277,7 +300,7 @@ export class Atmosphere {
     // (tuned for the Neutral tone curve, which keeps the darks of the night brighter than ACES did)
     // (a little more at night since the lamps no longer blow their fixtures into a bloom haze that
     // brightened the whole frame)
-    this.exposure = 0.82 + 0.1 * dusk + 0.2 * night;
+    this.exposure = 0.82 + 0.1 * warm + 0.34 * cool + 0.2 * night;
     this.renderer.toneMappingExposure = this.exposure;
     this.daylight = smooth(-4, 30, elev);
     const z = this.envUniforms.zenith.value;
@@ -296,7 +319,7 @@ export class Atmosphere {
     // the sun's colour as seen in the sky: warm and strong at sunset, white at noon, gone at night
     this.photoSun.copy(this.look.lowSunColor).lerp(this.look.sunColor, smooth(0.0, 0.35, elev));
     this.photoSky.update(
-      { moment: [day, dusk, night], sunDir: this.sunDir, moonDir: this.lightDir, sunColor: this.photoSun, glow: smooth(-0.06, 0.02, elev), weather: this.weather },
+      { moment: [day, dusk, night], blue: this.blue, sunDir: this.sunDir, moonDir: this.lightDir, sunColor: this.photoSun, glow: smooth(-0.06, 0.02, elev), weather: this.weather },
       camera,
     );
     const drawn = this.photoSky.drawn(camera);

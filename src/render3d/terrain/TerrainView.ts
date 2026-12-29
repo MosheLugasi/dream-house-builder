@@ -1,10 +1,12 @@
 import * as THREE from 'three';
-import { CHUNK_N, TERRAIN_CHUNK, lakeDist, type TerrainField } from '../../model/terrain/field';
-import { waterMaterial } from '../effects';
+import { CHUNK_N, TERRAIN_CHUNK, type TerrainField } from '../../model/terrain/field';
+import { waterMaterial } from '../render/Water';
 import type { Offstage } from '../render/indoorView';
 import { ChunkPool } from './ChunkPool';
 import { TerrainMaterial } from './TerrainMaterial';
+import { lakeSurface, plainLake, streamSurface } from './waterGeometry';
 import { FOREST_RANGES, TerrainForest } from './TerrainForest';
+import { Meadow, type MeadowLevel } from './Meadow';
 
 /**
  * The terrain in 3D (`Site.terrain` through `TerrainField`): chunks of ground mesh, water surfaces for
@@ -42,7 +44,7 @@ interface ChunkView {
 const FLAT = -1;
 
 /** A grid mesh of a chunk (n × n quads, positions in site coordinates) with skirts round its edges. */
-export function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array, nrm: Float32Array, w: Uint8Array, skirt: number): THREE.BufferGeometry {
+export function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array, nrm: Float32Array, w: Uint8Array, lie: Uint8Array, skirt: number): THREE.BufferGeometry {
   const V = n + 1;
   const S = TERRAIN_CHUNK / n;
   const edge = 4 * n;
@@ -52,10 +54,12 @@ export function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array
   const uv = new Float32Array(total * 2);
   const sa = new Uint8Array(total * 4);
   const sb = new Uint8Array(total * 4);
-  // 1 on the skirts (see TerrainMaterial: they lie well behind the ground in depth)
+  // x: 1 on the skirts (see TerrainMaterial: they lie well behind the ground in depth), y: wildness, z: wetness
   const sk = new Uint8Array(total * 4);
   const put = (k: number, src: number, y: number, skirt = 0) => {
     sk[k * 4] = skirt;
+    sk[k * 4 + 1] = lie[src * 2];
+    sk[k * 4 + 2] = lie[src * 2 + 1];
     const i = src % V;
     const j = Math.floor(src / V);
     const x = x0 + i * S;
@@ -119,84 +123,7 @@ export function chunkGeometry(x0: number, y0: number, n: number, h: Float32Array
   return g;
 }
 
-/** The water surfaces: one shape per lake (islands cut out), a ribbon per stream following its level. */
-function waterMeshes(field: TerrainField): THREE.Mesh[] {
-  const out: THREE.Mesh[] = [];
-  if (!field.lakes.length && !field.streams.length) return out;
-  const mat = waterMaterial();
-  for (const l of field.lakes) {
-    const shape = new THREE.Shape(l.poly.map((p) => new THREE.Vector2(p.x, p.y)));
-    for (const isl of l.islands ?? []) shape.holes.push(new THREE.Path(isl.map((p) => new THREE.Vector2(p.x, p.y))));
-    // grown a little beyond the outline (hidden under the rising bank) so the shore never shows a gap
-    const g = new THREE.ShapeGeometry(shape, 4);
-    const p = g.attributes.position;
-    const uv = g.attributes.uv;
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i);
-      const y = p.getY(i);
-      p.setXYZ(i, x, l.level, y);
-      uv.setXY(i, x, y);
-    }
-    // (the shape lies in the plan's x–y: turned onto the ground its triangles face down; flip them)
-    const ix = g.index!;
-    for (let i = 0; i < ix.count; i += 3) {
-      const a = ix.getX(i + 1);
-      ix.setX(i + 1, ix.getX(i + 2));
-      ix.setX(i + 2, a);
-    }
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, mat);
-    m.name = `terrain-lake:${l.id}`;
-    m.receiveShadow = true;
-    out.push(m);
-  }
-  for (const s of field.streams) {
-    const L = s.line;
-    const pos: number[] = [];
-    const uvs: number[] = [];
-    const idx: number[] = [];
-    const hw = s.f.w + 1.2;
-    let n = 0;
-    for (let k = 0; k < L.n; k++) {
-      // (inside a lake the lake's water takes over)
-      if (field.lakes.some((l) => lakeDist(l, L.xs[k], L.ys[k]) < -2)) continue;
-      const a = Math.max(0, k - 1);
-      const b = Math.min(L.n - 1, k + 1);
-      let tx = L.xs[b] - L.xs[a];
-      let ty = L.ys[b] - L.ys[a];
-      const tl = Math.hypot(tx, ty) || 1;
-      tx /= tl;
-      ty /= tl;
-      const y = s.level[k];
-      pos.push(L.xs[k] - ty * hw, y, L.ys[k] + tx * hw, L.xs[k] + ty * hw, y, L.ys[k] - tx * hw);
-      uvs.push(L.xs[k] - ty * hw, L.ys[k] + tx * hw, L.xs[k] + ty * hw, L.ys[k] - tx * hw);
-      if (n > 0) {
-        const q = (n - 1) * 2;
-        idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2);
-      }
-      n++;
-    }
-    if (n < 2) continue;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    // (make sure the ribbon faces up whichever way the stream runs)
-    const nr = g.attributes.normal;
-    if (nr.getY(0) < 0) {
-      for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]];
-      g.setIndex(idx);
-      g.computeVertexNormals();
-    }
-    const m = new THREE.Mesh(g, mat);
-    m.name = `terrain-stream:${s.f.id}`;
-    m.receiveShadow = true;
-    out.push(m);
-  }
-  return out;
-}
-
+const _flat = new THREE.Vector2();
 /** the terrain chunks are sorted by distance again once the camera has moved this far (m) */
 const RESORT_M = 4;
 
@@ -208,7 +135,10 @@ export class TerrainView {
   private coarse: ChunkPool | null = null;
   private fine: ChunkPool | null = null;
   private water: THREE.Mesh[] = [];
+  /** lakes whose depth is still to be measured (nearest first once the ground near the camera stands) */
+  private soundings: Array<{ mesh: THREE.Mesh; at: THREE.Vector2; work: Generator<undefined, THREE.BufferGeometry, undefined> }> = [];
   readonly forest = new TerrainForest();
+  readonly meadow = new Meadow();
   private quality: 'low' | 'normal' = 'normal';
   /** the chunks nearest first, as sorted at `sortedAt` (for the chunk list `orderOf` and the fine range `sortedR`) */
   private order: Array<{ c: ChunkView; d: number }> = [];
@@ -222,7 +152,7 @@ export class TerrainView {
 
   constructor() {
     this.group.name = 'terrain';
-    this.group.add(this.forest.group);
+    this.group.add(this.forest.group, this.meadow.mesh);
   }
 
   get active(): boolean {
@@ -234,11 +164,17 @@ export class TerrainView {
     this.forest.setRanges(FOREST_RANGES[q]);
   }
 
+  /** How much of the wild grass and flowers near the camera is drawn (automatic quality too; nothing recompiles). */
+  setMeadow(level: MeadowLevel): void {
+    this.meadow.setLevel(level);
+  }
+
   /** Switch to another terrain (null: none). Cheap when it is the same field. */
   setField(field: TerrainField | null): void {
     if (field === this.field) return;
     this.clear();
     this.field = field;
+    this.meadow.setField(field);
     if (!field) {
       this.forest.setField(null, []);
       return;
@@ -252,8 +188,7 @@ export class TerrainView {
         list.push([ci, cj]);
         this.chunks.push({ ci, cj, cx: (ci + 0.5) * C, cz: (cj + 0.5) * C, coarse: null, fine: null });
       }
-    this.water = waterMeshes(field);
-    for (const m of this.water) this.group.add(m);
+    this.fillWater(field);
     this.forest.setField(field, list);
     this.changed = true;
   }
@@ -278,6 +213,47 @@ export class TerrainView {
       m.geometry.dispose();
     }
     this.water = [];
+    this.soundings = [];
+  }
+
+  /** The water surfaces: lakes in one piece first (their depth follows, a slice a frame), streams at once. */
+  private fillWater(field: TerrainField): void {
+    const add = (g: THREE.BufferGeometry, name: string): THREE.Mesh => {
+      const m = new THREE.Mesh(g, waterMaterial());
+      m.name = name;
+      m.receiveShadow = true;
+      this.water.push(m);
+      this.group.add(m);
+      return m;
+    };
+    for (const l of field.lakes) {
+      const mesh = add(plainLake(l), `terrain-lake:${l.id}`);
+      mesh.geometry.computeBoundingSphere();
+      const c = mesh.geometry.boundingSphere!.center;
+      this.soundings.push({ mesh, at: new THREE.Vector2(c.x, c.z), work: lakeSurface(field, l) });
+    }
+    for (const s of field.streams) {
+      const g = streamSurface(field, s);
+      if (g) add(g, `terrain-stream:${s.f.id}`);
+    }
+  }
+
+  /** Measure the lakes' depth for up to `budgetMs`, the nearest lake first. */
+  private sound(camera: THREE.Vector3, budgetMs: number): void {
+    if (!this.soundings.length) return;
+    const t0 = performance.now();
+    let k = 0;
+    for (let i = 1; i < this.soundings.length; i++) if (this.soundings[i].at.distanceToSquared(_flat.set(camera.x, camera.z)) < this.soundings[k].at.distanceToSquared(_flat)) k = i;
+    const s = this.soundings[k];
+    while (performance.now() - t0 < budgetMs) {
+      const r = s.work.next();
+      if (!r.done) continue;
+      s.mesh.geometry.dispose();
+      s.mesh.geometry = r.value;
+      this.soundings.splice(k, 1);
+      this.changed = true;
+      return;
+    }
   }
 
   private pool(fine: boolean): ChunkPool {
@@ -300,11 +276,11 @@ export class TerrainView {
     let data;
     if (fine) {
       const ch = f.chunk(c.ci, c.cj);
-      data = { h: ch.h, nrm: ch.nrm, w: ch.w, flat: ch.flat };
+      data = { h: ch.h, nrm: ch.nrm, w: ch.w, lie: ch.lie, flat: ch.flat };
     } else data = f.sampleChunk(c.ci, c.cj, COARSE_N);
     if (data.flat) return FLAT;
     const n = fine ? CHUNK_N : COARSE_N;
-    return this.pool(fine).put(chunkGeometry(c.ci * TERRAIN_CHUNK, c.cj * TERRAIN_CHUNK, n, data.h, data.nrm, data.w, fine ? 1.2 : 5));
+    return this.pool(fine).put(chunkGeometry(c.ci * TERRAIN_CHUNK, c.cj * TERRAIN_CHUNK, n, data.h, data.nrm, data.w, data.lie, fine ? 1.2 : 5));
   }
 
   /**
@@ -316,11 +292,13 @@ export class TerrainView {
     if (!this.field) return;
     this.mat.sync(ground);
     const t0 = performance.now();
+    this.meadow.update(camera, Math.max(0.4, budgetMs * 0.15));
     const fineR = FINE_R[this.quality];
     const C = TERRAIN_CHUNK;
     // (the chunks nearest first: sorted again only once the camera has moved a few meters, the level of
     // detail of a 64 m chunk does not change in between – unless meshes are still to be built)
     const moved = !(Math.hypot(camera.x - this.sortedAt.x, camera.z - this.sortedAt.y) < RESORT_M);
+    if (!this.building) this.sound(camera, Math.max(0.5, budgetMs * 0.4));
     if (!moved && !this.building && this.orderOf === this.chunks && this.sortedR === fineR) {
       this.forest.update(camera, Math.max(1, budgetMs * 0.5));
       return;
@@ -370,6 +348,7 @@ export class TerrainView {
   dispose(): void {
     this.clear();
     this.forest.dispose();
+    this.meadow.dispose();
     this.mat.dispose();
   }
 }

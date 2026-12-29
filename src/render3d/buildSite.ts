@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { finishes } from '../materials/finishes';
 import { ROAD_CELL, ROAD_SIDEWALK, type Site } from '../model/types';
-import { waterMaterial } from './effects';
+import { waterMaterial } from './render/Water';
 import { MeshBuilder, type V3 } from './MeshBuilder';
 import { CURB, CURB_RED, CURB_WHITE, detailMaterial, DRAIN, hash01, MANHOLE } from './facadeDetails';
 import { cellGround, cellOpen, cellPieces, type RoadPieces } from '../model/roads/cells';

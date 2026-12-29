@@ -66,6 +66,10 @@ Product requirements: `docs/requirements.md`. Architecture + roadmap: `docs/arch
   patches, forests); heights, surfaces, water and trees are derived by `TerrainField` (`makeTerrainField(site, geom)`, memoised).
   The city, roads and areas stay level (`wildness` 0). 3D `render3d/terrain/`, 2D `editor2d/terrainMap.ts`, Rapier heightfields
   per 64 m chunk in `physics/world.ts`. The sample's open country is `model/terrain/wilds.ts#installWilds` (idempotent).
+- Water (`render3d/render/Water.ts`): one material for every lake, stream and pool; lakes and streams get their depth and current from
+  `render3d/terrain/waterGeometry.ts` (measured within the frame budget). The wild grass and flowers of the open country are
+  `render3d/terrain/Meadow.ts` (one instanced draw round the camera, how much follows the quality). The sky's clock is `Atmosphere.ts#skyClock`:
+  `atmosphere.night` = lamps and people, `atmosphere.dark` = the sky itself (later).
 - Boats: catalog vehicles with `VehicleSpec.boat` (`catalog/items/boats.ts`), pure `physics/boat.ts`, driven by
   `WalkController#driveBoat` through `walk.waterAt` (`Engine#waterOf`: terrain water or a painted water area). No Rapier body;
   exit only near a shore / pier; summoned boats spawn via `vehicleSpots.ts#findWaterSpot`.

@@ -65,6 +65,8 @@ export class Realism {
     indoorExposure: 2.3,
     /** … and by night (a lamp-lit room) */
     indoorExposureNight: 2.3,
+    /** how much further the eye opens outside at night, away from every lamp (+ this, × how dark the sky is) */
+    darkAdaptation: 1.5,
     /** the ceilings' fake bounce light in walk mode by day / by night (1 = as in the editor) */
     ceilingDay: 0.35,
     ceilingNight: 0.8,
@@ -222,7 +224,10 @@ export class Realism {
     let wantAdapt = f.walking && f.indoors && this.preset.indoorAmbient ? t.indoorExposure + (t.indoorExposureNight - t.indoorExposure) * atm.night : 1;
     // a room full of lit lamps at night: the eye closes down again instead of washing everything out
     if (f.walking && atm.night > 0.3 && (f.lampLight ?? 0) > 1) wantAdapt /= Math.min(3, Math.pow(f.lampLight!, 0.6 * atm.night));
-    this.adapt += (wantAdapt - this.adapt) * Math.min(1, dt * 1.5);
+    // out in the dark, away from the lamps, the eye opens up until moonlight is enough to walk by (slowly: it
+    // takes a moment to get used to the dark, none to be dazzled)
+    if (f.walking && !f.indoors && atm.night > 0.3) wantAdapt *= 1 + t.darkAdaptation * atm.dark * Math.max(0, 1 - (f.lampLight ?? 0) * 2.5);
+    this.adapt += (wantAdapt - this.adapt) * Math.min(1, dt * (wantAdapt > this.adapt && !f.indoors ? 0.6 : 1.5));
     this.renderer.toneMappingExposure = atm.exposure * this.adapt;
 
     // the bloom threshold is set by the engine (time of day); its soft knee follows it

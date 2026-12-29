@@ -119,7 +119,7 @@ describe('terrain chunks', () => {
     const V = n + 1;
     const h = new Float32Array(V * V).map((_, i) => i * 0.1);
     const nrm = new Float32Array(V * V * 3).map((_, i) => (i % 3 === 1 ? 1 : 0));
-    const g = chunkGeometry(0, 0, n, h, nrm, new Uint8Array(V * V * 8), 2);
+    const g = chunkGeometry(0, 0, n, h, nrm, new Uint8Array(V * V * 8), new Uint8Array(V * V * 2), 2);
     const skirt = g.getAttribute('skirt');
     const p = g.getAttribute('position');
     expect(p.count).toBe(V * V + 2 * 4 * n);

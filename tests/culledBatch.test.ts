@@ -169,7 +169,7 @@ describe('many things in one draw call', () => {
     const geo = (x: number): THREE.BufferGeometry => {
       const V = (n + 1) ** 2;
       const nrm = new Float32Array(V * 3).map((_, i) => (i % 3 === 1 ? 1 : 0));
-      return chunkGeometry(x, 0, n, new Float32Array(V).fill(x), nrm, new Uint8Array(V * 8), 2);
+      return chunkGeometry(x, 0, n, new Float32Array(V).fill(x), nrm, new Uint8Array(V * 8), new Uint8Array(V * 2), 2);
     };
     const p = new ChunkPool(2, (n + 1) ** 2 + 8 * n, 6 * n * n + 24 * n, new THREE.MeshStandardMaterial(), 2);
     const a = p.put(geo(0));
