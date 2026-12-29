@@ -56,18 +56,13 @@ const DRAG = 0.5 * 1.2 * 0.42 * Math.PI;
 /** rolling resistance on dry asphalt as a share of the weight (other ground: `rolling` in materials.ts) */
 const ROLL = 0.018;
 
-/** One step. Returns the speed it hit the ground with (0: it did not bounce). `wind`: m/s, blowing towards. */
-export function stepBall(b: Ball, dt: number, g: BallGround, wind?: { x: number; z: number }): number {
+/** One step. Returns the speed it hit the ground with (0: it did not bounce). */
+export function stepBall(b: Ball, dt: number, g: BallGround): number {
   const { v, p, r } = b;
-  const ax = v.x - (wind?.x ?? 0);
-  const az = v.z - (wind?.z ?? 0);
-  const k = Math.min(1 / Math.max(dt, 1e-4), ((DRAG * r * r) / b.spec.mass) * Math.hypot(ax, v.y, az));
+  const k = Math.min(1 / Math.max(dt, 1e-4), ((DRAG * r * r) / b.spec.mass) * v.length());
   const floor = g.h + r;
-  const down = p.y <= floor + 1e-4 && v.y <= 0;
-  // (lying on the ground the wind hardly gets at it)
-  const air = down ? 0.35 : 1;
-  v.x -= k * ax * dt * air;
-  v.z -= k * az * dt * air;
+  v.x -= k * v.x * dt;
+  v.z -= k * v.z * dt;
   v.y -= (G + k * v.y) * dt;
   p.x += v.x * dt;
   p.y += v.y * dt;
