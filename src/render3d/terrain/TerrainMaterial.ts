@@ -110,6 +110,11 @@ int terrainTop = -1;
   vec4 wB = vSplatB;
   wA.y += wA.x * parched;
   wA.x *= 1.0 - parched;
+  // under the trees: litter with grass coming through in patches, not one sheet of leaves
+  float under = wA.z * wild * 0.75 * smoothstep( 0.44, 0.64, fm3 * 0.4 + fm2 * 0.6 );
+  wA.z -= under;
+  wA.x += under * 0.55;
+  wA.y += under * 0.45;
   c0 *= mix( vec3( 1.0 ), vec3( 0.9, 0.86, 0.7 ) * ( 0.86 + 0.3 * fm1 ), wild );
   float tvar = 1.0 + clamp( fm, -1.0, 1.0 ) * 0.14;
   // where surfaces meet, what stands higher (pebbles, leaves, tufts: the brighter part of the picture) wins:
@@ -120,7 +125,14 @@ int terrainTop = -1;
   float best = 0.35;
   #define TERRAIN_LAYER( I, W ) if ( W > 0.004 ) { vec3 t = texture( terrainLayers, vec3( vTerrainXZ * terrainScale[ I ], float( I ) ) ).rgb * terrainTint[ I ]; float k = W * ( 0.3 + 2.4 * dot( t, vec3( 0.33 ) ) ); col += t * tvar * k; sum += k; terrainRgh += terrainRough[ I ] * k; terrainOther += k; if ( W > best ) { best = W; terrainTop = I; } }
   TERRAIN_LAYER( 0, wA.y )
-  TERRAIN_LAYER( 1, wA.z )
+  if ( wA.z > 0.004 ) {
+    // (old leaves and needles are brown and grey: fresh autumn orange only here and there)
+    vec3 t = texture( terrainLayers, vec3( vTerrainXZ * terrainScale[ 1 ], 1.0 ) ).rgb * terrainTint[ 1 ];
+    t = mix( vec3( dot( t, vec3( 0.33 ) ) ) * vec3( 1.06, 0.98, 0.84 ), t, 0.35 + 0.3 * fm1 ) * ( 0.62 + 0.3 * fm3 );
+    float k = wA.z * ( 0.3 + 2.4 * dot( t, vec3( 0.33 ) ) );
+    col += t * tvar * k; sum += k; terrainRgh += terrainRough[ 1 ] * k; terrainOther += k;
+    if ( wA.z > best ) { best = wA.z; terrainTop = 1; }
+  }
   TERRAIN_LAYER( 2, wA.w )
   TERRAIN_LAYER( 3, wB.x )
   TERRAIN_LAYER( 4, wB.y )
@@ -156,7 +168,7 @@ if ( terrainTop >= 0 && terrainNear > 0.01 ) {
 }`,
           );
     };
-    m.customProgramCacheKey = () => 'terrain-splat-3';
+    m.customProgramCacheKey = () => 'terrain-splat-4';
     this.material = m;
     if (hasDom) {
       const c = document.createElement('canvas');

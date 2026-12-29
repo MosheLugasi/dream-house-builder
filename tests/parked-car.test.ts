@@ -36,12 +36,12 @@ describe('parked cars', () => {
           m.geometry.computeBoundingBox();
           box.union(m.geometry.boundingBox!);
         }
-        expect(box.max.x).toBeLessThan(s.w / 2 + 0.15);
-        expect(box.max.z).toBeLessThan(s.d / 2 + 0.03);
-        expect(box.min.z).toBeGreaterThan(-s.d / 2 - 0.03);
-        expect(box.min.y).toBeGreaterThan(-0.03);
+        expect(box.max.x).toBeLessThan(s.w / 2 + 0.012);
+        expect(box.max.z).toBeLessThan(s.d / 2 + 0.012);
+        expect(box.min.z).toBeGreaterThan(-s.d / 2 - 0.012);
+        expect(box.min.y).toBeGreaterThan(-0.012);
         expect(box.max.y).toBeGreaterThan(s.h - 0.05);
-        expect(box.max.y).toBeLessThan(s.h + 0.07);
+        expect(box.max.y).toBeLessThan(s.h + 0.012);
         // the same on both sides
         expect(box.max.x).toBeCloseTo(-box.min.x, 2);
       }

@@ -91,7 +91,8 @@ interface Skin {
  */
 export function buildParkedCar(id: string, s: ItemSize, c: Colors): THREE.Group {
   const { w, d, h } = s;
-  const hw = w / 2;
+  // (the door mirrors reach the edge of the place, the body stays a little inside it)
+  const hw = w / 2 - 0.05;
   const hl = d / 2;
   const suv = h >= 1.62;
   const B = suv ? BODIES.suv : d < 4.2 ? BODIES.hatch : BODIES.sedan;
@@ -316,7 +317,7 @@ export function buildParkedCar(id: string, s: ItemSize, c: Colors): THREE.Group 
     for (const front of [true, false]) surface(paint, screen(front), sx > 0 ? [0.94, 1] : [-1, -0.94], V, 0.006);
     // a door mirror on its foot
     const { p } = skin(cols, sx, colAt(zf0 - 0.3), 1);
-    const mx = p[0] + sx * 0.12;
+    const mx = sx * (w / 2 - 0.085);
     m.sheet(
       paint,
       8,
@@ -325,7 +326,7 @@ export function buildParkedCar(id: string, s: ItemSize, c: Colors): THREE.Group 
         const a = (i / 8) * Math.PI * 2;
         const q = (j / 4 - 0.5) * Math.PI;
         const nn: V3 = [Math.cos(q) * Math.cos(a), Math.sin(q), Math.cos(q) * Math.sin(a)];
-        return { p: [mx + nn[0] * 0.095, p[1] + 0.09 + nn[1] * 0.068, p[2] + nn[2] * 0.055], n: nn };
+        return { p: [mx + nn[0] * 0.085, p[1] + 0.09 + nn[1] * 0.068, p[2] + nn[2] * 0.055], n: nn };
       },
     );
     m.box(parts, Math.min(p[0] - sx * 0.03, mx), p[1] + 0.02, p[2] - 0.02, Math.max(p[0] - sx * 0.03, mx), p[1] + 0.05, p[2] + 0.02);
@@ -393,7 +394,7 @@ export function buildParkedCar(id: string, s: ItemSize, c: Colors): THREE.Group 
     surface(far, sideWin(sx), [0, B.rearPillar], [0, 1], 0.012);
     for (const sz of [-1, 1]) {
       const x = side(sz * ax) + 0.005;
-      m.sheet(far, 8, 1, (i, j) => ({ p: [sx * x, r + Math.sin((i / 8) * Math.PI * 2) * (j ? r * 1.06 : 0), sz * ax + Math.cos((i / 8) * Math.PI * 2) * (j ? r * 1.06 : 0)], n: [sx, 0, 0] }), color('#1a1b1c'));
+      m.sheet(far, 8, 1, (i, j) => ({ p: [sx * x, r + Math.sin((i / 8) * Math.PI * 2) * (j ? r : 0), sz * ax + Math.cos((i / 8) * Math.PI * 2) * (j ? r : 0)], n: [sx, 0, 0] }), color('#1a1b1c'));
       m.sheet(far, 6, 1, (i, j) => ({ p: [sx * (x + 0.006), r + Math.sin((i / 6) * Math.PI * 2) * (j ? r * 0.62 : 0), sz * ax + Math.cos((i / 6) * Math.PI * 2) * (j ? r * 0.62 : 0)], n: [sx, 0, 0] }), color('#84888c'));
     }
   }
